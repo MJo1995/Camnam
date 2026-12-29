@@ -102,7 +102,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 2.2)`, `docs/ARCHITECTURE.md §3.1, §3.3, §4.1, §6.1`, `docs/STATE_AND_INTERACTIONS.md §5.3`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.receiver.BootReconcileTest" && ./gradlew assembleDirectDebug assemblePlayDebug && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 
-- [ ] **T-14: Implement `RecordingEngine`, `Camera2SessionController`, `ChunkSegmentManager` & `StorageBatteryGuard`**
+- [x] **T-14: Implement `RecordingEngine`, `Camera2SessionController`, `ChunkSegmentManager` & `StorageBatteryGuard`**
   - **Target:** `src/main` (`com.camnam.app.engine.recording.RecordingEngine`, `Camera2SessionController`, `ChunkSegmentManager`, `StorageBatteryGuard` with recording-scoped `ACTION_BATTERY_CHANGED`, `RecordingConfig`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 2.3)`, `docs/ARCHITECTURE.md §2.3`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`

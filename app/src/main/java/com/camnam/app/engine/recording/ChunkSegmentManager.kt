@@ -1,0 +1,248 @@
+package com.camnam.app.engine.recording
+
+import android.media.MediaMetadataRetriever
+import com.camnam.app.coordinator.CameraLens
+import com.camnam.app.crypto.VaultCryptoEngine
+import com.camnam.app.crypto.VideoThumbnailGenerator
+import com.camnam.app.data.VaultEntry
+import com.camnam.app.data.VaultMediaType
+import com.camnam.app.data.VaultRepository
+import com.camnam.app.di.IoDispatcher
+import java.io.File
+import java.util.UUID
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+
+/**
+ * Completed staging MP4 file awaiting thumbnail extraction and streaming `.cnv` encryption.
+ */
+data class CompletedStagingChunk(
+    val sessionId: String,
+    val sequence: Int,
+    val file: File,
+    val startedAtEpochMs: Long,
+    val endedAtEpochMs: Long,
+)
+
+/**
+ * Manages rolling 2–5 minute staging chunks (`filesDir/vault/staging/<sessionId>_<seq>.mp4.tmp`),
+ * encrypted thumbnail generation (`VideoThumbnailGenerator`), streaming `.cnv` encryption
+ * (`VaultCryptoEngine`), and `vault_index.cnv` updates (`VaultRepository`).
+ */
+@Singleton
+class ChunkSegmentManager internal constructor(
+    private val vaultRepository: VaultRepository,
+    private val vaultCryptoEngine: VaultCryptoEngine,
+    private val generateThumbnail: (stagingFile: File, destThumbFile: File) -> Boolean,
+    private val extractDurationMs: (stagingFile: File) -> Long?,
+    private val idGenerator: () -> String,
+    private val clockEpochMs: () -> Long,
+    private val ioDispatcher: CoroutineDispatcher,
+) {
+    @Inject
+    constructor(
+        vaultRepository: VaultRepository,
+        vaultCryptoEngine: VaultCryptoEngine,
+        videoThumbnailGenerator: VideoThumbnailGenerator,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+    ) : this(
+        vaultRepository = vaultRepository,
+        vaultCryptoEngine = vaultCryptoEngine,
+        generateThumbnail = { staging, dest ->
+            videoThumbnailGenerator.generateEncryptedThumbnail(staging, dest)
+        },
+        extractDurationMs = ::extractVideoDurationMs,
+        idGenerator = { UUID.randomUUID().toString() },
+        clockEpochMs = System::currentTimeMillis,
+        ioDispatcher = ioDispatcher,
+    )
+
+    private val lock = Any()
+    private var activeSessionId: String? = null
+    private var activeSequence: Int = 0
+    private var activeFile: File? = null
+    private var activeStartedAtEpochMs: Long = 0L
+
+    private var pendingNextSequence: Int? = null
+    private var pendingNextFile: File? = null
+
+    /**
+     * Allocates sequence `0` staging file for a new stealth recording session.
+     */
+    fun prepareInitialChunk(sessionId: String): File {
+        vaultRepository.ensureVaultStructure()
+        val file = vaultRepository.stagingFileFor(sessionId, sequence = 0)
+        if (file.exists()) {
+            file.delete()
+        }
+        synchronized(lock) {
+            activeSessionId = sessionId
+            activeSequence = 0
+            activeFile = file
+            activeStartedAtEpochMs = clockEpochMs()
+            pendingNextSequence = null
+            pendingNextFile = null
+        }
+        return file
+    }
+
+    /**
+     * Allocates the next staging file when `MediaRecorder` emits
+     * `MEDIA_RECORDER_INFO_MAX_DURATION_APPROACHING` for `setNextOutputFile()`.
+     */
+    fun prepareNextChunk(sessionId: String): File? {
+        synchronized(lock) {
+            if (activeSessionId != sessionId) return null
+            pendingNextFile?.let { return it }
+            val nextSeq = activeSequence + 1
+            val nextFile = vaultRepository.stagingFileFor(sessionId, sequence = nextSeq)
+            if (nextFile.exists()) {
+                nextFile.delete()
+            }
+            pendingNextSequence = nextSeq
+            pendingNextFile = nextFile
+            return nextFile
+        }
+    }
+
+    /**
+     * Rotates the active staging chunk when `MediaRecorder` emits
+     * `MEDIA_RECORDER_INFO_NEXT_OUTPUT_FILE_STARTED`, returning the finalized previous chunk.
+     */
+    fun onNextChunkStarted(sessionId: String): CompletedStagingChunk? {
+        val now = clockEpochMs()
+        synchronized(lock) {
+            if (activeSessionId != sessionId) return null
+            val finishedFile = activeFile ?: return null
+            val nextFile = pendingNextFile ?: return null
+            val nextSeq = pendingNextSequence ?: return null
+
+            val completed = CompletedStagingChunk(
+                sessionId = sessionId,
+                sequence = activeSequence,
+                file = finishedFile,
+                startedAtEpochMs = activeStartedAtEpochMs,
+                endedAtEpochMs = now,
+            )
+
+            activeSequence = nextSeq
+            activeFile = nextFile
+            activeStartedAtEpochMs = now
+            pendingNextSequence = null
+            pendingNextFile = null
+            return completed
+        }
+    }
+
+    /**
+     * Detaches the active staging chunk for final atomic encryption and deletes any unused
+     * pre-allocated next staging file.
+     */
+    fun takeActiveChunkForFinalization(sessionId: String): CompletedStagingChunk? {
+        val now = clockEpochMs()
+        val unusedNext: File?
+        val completed: CompletedStagingChunk?
+        synchronized(lock) {
+            if (activeSessionId != sessionId) return null
+            val currentFile = activeFile
+            unusedNext = pendingNextFile
+            completed = currentFile?.let { file ->
+                CompletedStagingChunk(
+                    sessionId = sessionId,
+                    sequence = activeSequence,
+                    file = file,
+                    startedAtEpochMs = activeStartedAtEpochMs,
+                    endedAtEpochMs = now,
+                )
+            }
+            activeSessionId = null
+            activeSequence = 0
+            activeFile = null
+            activeStartedAtEpochMs = 0L
+            pendingNextSequence = null
+            pendingNextFile = null
+        }
+        if (unusedNext != null && unusedNext.exists()) {
+            unusedNext.delete()
+        }
+        return completed
+    }
+
+    /**
+     * Generates an encrypted thumbnail, stream-encrypts [chunk] into `vault/media/<uuid>.cnv`,
+     * updates `vault_index.cnv`, and deletes the staging `.mp4.tmp` file.
+     *
+     * When [discardStaging] is `true` (e.g., P1 `RemoteWipe` preemption), immediately deletes
+     * the staging file without encrypting or indexing it.
+     */
+    suspend fun finalizeAndEncryptChunk(
+        chunk: CompletedStagingChunk,
+        lensFacing: CameraLens,
+        discardStaging: Boolean,
+    ): String? = withContext(NonCancellable + ioDispatcher) {
+        val stagingFile = chunk.file
+        if (discardStaging || !stagingFile.exists() || stagingFile.length() <= 0L) {
+            if (stagingFile.exists()) {
+                stagingFile.delete()
+            }
+            return@withContext null
+        }
+
+        val entryId = idGenerator()
+        val destMediaFile = vaultRepository.mediaFileFor(entryId, VaultMediaType.VIDEO)
+        val destThumbFile = vaultRepository.thumbnailFileFor(entryId)
+
+        try {
+            // Best-effort encrypted thumbnail extraction while staging MP4 is still present.
+            runCatching {
+                generateThumbnail(stagingFile, destThumbFile)
+            }
+
+            // Stream-encrypt MP4 into framed CNV001 file in O(1) RAM.
+            vaultCryptoEngine.encryptFile(stagingFile, destMediaFile)
+
+            val measuredDurationMs = runCatching {
+                extractDurationMs(stagingFile)
+            }.getOrNull()
+            val fallbackDurationMs = (chunk.endedAtEpochMs - chunk.startedAtEpochMs).coerceAtLeast(0L)
+            val durationMs = measuredDurationMs?.takeIf { it > 0L } ?: fallbackDurationMs
+
+            val entry = VaultEntry(
+                id = entryId,
+                createdAtEpochMs = chunk.startedAtEpochMs,
+                durationMs = durationMs,
+                sizeBytes = destMediaFile.length(),
+                mediaType = VaultMediaType.VIDEO,
+                lensFacing = lensFacing.name,
+                recovered = false,
+            )
+            vaultRepository.addEntry(entry)
+
+            stagingFile.delete()
+            entryId
+        } catch (t: Throwable) {
+            destMediaFile.delete()
+            destThumbFile.delete()
+            throw t
+        }
+    }
+
+    companion object {
+        private fun extractVideoDurationMs(stagingFile: File): Long? {
+            if (!stagingFile.exists() || stagingFile.length() <= 0L) return null
+            val retriever = MediaMetadataRetriever()
+            return try {
+                retriever.setDataSource(stagingFile.absolutePath)
+                retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
+                    ?.toLongOrNull()
+            } catch (_: RuntimeException) {
+                null
+            } finally {
+                runCatching { retriever.release() }
+            }
+        }
+    }
+}
