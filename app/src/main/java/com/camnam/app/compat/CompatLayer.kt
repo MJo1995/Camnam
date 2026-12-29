@@ -1,0 +1,146 @@
+package com.camnam.app.compat
+
+import android.app.AlarmManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.content.ContextCompat
+
+/**
+ * Coarse API-tier buckets used by Readiness Shield and versioned platform adapters
+ * across CamNam's supported Android 10–16 matrix (minSdk 29, targetSdk 36).
+ */
+enum class ApiTier {
+    API_29_30,
+    API_31_33,
+    API_34_36,
+}
+
+/**
+ * Central API-tier facade encapsulating OS version checks (`Build.VERSION.SDK_INT`)
+ * and shared platform compat helpers so core engines and UI never branch on raw SDK ints.
+ */
+object CompatLayer {
+
+    const val SDK_ANDROID_10 = 29
+    const val SDK_ANDROID_11 = 30
+    const val SDK_ANDROID_12 = 31
+    const val SDK_ANDROID_13 = 33
+    const val SDK_ANDROID_14 = 34
+    const val SDK_ANDROID_15 = 35
+    const val SDK_ANDROID_16 = 36
+
+    fun currentSdkInt(): Int = Build.VERSION.SDK_INT
+
+    fun apiTier(sdkInt: Int = Build.VERSION.SDK_INT): ApiTier = when {
+        sdkInt >= SDK_ANDROID_14 -> ApiTier.API_34_36
+        sdkInt >= SDK_ANDROID_12 -> ApiTier.API_31_33
+        else -> ApiTier.API_29_30
+    }
+
+    fun supportsGetCurrentLocation(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_11
+
+    fun supportsFusedLocationProvider(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_12
+
+    fun supportsMediaRecorderContextConstructor(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_12
+
+    fun requiresExactAlarmCapabilityCheck(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_12
+
+    fun requiresPostNotificationsPermission(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_13
+
+    fun requiresExplicitReceiverExportFlag(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_13
+
+    fun requiresRestrictedSettingsGuide(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_13
+
+    fun requiresFullScreenIntentGrant(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_14
+
+    fun requiresForegroundServiceTypes(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_14
+
+    fun requiresTilePendingIntent(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_14
+
+    fun locksSmsBehindRestrictedSettings(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_15
+
+    fun supportsBalCreatorOptIn(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_15
+
+    fun supportsBalAllowIfVisible(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_16
+
+    fun createMediaRecorder(context: Context): MediaRecorder {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            MediaRecorder(context)
+        } else {
+            @Suppress("DEPRECATION")
+            MediaRecorder()
+        }
+    }
+
+    /**
+     * Registers a dynamic receiver with mandatory Android 13+ export visibility flags.
+     * Pass `exported = true` ONLY for system broadcasts (e.g. `ACTION_SCREEN_ON/OFF`),
+     * and `exported = false` for all internal broadcasts.
+     */
+    fun registerDynamicReceiver(
+        context: Context,
+        receiver: BroadcastReceiver,
+        filter: IntentFilter,
+        exported: Boolean,
+    ): Intent? {
+        val flags = if (exported) {
+            ContextCompat.RECEIVER_EXPORTED
+        } else {
+            ContextCompat.RECEIVER_NOT_EXPORTED
+        }
+        return ContextCompat.registerReceiver(context, receiver, filter, flags)
+    }
+
+    fun canScheduleExactAlarms(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return true
+        val alarmManager = context.getSystemService(AlarmManager::class.java) ?: return false
+        return alarmManager.canScheduleExactAlarms()
+    }
+
+    fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+        val powerManager = context.getSystemService(PowerManager::class.java) ?: return false
+        return powerManager.isIgnoringBatteryOptimizations(context.packageName)
+    }
+
+    fun createAppDetailsIntent(packageName: String): Intent =
+        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    fun createExactAlarmSettingsIntent(packageName: String): Intent {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
+                data = Uri.fromParts("package", packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        } else {
+            createAppDetailsIntent(packageName)
+        }
+    }
+
+    fun createBatteryOptimizationSettingsIntent(): Intent =
+        Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+}

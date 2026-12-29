@@ -1,0 +1,90 @@
+package com.camnam.app.compat
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.os.Build
+import android.telephony.SubscriptionManager
+import java.util.concurrent.Executor
+
+/**
+ * Privacy-safe SIM subscription fingerprint derived strictly from `SubscriptionInfo`
+ * metadata (`subscriptionId`, `carrierId`, `simSlotIndex`, `mccString`, `mncString`).
+ * Never reads restricted `getIccId()`.
+ */
+data class SimFingerprint(
+    val subscriptionId: Int,
+    val carrierId: Int,
+    val simSlotIndex: Int,
+    val mccString: String?,
+    val mncString: String?,
+) {
+    fun stableKey(): String =
+        "$subscriptionId:$carrierId:$simSlotIndex:${mccString.orEmpty()}:${mncString.orEmpty()}"
+}
+
+/**
+ * API 29–36 `SubscriptionManager` compatibility wrapper for dynamic SIM change detection
+ * without `getIccId()` or static `SIM_STATE_CHANGED` receivers.
+ */
+object SimCompat {
+
+    @SuppressLint("MissingPermission")
+    fun readActiveSimFingerprints(context: Context): List<SimFingerprint> {
+        val manager = context.getSystemService(SubscriptionManager::class.java) ?: return emptyList()
+        val infos = try {
+            manager.activeSubscriptionInfoList.orEmpty()
+        } catch (_: SecurityException) {
+            return emptyList()
+        }
+        return infos.map { info ->
+            SimFingerprint(
+                subscriptionId = info.subscriptionId,
+                carrierId = info.carrierId,
+                simSlotIndex = info.simSlotIndex,
+                mccString = info.mccString,
+                mncString = info.mncString,
+            )
+        }.sortedBy { it.simSlotIndex }
+    }
+
+    /**
+     * Pure comparison detecting SIM insertion, removal, slot move, or carrier/MCC/MNC change
+     * against a previously captured baseline inventory.
+     */
+    fun hasSimInventoryChanged(
+        baseline: List<SimFingerprint>,
+        current: List<SimFingerprint>,
+    ): Boolean {
+        if (baseline.isEmpty()) return false
+        val baselineKeys = baseline.mapTo(HashSet()) { it.stableKey() }
+        val currentKeys = current.mapTo(HashSet()) { it.stableKey() }
+        return baselineKeys != currentKeys
+    }
+
+    fun addOnSubscriptionsChangedListener(
+        context: Context,
+        executor: Executor,
+        listener: SubscriptionManager.OnSubscriptionsChangedListener,
+    ): Boolean {
+        val manager = context.getSystemService(SubscriptionManager::class.java) ?: return false
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                manager.addOnSubscriptionsChangedListener(executor, listener)
+            } else {
+                @Suppress("DEPRECATION")
+                manager.addOnSubscriptionsChangedListener(listener)
+            }
+            true
+        } catch (_: SecurityException) {
+            false
+        }
+    }
+
+    fun removeOnSubscriptionsChangedListener(
+        context: Context,
+        listener: SubscriptionManager.OnSubscriptionsChangedListener,
+    ) {
+        val manager = context.getSystemService(SubscriptionManager::class.java) ?: return
+        runCatching { manager.removeOnSubscriptionsChangedListener(listener) }
+    }
+}

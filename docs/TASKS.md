@@ -68,7 +68,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.3), §2.1`, `docs/ARCHITECTURE.md §2.7`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.crypto.LicenseEngineTest" && ./gradlew assembleDirectDebug assemblePlayDebug`
 
-- [ ] **T-08: Implement Versioned API 29–36 `CompatLayer` & `OemReadinessRegistry`**
+- [x] **T-08: Implement Versioned API 29–36 `CompatLayer` & `OemReadinessRegistry`**
   - **Target:** `src/main` (`com.camnam.app.compat.CompatLayer`, `LocationCompat`, `NotificationCompatExt`, `ServiceCompatExt`, `SimCompat`, `TileCompat`, `BalCompat`, `OemReadinessRegistry`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.4), §5.1`, `docs/ARCHITECTURE.md §4.1, §4.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`

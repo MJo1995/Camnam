@@ -1,0 +1,112 @@
+package com.camnam.app.compat
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class CompatLayerAndOemRegistryTest {
+
+    @Test
+    fun `apiTier classifies Android 10 to 16 accurately`() {
+        assertEquals(ApiTier.API_29_30, CompatLayer.apiTier(29))
+        assertEquals(ApiTier.API_29_30, CompatLayer.apiTier(30))
+        assertEquals(ApiTier.API_31_33, CompatLayer.apiTier(31))
+        assertEquals(ApiTier.API_31_33, CompatLayer.apiTier(33))
+        assertEquals(ApiTier.API_34_36, CompatLayer.apiTier(34))
+        assertEquals(ApiTier.API_34_36, CompatLayer.apiTier(35))
+        assertEquals(ApiTier.API_34_36, CompatLayer.apiTier(36))
+    }
+
+    @Test
+    fun `versioned capability flags align with API 29-36 matrix`() {
+        assertFalse(CompatLayer.supportsGetCurrentLocation(29))
+        assertTrue(CompatLayer.supportsGetCurrentLocation(30))
+
+        assertFalse(CompatLayer.supportsFusedLocationProvider(30))
+        assertTrue(CompatLayer.supportsFusedLocationProvider(31))
+
+        assertFalse(CompatLayer.requiresPostNotificationsPermission(32))
+        assertTrue(CompatLayer.requiresPostNotificationsPermission(33))
+        assertTrue(CompatLayer.requiresRestrictedSettingsGuide(33))
+
+        assertFalse(CompatLayer.requiresFullScreenIntentGrant(33))
+        assertTrue(CompatLayer.requiresFullScreenIntentGrant(34))
+        assertTrue(CompatLayer.requiresForegroundServiceTypes(34))
+        assertTrue(CompatLayer.requiresTilePendingIntent(34))
+
+        assertFalse(CompatLayer.locksSmsBehindRestrictedSettings(34))
+        assertTrue(CompatLayer.locksSmsBehindRestrictedSettings(35))
+        assertTrue(CompatLayer.supportsBalCreatorOptIn(35))
+
+        assertFalse(CompatLayer.supportsBalAllowIfVisible(35))
+        assertTrue(CompatLayer.supportsBalAllowIfVisible(36))
+    }
+
+    @Test
+    fun `LocationCompat selects FUSED+GPS on API 31+ and GPS+NETWORK on API 29-30`() {
+        assertEquals(
+            listOf(LocationCompat.PROVIDER_GPS, LocationCompat.PROVIDER_NETWORK),
+            LocationCompat.preferredRaceProviders(29),
+        )
+        assertEquals(
+            listOf(LocationCompat.PROVIDER_GPS, LocationCompat.PROVIDER_NETWORK),
+            LocationCompat.preferredRaceProviders(30),
+        )
+        assertEquals(
+            listOf(LocationCompat.PROVIDER_FUSED, LocationCompat.PROVIDER_GPS),
+            LocationCompat.preferredRaceProviders(31),
+        )
+        assertEquals(
+            listOf(LocationCompat.PROVIDER_FUSED, LocationCompat.PROVIDER_GPS),
+            LocationCompat.preferredRaceProviders(36),
+        )
+    }
+
+    @Test
+    fun `ServiceCompatExt resolves typed FGS bitmasks per API tier`() {
+        assertEquals(ServiceCompatExt.TYPE_NONE, ServiceCompatExt.resolveServiceTypeMask(CamNamFgsType.SPECIAL_USE, 33))
+        assertEquals(ServiceCompatExt.TYPE_SPECIAL_USE, ServiceCompatExt.resolveServiceTypeMask(CamNamFgsType.SPECIAL_USE, 34))
+
+        assertEquals(ServiceCompatExt.TYPE_NONE, ServiceCompatExt.resolveServiceTypeMask(CamNamFgsType.CAMERA, 29))
+        assertEquals(ServiceCompatExt.TYPE_CAMERA, ServiceCompatExt.resolveServiceTypeMask(CamNamFgsType.CAMERA, 30))
+        assertEquals(
+            ServiceCompatExt.TYPE_CAMERA or ServiceCompatExt.TYPE_MICROPHONE,
+            ServiceCompatExt.resolveServiceTypeMask(CamNamFgsType.CAMERA_AND_MICROPHONE, 34),
+        )
+
+        assertEquals(ServiceCompatExt.TYPE_LOCATION, ServiceCompatExt.resolveServiceTypeMask(CamNamFgsType.LOCATION, 29))
+        assertEquals(ServiceCompatExt.TYPE_MEDIA_PLAYBACK, ServiceCompatExt.resolveServiceTypeMask(CamNamFgsType.MEDIA_PLAYBACK, 29))
+    }
+
+    @Test
+    fun `SimCompat detects SIM inventory changes without getIccId`() {
+        val sim1 = SimFingerprint(subscriptionId = 1, carrierId = 1839, simSlotIndex = 0, mccString = "602", mncString = "02")
+        val sim2 = SimFingerprint(subscriptionId = 2, carrierId = 1900, simSlotIndex = 1, mccString = "602", mncString = "01")
+        val swappedSim1 = sim1.copy(subscriptionId = 5, carrierId = 2001)
+
+        assertFalse(SimCompat.hasSimInventoryChanged(emptyList(), listOf(sim1)))
+        assertFalse(SimCompat.hasSimInventoryChanged(listOf(sim1, sim2), listOf(sim2, sim1)))
+        assertTrue(SimCompat.hasSimInventoryChanged(listOf(sim1), listOf(swappedSim1)))
+        assertTrue(SimCompat.hasSimInventoryChanged(listOf(sim1), emptyList()))
+    }
+
+    @Test
+    fun `OemReadinessRegistry resolves all OEM profiles and filters direct-only items for Play`() {
+        assertEquals(OemFamily.SAMSUNG, OemReadinessRegistry.resolveFamily("Samsung"))
+        assertEquals(OemFamily.XIAOMI, OemReadinessRegistry.resolveFamily("Redmi"))
+        assertEquals(OemFamily.XIAOMI, OemReadinessRegistry.resolveFamily("POCO"))
+        assertEquals(OemFamily.ONEPLUS_OPPO, OemReadinessRegistry.resolveFamily("OnePlus"))
+        assertEquals(OemFamily.ONEPLUS_OPPO, OemReadinessRegistry.resolveFamily("OPPO"))
+        assertEquals(OemFamily.REALME, OemReadinessRegistry.resolveFamily("realme"))
+        assertEquals(OemFamily.MOTOROLA, OemReadinessRegistry.resolveFamily("motorola"))
+        assertEquals(OemFamily.GOOGLE_AOSP, OemReadinessRegistry.resolveFamily("Google"))
+        assertEquals(OemFamily.GOOGLE_AOSP, OemReadinessRegistry.resolveFamily("Nothing"))
+
+        val xiaomi = OemReadinessRegistry.resolveProfile("Xiaomi")
+        assertEquals(5, xiaomi.items.size)
+        val playXiaomi = xiaomi.itemsForFlavor(supportsPowerTrigger = false, supportsTrampoline = false)
+        assertEquals(3, playXiaomi.size)
+        assertTrue(playXiaomi.none { it.directPowerTriggerOnly || it.directOverlayOnly })
+    }
+}
