@@ -24,6 +24,8 @@ interface RecoveryLockLauncher {
         message: String,
         callbackNumber: String?,
     ): DeviceAdminResult
+
+    fun dismissRecoveryOverlay() = Unit
 }
 
 @Singleton
@@ -158,7 +160,11 @@ class DirectDeviceAdminGateway internal constructor(
         }
     }
 
-    fun abortIntruderCapture(sessionId: String? = null) {
-        intruderPhotoCapture.abortActiveCapture(sessionId)
+    override fun dismissRecoveryOverlay() {
+        runCatching { recoveryLockLauncher.dismissRecoveryOverlay() }
+    }
+
+    override suspend fun abortIntruderCapture(sessionId: String?) {
+        intruderPhotoCapture.abortActiveCaptureAndAwait(sessionId)
     }
 }

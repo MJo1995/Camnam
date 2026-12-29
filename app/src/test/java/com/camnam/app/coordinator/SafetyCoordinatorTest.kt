@@ -1010,4 +1010,199 @@ class SafetyCoordinatorTest {
             assertTrue(effects.any { it is SafetyEffect.SendSafeChargingReassuranceSms && !it.safeSimulationEnabled })
         }
     }
+
+    @Test
+    fun `direct flavor handles all 8 SMS commands with audio settle on callback call and SIM affinity on wipe`() = runTest {
+        val h = TestHarness(this, initialConfig = SafetyCoordinatorConfig(isDirectFlavor = true))
+        with(h) {
+            // 1. LOCATE
+            send(SafetyEvent.SmsLocate("+201001", subscriptionId = 2, elapsedMs = 1_000L))
+            assertTrue(effects.any { it is SafetyEffect.DispatchParallelLocate && it.subscriptionId == 2 })
+
+            // 2. TRACK
+            effects.clear()
+            send(SafetyEvent.SmsTrackStart("+201001", subscriptionId = 2, elapsedMs = 1_100L))
+            assertTrue(effects.any { it is SafetyEffect.StartAntiTheftTracking && it.subscriptionId == 2 })
+
+            // 3. STATUS
+            effects.clear()
+            send(SafetyEvent.SmsStatus("+201001", subscriptionId = 2, elapsedMs = 1_200L))
+            assertTrue(effects.any { it is SafetyEffect.DispatchParallelStatus && it.subscriptionId == 2 })
+
+            // 4. ALARM
+            effects.clear()
+            send(SafetyEvent.SmsAlarmFlash("+201001", subscriptionId = 3, elapsedMs = 2_000L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.AntiTheftAlarmFlash)
+            assertTrue(effects.any { it is SafetyEffect.StartAlarmFlash && it.subscriptionId == 3 })
+            assertTrue(effects.any { it is SafetyEffect.ReplySmsAck && it.command == "ALARM" && it.subscriptionId == 3 })
+
+            // 5. CALL preempting ALARM -> StopAlarmAndTorch FIRST, StartCallbackCall with 200ms settle SECOND
+            effects.clear()
+            send(SafetyEvent.SmsCallbackCall("+201002", subscriptionId = 4, elapsedMs = 3_000L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.AntiTheftCallbackCall)
+            assertEquals(
+                listOf(SafetyEffect.StopAlarmAndTorch::class, SafetyEffect.StartCallbackCall::class),
+                effects.map { it::class },
+            )
+            val callEffect = effects.filterIsInstance<SafetyEffect.StartCallbackCall>().single()
+            assertEquals(200L, callEffect.audioSettleDelayMs)
+            assertEquals(4, callEffect.subscriptionId)
+
+            // 6. LOCK preempting CALL
+            effects.clear()
+            send(SafetyEvent.SmsLockMessage("+201003", subscriptionId = 5, recoveryContact = "+201999", elapsedMs = 4_000L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.AntiTheftLockMessage)
+            assertTrue(effects.any { it is SafetyEffect.StartLockMessage && it.recoveryContact == "+201999" })
+            assertTrue(effects.any { it is SafetyEffect.ReplySmsAck && it.command == "LOCK" && it.subscriptionId == 5 })
+
+            // 7. STOP tears down LOCK overlay and stops tracking
+            effects.clear()
+            send(SafetyEvent.SmsStopAll("+201003", subscriptionId = 5, elapsedMs = 5_000L))
+            assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
+            assertTrue(effects.any { it is SafetyEffect.DismissLockMessageOverlay })
+            assertTrue(effects.any { it is SafetyEffect.StopTracking })
+            assertTrue(effects.any { it is SafetyEffect.ReplySmsAck && it.command == "STOP" && it.subscriptionId == 5 })
+
+            // 8. WIPE (real vs simulated)
+            effects.clear()
+            send(SafetyEvent.SmsRemoteWipe("+201004", subscriptionId = 7, elapsedMs = 6_000L))
+            val wipeEffect = effects.filterIsInstance<SafetyEffect.ExecuteRemoteWipe>().single()
+            assertFalse(wipeEffect.simulatedOnly)
+            assertEquals(7, wipeEffect.subscriptionId)
+            effects.clear()
+            send(SafetyEvent.RemoteWipeCompleted(success = true, filesDeleted = 4, simulatedOnly = false, elapsedMs = 6_500L))
+            assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
+            val confirm = effects.filterIsInstance<SafetyEffect.SendRemoteWipeConfirmation>().single()
+            assertEquals(7, confirm.subscriptionId)
+            assertEquals(4, confirm.filesDeleted)
+            assertFalse(confirm.simulatedOnly)
+
+            // Simulated WIPE
+            send(SafetyEvent.UiSetSafeSimulationMode(enabled = true, elapsedMs = 7_000L))
+            effects.clear()
+            send(SafetyEvent.SmsRemoteWipe("+201005", subscriptionId = 8, elapsedMs = 7_100L))
+            val simWipeEffect = effects.filterIsInstance<SafetyEffect.ExecuteRemoteWipe>().single()
+            assertTrue(simWipeEffect.simulatedOnly)
+            effects.clear()
+            send(SafetyEvent.RemoteWipeCompleted(success = true, filesDeleted = 0, simulatedOnly = true, elapsedMs = 7_200L))
+            val simConfirm = effects.filterIsInstance<SafetyEffect.SendRemoteWipeConfirmation>().single()
+            assertTrue(simConfirm.simulatedOnly)
+            assertEquals(8, simConfirm.subscriptionId)
+        }
+    }
+
+    @Test
+    fun `play flavor strictly ignores all 8 SMS commands including SmsStopAll during active modes`() = runTest {
+        val h = TestHarness(this, initialConfig = SafetyCoordinatorConfig(isDirectFlavor = false))
+        with(h) {
+            send(SafetyEvent.UiStartStealthRecord(elapsedMs = 1_000L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.StealthRecord)
+            effects.clear()
+
+            send(
+                SafetyEvent.SmsLocate("+2010", 1, 2_000L),
+                SafetyEvent.SmsTrackStart("+2010", 1, 2_100L),
+                SafetyEvent.SmsAlarmFlash("+2010", 1, 2_200L),
+                SafetyEvent.SmsLockMessage("+2010", 1, "+2011", 2_300L),
+                SafetyEvent.SmsCallbackCall("+2010", 1, 2_400L),
+                SafetyEvent.SmsRemoteWipe("+2010", 1, 2_500L),
+                SafetyEvent.SmsStatus("+2010", 1, 2_600L),
+                SafetyEvent.SmsStopAll("+2010", 1, 2_700L),
+            )
+
+            assertTrue(
+                "play flavor must never let any SMS command stop StealthRecord",
+                coordinator.snapshot.value.state is SafetyState.StealthRecord,
+            )
+            assertTrue("play flavor must emit zero effects for SMS commands, got $effects", effects.isEmpty())
+        }
+    }
+
+    @Test
+    fun `cold start ProcessRestartReconcile preserves safeSimulationEnabled during overdue timer escalation`() = runTest {
+        val wallNow = 1_700_000_000_000L
+        val h = TestHarness(
+            this,
+            initialConfig = SafetyCoordinatorConfig(isDirectFlavor = true),
+            initialWallClockMs = wallNow,
+        )
+        with(h) {
+            send(
+                SafetyEvent.ProcessRestartReconcile(
+                    persisted = PersistedRuntimeState(
+                        safetyTimerMainDeadlineEpochMs = wallNow - 120_000L,
+                        safetyTimerGraceDeadlineEpochMs = wallNow - 60_000L,
+                    ),
+                    isDevicePluggedIn = false,
+                    elapsedMs = 1_000L,
+                    safeSimulationEnabled = true,
+                ),
+            )
+            assertTrue(coordinator.snapshot.value.state is SafetyState.SosActive)
+            assertTrue(coordinator.snapshot.value.telemetry.safeSimulationEnabled)
+            val startSos = effects.filterIsInstance<SafetyEffect.StartSosActive>().single()
+            assertTrue(
+                "Overdue cold-start timer escalation MUST preserve safeSimulationEnabled=true",
+                startSos.safeSimulationEnabled,
+            )
+        }
+    }
+
+    @Test
+    fun `preempting IntruderCapture emits AbortIntruderCapture before acquiring higher-priority hardware`() = runTest {
+        val h = TestHarness(this, initialConfig = SafetyCoordinatorConfig(isDirectFlavor = true))
+        with(h) {
+            send(SafetyEvent.PasswordFailed(consecutiveCount = 3, elapsedMs = 1_000L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.IntruderCapture)
+
+            effects.clear()
+            send(SafetyEvent.UiStartStealthRecord(elapsedMs = 1_500L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.StealthRecord)
+            assertEquals(
+                listOf(SafetyEffect.AbortIntruderCapture::class, SafetyEffect.StartRecording::class),
+                effects.map { it::class },
+            )
+        }
+    }
+
+    @Test
+    fun `simulated RemoteWipe during StealthRecord keeps discardStaging false even if simulation toggles off mid-flush`() = runTest {
+        val h = TestHarness(this, initialConfig = SafetyCoordinatorConfig(isDirectFlavor = true))
+        with(h) {
+            send(
+                SafetyEvent.UiSetSafeSimulationMode(enabled = true, elapsedMs = 500L),
+                SafetyEvent.UiStartStealthRecord(elapsedMs = 1_000L),
+            )
+            val recSession = (coordinator.snapshot.value.state as SafetyState.StealthRecord).sessionId
+            effects.clear()
+
+            send(SafetyEvent.SmsRemoteWipe("+201001", subscriptionId = 3, elapsedMs = 1_500L))
+            val flushing = coordinator.snapshot.value.state as SafetyState.FlushingMedia
+            assertFalse("Simulated RemoteWipe MUST NOT discard live recording staging", flushing.discardStaging)
+            val flushEffect = effects.filterIsInstance<SafetyEffect.FlushRecording>().single()
+            assertFalse(flushEffect.discardStaging)
+
+            // User turns simulation OFF mid-flush -> snapshot simulatedOnly MUST still protect vault!
+            send(SafetyEvent.UiSetSafeSimulationMode(enabled = false, elapsedMs = 1_700L))
+            effects.clear()
+            send(SafetyEvent.MediaFlushCompleted(recSession, encryptedFileId = "saved-1", error = null, elapsedMs = 2_000L))
+            val wipeState = coordinator.snapshot.value.state as SafetyState.RemoteWipe
+            assertTrue(wipeState.simulatedOnly)
+            val wipeEffect = effects.filterIsInstance<SafetyEffect.ExecuteRemoteWipe>().single()
+            assertTrue(wipeEffect.simulatedOnly)
+        }
+    }
+
+    @Test
+    fun `P2 SosActive preempting ALARM_AUDIO_STREAM includes 200ms audio settle delay`() = runTest {
+        val h = TestHarness(this, initialConfig = SafetyCoordinatorConfig(isDirectFlavor = true, sosAutoCallEnabled = true))
+        with(h) {
+            send(SafetyEvent.SmsAlarmFlash("+201001", subscriptionId = 2, elapsedMs = 1_000L))
+            effects.clear()
+            send(SafetyEvent.UiTriggerSos(bypassCountdown = true, elapsedMs = 2_000L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.SosActive)
+            val startSos = effects.filterIsInstance<SafetyEffect.StartSosActive>().single()
+            assertEquals(200L, startSos.audioSettleDelayMs)
+        }
+    }
 }

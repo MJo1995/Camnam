@@ -206,4 +206,52 @@ class VaultRepositoryTest {
             assertTrue("Expected IllegalArgumentException for id='$bad'", rejected)
         }
     }
+
+    @Test
+    fun encryptStreamAndAddEntrySerializesAgainstRemoteWipeAndAbortsOnStaleGeneration() = runTest {
+        val keyProvider = TestKeyProvider()
+        val cryptoEngine = VaultCryptoEngine(keyProvider)
+        val repo = VaultRepository(
+            filesDir = tempFolder.root,
+            aeadProvider = { aead },
+            vaultCryptoEngine = cryptoEngine,
+            keyProvider = keyProvider,
+            ioDispatcher = Dispatchers.IO,
+        )
+
+        val genBeforeWipe = repo.currentWipeGeneration()
+        val written = repo.encryptStreamAndAddEntry(
+            entryId = "intruder-1",
+            mediaType = VaultMediaType.INTRUDER_PHOTO,
+            plaintextStream = "jpeg-data".encodeToByteArray().inputStream(),
+            createdAtEpochMs = 1_000L,
+            durationMs = 0L,
+            lensFacing = "FRONT",
+            expectedWipeGeneration = genBeforeWipe,
+        )
+        assertTrue(written != null && written.exists())
+        assertEquals(1, repo.loadIndex().size)
+
+        // RemoteWipe runs and advances wipeGeneration + destroys KEK
+        val wipeResult = repo.purgeAllForRemoteWipe()
+        assertTrue(wipeResult.success)
+        assertFalse(keyProvider.hasVaultKek())
+        assertTrue(repo.currentWipeGeneration() > genBeforeWipe)
+
+        // Delayed in-flight write carrying pre-wipe generation MUST abort with zero files and zero KEK recreation
+        val aborted = repo.encryptStreamAndAddEntry(
+            entryId = "intruder-stale",
+            mediaType = VaultMediaType.INTRUDER_PHOTO,
+            plaintextStream = "stale-jpeg".encodeToByteArray().inputStream(),
+            createdAtEpochMs = 2_000L,
+            durationMs = 0L,
+            lensFacing = "FRONT",
+            expectedWipeGeneration = genBeforeWipe,
+        )
+        assertEquals(null, aborted)
+        assertFalse(keyProvider.hasVaultKek())
+        assertTrue(repo.mediaDir.listFiles().orEmpty().isEmpty())
+        assertTrue(repo.indexDir.listFiles().orEmpty().isEmpty())
+        assertTrue(repo.entries.value.isEmpty())
+    }
 }

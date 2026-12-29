@@ -42,6 +42,7 @@ sealed interface SafetyEffect {
         val autoCallEnabled: Boolean,
         val trackingIntervalMinutes: Int,
         val safeSimulationEnabled: Boolean,
+        val audioSettleDelayMs: Long = 0L,
     ) : SafetyEffect
 
     data class StopSosActive(
@@ -161,6 +162,7 @@ sealed interface SafetyEffect {
         val subscriptionId: Int,
         val intervalMinutes: Int,
         val maxDurationMs: Long,
+        val safeSimulationEnabled: Boolean = false,
     ) : SafetyEffect
 
     data class StopTracking(

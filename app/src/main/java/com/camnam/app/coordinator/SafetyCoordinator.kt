@@ -136,11 +136,15 @@ class SafetyCoordinator(
             is SafetyEvent.SmsRemoteWipe -> handleRemoteWipe(current, event, config)
             is SafetyEvent.RemoteWipeCompleted -> handleRemoteWipeCompleted(current, event)
             is SafetyEvent.UiSafeStop -> handleSafeStop(current, event, smsReply = null)
-            is SafetyEvent.SmsStopAll -> handleSafeStop(
-                current,
-                event,
-                smsReply = if (config.isDirectFlavor) event.senderNumber to event.subscriptionId else null,
-            )
+            is SafetyEvent.SmsStopAll -> if (!config.isDirectFlavor) {
+                Reduction(current)
+            } else {
+                handleSafeStop(
+                    current,
+                    event,
+                    smsReply = event.senderNumber to event.subscriptionId,
+                )
+            }
 
             // --- P2: SOS & Safety Timer Escalation ---
             is SafetyEvent.UiTriggerSos -> handleSosTrigger(
@@ -253,6 +257,8 @@ class SafetyCoordinator(
         if (!config.isDirectFlavor) return Reduction(current)
         if (current.state is SafetyState.RemoteWipe) return Reduction(current)
 
+        val simulated = current.telemetry.safeSimulationEnabled
+        val discardStaging = !simulated
         val effects = mutableListOf<SafetyEffect>()
         val clearedTelemetry = clearTrackingAndTimer(current.telemetry, effects)
 
@@ -261,17 +267,18 @@ class SafetyCoordinator(
                 val flushing = SafetyState.FlushingMedia(
                     sessionId = state.sessionId,
                     reason = FlushReason.REMOTE_WIPE_ABORT,
-                    discardStaging = true,
+                    discardStaging = discardStaging,
                     postFlushAction = PostFlushAction.EnterRemoteWipe(
                         senderNumber = event.senderNumber,
                         subscriptionId = event.subscriptionId,
+                        simulatedOnly = simulated,
                     ),
                     previousLeases = state.requiredLeases,
                 )
                 effects += SafetyEffect.FlushRecording(
                     sessionId = state.sessionId,
                     reason = FlushReason.REMOTE_WIPE_ABORT,
-                    discardStaging = true,
+                    discardStaging = discardStaging,
                 )
                 effects += persistEffect(clearedTelemetry)
                 Reduction(
@@ -290,10 +297,11 @@ class SafetyCoordinator(
                 } else {
                     val upgraded = state.copy(
                         reason = FlushReason.REMOTE_WIPE_ABORT,
-                        discardStaging = true,
+                        discardStaging = discardStaging,
                         postFlushAction = PostFlushAction.EnterRemoteWipe(
                             senderNumber = event.senderNumber,
                             subscriptionId = event.subscriptionId,
+                            simulatedOnly = simulated,
                         ),
                     )
                     effects += persistEffect(clearedTelemetry)
@@ -314,6 +322,7 @@ class SafetyCoordinator(
                     current = current.copy(telemetry = clearedTelemetry),
                     senderNumber = event.senderNumber,
                     subscriptionId = event.subscriptionId,
+                    simulatedOnly = simulated,
                     elapsedMs = event.elapsedMs,
                     effects = effects,
                 )
@@ -325,20 +334,21 @@ class SafetyCoordinator(
         current: SafetySnapshot,
         senderNumber: String,
         subscriptionId: Int,
+        simulatedOnly: Boolean,
         elapsedMs: Long,
         effects: MutableList<SafetyEffect>,
     ): Reduction {
-        val simulatedOnly = current.telemetry.safeSimulationEnabled
+        val effectiveSimulated = simulatedOnly || current.telemetry.safeSimulationEnabled
         val wipeState = SafetyState.RemoteWipe(
             senderNumber = senderNumber,
             subscriptionId = subscriptionId,
-            simulatedOnly = simulatedOnly,
+            simulatedOnly = effectiveSimulated,
             startedAtElapsedMs = elapsedMs,
         )
         effects += SafetyEffect.ExecuteRemoteWipe(
             senderNumber = senderNumber,
             subscriptionId = subscriptionId,
-            simulatedOnly = simulatedOnly,
+            simulatedOnly = effectiveSimulated,
         )
         effects += persistEffect(current.telemetry)
         return Reduction(
@@ -594,6 +604,9 @@ class SafetyCoordinator(
             }
 
             else -> {
+                val needsAudioSettle =
+                    HardwareLease.ALARM_AUDIO_STREAM in state.requiredLeases &&
+                        postFlushAction is PostFlushAction.EnterSosActive
                 teardownNonRecordingState(state, current.telemetry, sendSosReassurance = false, effects)
                 enterPostFlushTarget(
                     current = current,
@@ -602,6 +615,7 @@ class SafetyCoordinator(
                     config = config,
                     effects = effects,
                     preserveRecentsOnSosCountdown = false,
+                    callbackAudioSettleMs = if (needsAudioSettle) AUDIO_SETTLE_DELAY_MS else 0L,
                 )
             }
         }
@@ -675,6 +689,7 @@ class SafetyCoordinator(
         elapsedMs: Long,
         config: SafetyCoordinatorConfig,
         effects: MutableList<SafetyEffect>,
+        audioSettleDelayMs: Long = 0L,
     ): Reduction {
         cooldownGuard.recordSosTriggered(elapsedMs)
         val endsAtEpochMs = wallClockMs() + MAX_TRACKING_DURATION_MS
@@ -706,6 +721,7 @@ class SafetyCoordinator(
             autoCallEnabled = config.sosAutoCallEnabled,
             trackingIntervalMinutes = config.sosTrackingIntervalMinutes,
             safeSimulationEnabled = updatedTelemetry.safeSimulationEnabled,
+            audioSettleDelayMs = audioSettleDelayMs,
         )
         effects += persistEffect(updatedTelemetry)
         return Reduction(
@@ -1037,6 +1053,7 @@ class SafetyCoordinator(
                 elapsedMs = elapsedMs,
                 config = config,
                 effects = effects,
+                audioSettleDelayMs = callbackAudioSettleMs,
             )
 
             PostFlushAction.EnterSafetyTimerAlarm -> {
@@ -1139,6 +1156,7 @@ class SafetyCoordinator(
                 current = current,
                 senderNumber = postFlushAction.senderNumber,
                 subscriptionId = postFlushAction.subscriptionId,
+                simulatedOnly = postFlushAction.simulatedOnly,
                 elapsedMs = elapsedMs,
                 effects = effects,
             )
@@ -1459,6 +1477,7 @@ class SafetyCoordinator(
                     subscriptionId = event.subscriptionId,
                     intervalMinutes = session.intervalMinutes,
                     maxDurationMs = session.maxDurationMs,
+                    safeSimulationEnabled = nextTelemetry.safeSimulationEnabled,
                 ),
                 persistEffect(nextTelemetry),
             ),
@@ -1634,6 +1653,12 @@ class SafetyCoordinator(
                 healthNotice = notice,
             )
 
+            is SafetyState.FlushingMedia,
+            is SafetyState.RemoteWipe,
+            -> Reduction(
+                current.copy(telemetry = current.telemetry.copy(activeHealthNotice = notice)),
+            )
+
             else -> {
                 val effects = mutableListOf<SafetyEffect>()
                 teardownNonRecordingState(current.state, current.telemetry, sendSosReassurance = false, effects)
@@ -1755,10 +1780,12 @@ class SafetyCoordinator(
             effects += SafetyEffect.VerifyActiveSimsPostBoot
         }
 
+        val effectiveSafeSim = current.telemetry.safeSimulationEnabled || event.safeSimulationEnabled
         val reconciledTelemetry = current.telemetry.copy(
             gpsActive = sosTracking != null || antiTheftTracking != null,
             sosTrackingSession = sosTracking,
             antiTheftTrackingSession = antiTheftTracking,
+            safeSimulationEnabled = effectiveSafeSim,
             safetyTimer = reconciledTimer,
             chargerAlarmArmed = reconciledChargerArmed,
             lowBatteryAlertSentLatch = persisted.lowBatteryAlertSentLatch,

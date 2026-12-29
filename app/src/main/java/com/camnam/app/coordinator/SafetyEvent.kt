@@ -162,5 +162,6 @@ sealed interface SafetyEvent {
         val persisted: PersistedRuntimeState,
         val isDevicePluggedIn: Boolean,
         override val elapsedMs: Long,
+        val safeSimulationEnabled: Boolean = false,
     ) : SafetyEvent
 }

@@ -20,4 +20,6 @@ interface DeviceAdminGateway {
         callbackNumber: String? = null,
     ): DeviceAdminResult
     suspend fun captureIntruderPhoto(sessionId: String): DeviceAdminResult
+    fun dismissRecoveryOverlay() = Unit
+    suspend fun abortIntruderCapture(sessionId: String? = null) = Unit
 }

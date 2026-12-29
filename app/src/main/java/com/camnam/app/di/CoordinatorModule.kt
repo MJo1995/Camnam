@@ -31,6 +31,7 @@ import com.camnam.app.engine.recording.RecordingEngine
 import com.camnam.app.engine.timer.SafetyTimerEngine
 import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.FlavorCapabilities
+import com.camnam.app.gateway.FlavorSafetyEffectGateway
 import com.camnam.app.gateway.SimMonitorGateway
 import com.camnam.app.receiver.AndroidChargingStateProvider
 import com.camnam.app.receiver.AndroidWatchdogLauncher
@@ -55,6 +56,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -153,11 +155,14 @@ object CoordinatorModule {
         runtimeStateRepo: RuntimeStateRepo,
         vaultRepository: VaultRepository,
         simMonitorGateway: SimMonitorGateway,
+        flavorSafetyEffectGateway: FlavorSafetyEffectGateway,
         watchdogLauncher: WatchdogLauncher,
         recordingEngine: RecordingEngine,
         sirenStrobeEngine: SirenStrobeEngine,
         safetyTimerEngine: SafetyTimerEngine,
         safetyCoordinatorProvider: Provider<SafetyCoordinator>,
+        @ApplicationScope applicationScope: CoroutineScope,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
     ): SafetyEffectExecutor = SafetyEffectExecutor { effect ->
         fun startAlarmWithWatchdogFallback(
             mode: AlarmMode,
@@ -328,7 +333,9 @@ object CoordinatorModule {
             }
 
             SafetyEffect.SweepOrphanedStagingFiles -> {
-                runCatching { vaultRepository.recoverOrphanedStagingFiles() }
+                applicationScope.launch(ioDispatcher) {
+                    runCatching { vaultRepository.recoverOrphanedStagingFiles() }
+                }
             }
 
             SafetyEffect.VerifyActiveSimsPostBoot -> {
@@ -350,8 +357,7 @@ object CoordinatorModule {
             }
 
             else -> {
-                // Remaining direct-flavor effects (SOS, SMS, DeviceAdmin, RemoteWipe)
-                // are wired sequentially in Phase 3 (T-17 through T-23).
+                flavorSafetyEffectGateway.execute(effect)
             }
         }
     }

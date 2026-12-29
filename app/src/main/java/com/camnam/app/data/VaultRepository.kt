@@ -10,7 +10,9 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -86,6 +88,7 @@ class VaultRepository internal constructor(
     )
 
     private val mutex = Mutex()
+    private val wipeGeneration = AtomicLong(0L)
     private val json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
@@ -100,6 +103,8 @@ class VaultRepository internal constructor(
     val thumbsDir: File get() = File(vaultRootDir, THUMBS_DIR)
     val stagingDir: File get() = File(vaultRootDir, STAGING_DIR)
     val indexFile: File get() = File(indexDir, VAULT_INDEX_FILE)
+
+    fun currentWipeGeneration(): Long = wipeGeneration.get()
 
     /**
      * Ensures app-private vault subdirectories and `.nomedia` sentinels exist so
@@ -158,6 +163,92 @@ class VaultRepository internal constructor(
             writeIndexLocked(updated)
             _entries.value = updated
             updated
+        }
+    }
+
+    /**
+     * Atomically encrypts [plaintextStream] into `vault/media/` and appends its metadata entry
+     * to `vault_index.cnv` under [mutex], serialized strictly against [purgeAllForRemoteWipe].
+     *
+     * If [expectedWipeGeneration] does not match the current wipe generation (or [shouldAbort]
+     * returns `true`), returns `null` without creating directories, regenerating Keystore KEK,
+     * writing media files, or updating `vault_index.cnv`.
+     */
+    suspend fun encryptStreamAndAddEntry(
+        entryId: String,
+        mediaType: VaultMediaType,
+        plaintextStream: InputStream,
+        createdAtEpochMs: Long,
+        durationMs: Long,
+        lensFacing: String,
+        recovered: Boolean = false,
+        expectedWipeGeneration: Long? = null,
+        shouldAbort: () -> Boolean = { false },
+        resolveDurationMs: ((destFile: File) -> Long)? = null,
+        onBeforeIndexLocked: ((destFile: File) -> Unit)? = null,
+    ): File? = withContext(ioDispatcher) {
+        requireSafePathSegment(entryId, "entry id")
+        mutex.withLock {
+            if ((expectedWipeGeneration != null && wipeGeneration.get() != expectedWipeGeneration) ||
+                shouldAbort()
+            ) {
+                return@withLock null
+            }
+
+            val destFile = mediaFileFor(entryId, mediaType)
+            val tempFile = File(destFile.parentFile, "${destFile.name}.part")
+            try {
+                FileOutputStream(tempFile).use { fos ->
+                    vaultCryptoEngine.encryptStream(plaintextStream, fos)
+                    fos.fd.sync()
+                }
+
+                if ((expectedWipeGeneration != null && wipeGeneration.get() != expectedWipeGeneration) ||
+                    shouldAbort()
+                ) {
+                    tempFile.delete()
+                    return@withLock null
+                }
+
+                if (!tempFile.renameTo(destFile)) {
+                    FileInputStream(tempFile).use { input ->
+                        FileOutputStream(destFile).use { fos ->
+                            input.copyTo(fos)
+                            fos.fd.sync()
+                        }
+                    }
+                    tempFile.delete()
+                }
+
+                onBeforeIndexLocked?.invoke(destFile)
+                if ((expectedWipeGeneration != null && wipeGeneration.get() != expectedWipeGeneration) ||
+                    shouldAbort()
+                ) {
+                    destFile.delete()
+                    return@withLock null
+                }
+                val finalDurationMs = resolveDurationMs?.invoke(destFile) ?: durationMs
+                val entry = VaultEntry(
+                    id = entryId,
+                    createdAtEpochMs = createdAtEpochMs,
+                    durationMs = finalDurationMs,
+                    sizeBytes = destFile.length(),
+                    mediaType = mediaType,
+                    lensFacing = lensFacing,
+                    recovered = recovered,
+                )
+                val current = readIndexLocked().filterNot { it.id == entry.id }
+                val updated = (current + entry).sortedByDescending { it.createdAtEpochMs }
+                writeIndexLocked(updated)
+                _entries.value = updated
+                destFile
+            } catch (t: Throwable) {
+                tempFile.delete()
+                destFile.delete()
+                throw t
+            } finally {
+                tempFile.delete()
+            }
         }
     }
 
@@ -250,25 +341,29 @@ class VaultRepository internal constructor(
 
     /**
      * P1 RemoteWipe execution (`ARCHITECTURE.md §5.4`):
-     * 1. Destroys hardware KEK (`camnam_vault_kek_v1`) for instant cryptographic erasure.
-     * 2. Recursively deletes `vault/media`, `vault/thumbs`, `vault/staging`, and `vault/index`.
-     * 3. Recreates clean empty directories with `.nomedia` markers.
-     * 4. Verifies `0` files remain across all four vault directories and returns [RemoteWipeResult].
+     * 1. Advances [wipeGeneration] under [mutex] to invalidate any concurrent in-flight vault write.
+     * 2. Destroys hardware KEK (`camnam_vault_kek_v1`) for instant cryptographic erasure.
+     * 3. Recursively deletes `vault/media`, `vault/thumbs`, `vault/staging`, and `vault/index`.
+     * 4. Recreates clean empty directories with `.nomedia` markers.
+     * 5. Verifies `0` files remain across all four vault directories and returns [RemoteWipeResult].
      */
     suspend fun purgeAllForRemoteWipe(): RemoteWipeResult = withContext(ioDispatcher) {
         mutex.withLock {
+            wipeGeneration.incrementAndGet()
             val targetDirs = listOf(mediaDir, thumbsDir, stagingDir, indexDir)
             val filesBefore = targetDirs.sumOf { countFilesRecursively(it) }
 
-            keyProvider.destroyVaultKek()
-            val allDeleted = targetDirs.all { dir -> !dir.exists() || dir.deleteRecursively() }
+            runCatching { keyProvider.destroyVaultKek() }
+            val allDeleted = targetDirs
+                .map { dir -> !dir.exists() || runCatching { dir.deleteRecursively() }.getOrDefault(false) }
+                .all { it }
             ensureVaultStructure()
             _entries.value = emptyList()
 
             val remainingFiles = targetDirs.sumOf { countFilesRecursively(it) }
             val filesDeleted = (filesBefore - remainingFiles).coerceAtLeast(0)
             RemoteWipeResult(
-                success = allDeleted && remainingFiles == 0 && !keyProvider.hasVaultKek(),
+                success = allDeleted && remainingFiles == 0 && !runCatching { keyProvider.hasVaultKek() }.getOrDefault(true),
                 filesDeleted = filesDeleted,
             )
         }

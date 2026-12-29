@@ -4,11 +4,13 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import com.camnam.app.coordinator.SafetyEffect
 import com.camnam.app.gateway.BatteryAlertGateway
 import com.camnam.app.gateway.CallDispatchGateway
 import com.camnam.app.gateway.CallDispatchResult
 import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.DeviceAdminResult
+import com.camnam.app.gateway.FlavorSafetyEffectGateway
 import com.camnam.app.gateway.RemoteGpsGateway
 import com.camnam.app.gateway.RemoteGpsResult
 import com.camnam.app.gateway.SimMonitorGateway
@@ -72,6 +74,10 @@ class NoOpDeviceAdminGateway @Inject constructor() : DeviceAdminGateway {
 
     override suspend fun captureIntruderPhoto(sessionId: String): DeviceAdminResult =
         DeviceAdminResult.UnsupportedInFlavor
+
+    override fun dismissRecoveryOverlay() = Unit
+
+    override suspend fun abortIntruderCapture(sessionId: String?) = Unit
 }
 
 @Singleton
@@ -98,4 +104,9 @@ class NoOpRemoteGpsGateway @Inject constructor() : RemoteGpsGateway {
     override fun isAvailable(): Boolean = false
     override suspend fun ensureLocationEnabled(): RemoteGpsResult =
         RemoteGpsResult.UnsupportedInFlavor
+}
+
+@Singleton
+class NoOpFlavorSafetyEffectGateway @Inject constructor() : FlavorSafetyEffectGateway {
+    override suspend fun execute(effect: SafetyEffect) = Unit
 }

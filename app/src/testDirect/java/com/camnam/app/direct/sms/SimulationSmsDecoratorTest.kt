@@ -124,6 +124,34 @@ class SimulationSmsDecoratorTest {
         assertTrue(store.entries.value.isEmpty())
     }
 
+    @Test
+    fun simulatedRemoteWipeConfirmationIsInterceptedAndLoggedWithoutTouchingDelegate() = runTest {
+        val delegate = RecordingSmsDelegate()
+        val store = SimulationLogStore()
+        val formatter = SmsMessageFormatter()
+        val decorator = SimulationSmsDecorator(
+            delegate = delegate,
+            simulationLogStore = store,
+            isSimulationEnabled = { true },
+        )
+
+        val confirmBody = formatter.formatWipeConfirmation(
+            success = true,
+            filesDeleted = 0,
+            simulatedOnly = true,
+            arabic = false,
+        )
+        assertEquals(
+            SmsDispatchResult.Simulated,
+            decorator.sendSingle("+201009999999", confirmBody, preferredSubscriptionId = 3),
+        )
+        assertEquals(0, delegate.sendCount)
+        assertEquals(1, store.entries.value.size)
+        assertTrue(store.entries.value.single().formattedLine.contains("SUB 3"))
+        assertTrue(store.entries.value.single().message.contains("SIMULATED"))
+        assertTrue(!SmsMessageFormatter.hasForbiddenUrl(confirmBody))
+    }
+
     private class RecordingSmsDelegate : SmsDispatchGateway {
         var sendCount = 0
         val lastSubscriptionIds = mutableListOf<Int?>()

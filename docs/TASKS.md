@@ -141,7 +141,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 3.3)`, `docs/ARCHITECTURE.md §1.2, §3.1, §6.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 
-- [ ] **T-21: Wire SMS Anti-Theft Command Handlers (`ALARM`, `LOCK`, `CALL`, `WIPE`, `STATUS`, `STOP`)**
+- [x] **T-21: Wire SMS Anti-Theft Command Handlers (`ALARM`, `LOCK`, `CALL`, `WIPE`, `STATUS`, `STOP`)**
   - **Target:** `src/direct` & `src/main` (`SafetyCoordinator` effect wiring for all 8 SMS commands, `RemoteWipe` cryptographic + physical purge with Safe Simulation guard)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 3.4), §2.1`, `docs/ARCHITECTURE.md §2.1, §5.4`, `docs/STATE_AND_INTERACTIONS.md §2–§4`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.coordinator.SafetyCoordinatorTest" && ./gradlew testDirectDebugUnitTest --tests "com.camnam.app.direct.sms.SimulationSmsDecoratorTest" && ./gradlew assembleDirectDebug assemblePlayDebug`

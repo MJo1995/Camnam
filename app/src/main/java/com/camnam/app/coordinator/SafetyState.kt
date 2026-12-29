@@ -38,7 +38,11 @@ sealed interface PostFlushAction {
         val recoveryContact: String,
     ) : PostFlushAction
     data class EnterAntiTheftCallbackCall(val senderNumber: String, val subscriptionId: Int) : PostFlushAction
-    data class EnterRemoteWipe(val senderNumber: String, val subscriptionId: Int) : PostFlushAction
+    data class EnterRemoteWipe(
+        val senderNumber: String,
+        val subscriptionId: Int,
+        val simulatedOnly: Boolean = false,
+    ) : PostFlushAction
 }
 
 /**

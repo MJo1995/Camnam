@@ -4,7 +4,12 @@ import android.os.SystemClock
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.data.SimulationLogStore
+import com.camnam.app.direct.AndroidDirectTelemetryPort
+import com.camnam.app.direct.AndroidDirectTrackingServicePort
 import com.camnam.app.direct.DirectCapabilities
+import com.camnam.app.direct.DirectSafetyEffectGateway
+import com.camnam.app.direct.DirectTelemetryPort
+import com.camnam.app.direct.DirectTrackingServicePort
 import com.camnam.app.direct.StubDirectBatteryAlertGateway
 import com.camnam.app.direct.StubDirectRemoteGpsGateway
 import com.camnam.app.direct.StubDirectSimMonitorGateway
@@ -30,6 +35,7 @@ import com.camnam.app.gateway.BatteryAlertGateway
 import com.camnam.app.gateway.CallDispatchGateway
 import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.FlavorCapabilities
+import com.camnam.app.gateway.FlavorSafetyEffectGateway
 import com.camnam.app.gateway.RemoteGpsGateway
 import com.camnam.app.gateway.SimMonitorGateway
 import com.camnam.app.gateway.SmsDispatchGateway
@@ -85,6 +91,22 @@ abstract class FlavorBindingsModule {
     @Binds
     @Singleton
     abstract fun bindRecoveryLockLauncher(impl: UnwiredRecoveryLockLauncher): RecoveryLockLauncher
+
+    @Binds
+    @Singleton
+    abstract fun bindFlavorSafetyEffectGateway(
+        impl: DirectSafetyEffectGateway,
+    ): FlavorSafetyEffectGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindDirectTelemetryPort(impl: AndroidDirectTelemetryPort): DirectTelemetryPort
+
+    @Binds
+    @Singleton
+    abstract fun bindDirectTrackingServicePort(
+        impl: AndroidDirectTrackingServicePort,
+    ): DirectTrackingServicePort
 
     @Binds
     @Singleton

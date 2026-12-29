@@ -341,6 +341,28 @@ class IntruderPhotoCapture internal constructor(
         jobToCancel?.cancel()
     }
 
+    /**
+     * Cancels the active front-camera capture (matching [sessionId], or any active capture if `null`)
+     * and awaits teardown completion up to [timeoutMs] so Camera2 `onClosed()` finishes before a
+     * higher-priority mode acquires camera/torch/wipe resources.
+     */
+    suspend fun abortActiveCaptureAndAwait(
+        sessionId: String? = null,
+        timeoutMs: Long = ABORT_WAIT_TIMEOUT_MS,
+    ) {
+        val jobToCancel = synchronized(activeJobLock) {
+            if (sessionId == null || activeSessionId == sessionId) {
+                activeCaptureJob
+            } else {
+                null
+            }
+        } ?: return
+        jobToCancel.cancel()
+        withTimeoutOrNull(timeoutMs) {
+            jobToCancel.join()
+        }
+    }
+
     suspend fun captureAndEncrypt(
         sessionId: String = UUID.randomUUID().toString(),
         timeoutMs: Long = DEFAULT_CAPTURE_TIMEOUT_MS,
@@ -363,10 +385,9 @@ class IntruderPhotoCapture internal constructor(
                 activeCaptureJob = thisJob
             }
 
+            val wipeGenBeforeCapture = vaultRepository.currentWipeGeneration()
             var jpegBytes: ByteArray? = null
             val entryId = UUID.randomUUID().toString()
-            val destFile = vaultRepository.mediaFileFor(entryId, VaultMediaType.INTRUDER_PHOTO)
-            val tempFile = File(destFile.parentFile, "${destFile.name}.part")
             try {
                 val captured = cameraPort.captureFrontJpegBytes(timeoutMs)
                 jpegBytes = captured
@@ -374,44 +395,26 @@ class IntruderPhotoCapture internal constructor(
                     return@withLock IntruderCaptureOutcome.Failed("empty_jpeg_payload")
                 }
 
-                // Encrypt directly from RAM into sibling .part then atomically rename to .cnv.
-                FileOutputStream(tempFile).use { fos ->
-                    vaultCryptoEngine.encryptStream(ByteArrayInputStream(captured), fos)
-                    fos.fd.sync()
-                }
-                if (!tempFile.renameTo(destFile)) {
-                    FileInputStream(tempFile).use { input ->
-                        FileOutputStream(destFile).use { fos ->
-                            input.copyTo(fos)
-                            fos.fd.sync()
-                        }
-                    }
-                    tempFile.delete()
-                }
+                // Serialize encryption + vault_index.cnv update under VaultRepository mutex
+                // so a concurrent RemoteWipe can never race or regenerate KEK mid-write.
+                val encryptedFile = vaultRepository.encryptStreamAndAddEntry(
+                    entryId = entryId,
+                    mediaType = VaultMediaType.INTRUDER_PHOTO,
+                    plaintextStream = ByteArrayInputStream(captured),
+                    createdAtEpochMs = wallClockMs(),
+                    durationMs = 0L,
+                    lensFacing = "FRONT",
+                    recovered = false,
+                    expectedWipeGeneration = wipeGenBeforeCapture,
+                ) ?: return@withLock IntruderCaptureOutcome.Failed("aborted_by_remote_wipe")
 
-                vaultRepository.addEntry(
-                    VaultEntry(
-                        id = entryId,
-                        createdAtEpochMs = wallClockMs(),
-                        durationMs = 0L,
-                        sizeBytes = destFile.length(),
-                        mediaType = VaultMediaType.INTRUDER_PHOTO,
-                        lensFacing = "FRONT",
-                        recovered = false,
-                    ),
-                )
-                IntruderCaptureOutcome.Captured(entryId = entryId, encryptedFile = destFile)
+                IntruderCaptureOutcome.Captured(entryId = entryId, encryptedFile = encryptedFile)
             } catch (ce: CancellationException) {
-                tempFile.delete()
-                destFile.delete()
                 throw ce
             } catch (t: Throwable) {
-                tempFile.delete()
-                destFile.delete()
                 IntruderCaptureOutcome.Failed(t.message ?: "intruder_capture_failed")
             } finally {
                 jpegBytes?.let { Arrays.fill(it, 0) }
-                tempFile.delete()
                 synchronized(activeJobLock) {
                     if (activeCaptureJob === thisJob) {
                         activeCaptureJob = null
@@ -424,5 +427,6 @@ class IntruderPhotoCapture internal constructor(
 
     companion object {
         const val DEFAULT_CAPTURE_TIMEOUT_MS = 5_000L
+        const val ABORT_WAIT_TIMEOUT_MS = 1_000L
     }
 }

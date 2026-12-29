@@ -8,6 +8,7 @@ import android.os.SystemClock
 import com.camnam.app.coordinator.PersistedRuntimeState
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.coordinator.SafetyEvent
+import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.data.RuntimeStateRepo
 import com.camnam.app.data.toPersistedRuntimeState
 import com.camnam.app.gateway.FlavorCapabilities
@@ -16,6 +17,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
 
 /**
@@ -87,11 +89,13 @@ class BootReconcileOrchestrator internal constructor(
     private val watchdogLauncher: WatchdogLauncher,
     private val safetyCoordinator: SafetyCoordinator,
     private val elapsedClockMs: () -> Long,
+    private val loadSafeSimulationEnabled: suspend () -> Boolean = { false },
 ) {
     @Inject
     constructor(
         capabilities: FlavorCapabilities,
         runtimeStateRepo: RuntimeStateRepo,
+        configPreferencesRepo: ConfigPreferencesRepo,
         chargingStateProvider: ChargingStateProvider,
         watchdogLauncher: WatchdogLauncher,
         safetyCoordinator: SafetyCoordinator,
@@ -102,6 +106,16 @@ class BootReconcileOrchestrator internal constructor(
         watchdogLauncher = watchdogLauncher,
         safetyCoordinator = safetyCoordinator,
         elapsedClockMs = SystemClock::elapsedRealtime,
+        loadSafeSimulationEnabled = {
+            try {
+                configPreferencesRepo.current().safeSimulationModeEnabled
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Fail-closed: preserve Safe Simulation Mode on transient DataStore/Keystore errors.
+                true
+            }
+        },
     )
 
     private val processReconciled = AtomicBoolean(false)
@@ -111,11 +125,17 @@ class BootReconcileOrchestrator internal constructor(
             return BootReconcileOutcome(ignoredAction = true)
         }
 
-        val persisted = loadPersistedState()
+        val (persisted, loadFailed) = readPersistedStateSafe()
+        val safeSimEnabled = loadFailed || readSafeSimulationFailClosed()
         val isPluggedIn = chargingStateProvider.isDevicePluggedIn()
         val nowElapsed = elapsedClockMs()
 
-        val dispatched = dispatchProcessReconcileOnce(persisted, isPluggedIn, nowElapsed)
+        val dispatched = dispatchProcessReconcileOnce(
+            persisted = persisted,
+            isDevicePluggedIn = isPluggedIn,
+            elapsedMs = nowElapsed,
+            safeSimulationEnabled = safeSimEnabled,
+        )
         val shouldStart = shouldStartWatchdog(
             runsPersistentWatchdog = capabilities.runsPersistentWatchdog,
             chargerAlarmArmed = persisted.chargerAlarmArmed,
@@ -156,9 +176,15 @@ class BootReconcileOrchestrator internal constructor(
             return false
         }
         if (processReconciled.get()) return false
-        val persisted = loadPersistedState()
+        val (persisted, loadFailed) = readPersistedStateSafe()
+        val safeSimEnabled = loadFailed || readSafeSimulationFailClosed()
         val isPluggedIn = chargingStateProvider.isDevicePluggedIn()
-        return dispatchProcessReconcileOnce(persisted, isPluggedIn, elapsedClockMs())
+        return dispatchProcessReconcileOnce(
+            persisted = persisted,
+            isDevicePluggedIn = isPluggedIn,
+            elapsedMs = elapsedClockMs(),
+            safeSimulationEnabled = safeSimEnabled,
+        )
     }
 
     /**
@@ -181,11 +207,17 @@ class BootReconcileOrchestrator internal constructor(
             return currentSnapshot.telemetry.chargerAlarmArmed
         }
 
-        val persisted = loadPersistedState()
+        val (persisted, loadFailed) = readPersistedStateSafe()
+        val safeSimEnabled = loadFailed || readSafeSimulationFailClosed()
         val isPluggedIn = chargingStateProvider.isDevicePluggedIn()
         val persistedChargerRemainsArmed = persisted.chargerAlarmArmed && isPluggedIn
 
-        dispatchProcessReconcileOnce(persisted, isPluggedIn, elapsedClockMs())
+        dispatchProcessReconcileOnce(
+            persisted = persisted,
+            isDevicePluggedIn = isPluggedIn,
+            elapsedMs = elapsedClockMs(),
+            safeSimulationEnabled = safeSimEnabled,
+        )
 
         if (safetyCoordinator.snapshot.value.revision == 0L) {
             kotlinx.coroutines.withTimeoutOrNull(settleTimeoutMs) {
@@ -201,10 +233,28 @@ class BootReconcileOrchestrator internal constructor(
         }
     }
 
+    private suspend fun readPersistedStateSafe(): Pair<PersistedRuntimeState, Boolean> = try {
+        loadPersistedState() to false
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        // Proceed with defaults and force safeSimulationEnabled=true so persistent Watchdog starts.
+        PersistedRuntimeState() to true
+    }
+
+    private suspend fun readSafeSimulationFailClosed(): Boolean = try {
+        loadSafeSimulationEnabled()
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (_: Throwable) {
+        true
+    }
+
     private fun dispatchProcessReconcileOnce(
         persisted: PersistedRuntimeState,
         isDevicePluggedIn: Boolean,
         elapsedMs: Long,
+        safeSimulationEnabled: Boolean,
     ): Boolean {
         if (safetyCoordinator.snapshot.value.revision > 0L) {
             processReconciled.set(true)
@@ -216,6 +266,7 @@ class BootReconcileOrchestrator internal constructor(
                 persisted = persisted,
                 isDevicePluggedIn = isDevicePluggedIn,
                 elapsedMs = elapsedMs,
+                safeSimulationEnabled = safeSimulationEnabled,
             ),
         )
         return true

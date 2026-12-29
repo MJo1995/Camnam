@@ -204,55 +204,64 @@ class ChunkSegmentManager internal constructor(
             return@withContext null
         }
 
+        val wipeGen = vaultRepository.currentWipeGeneration()
         val entryId = idGenerator()
-        val destMediaFile = vaultRepository.mediaFileFor(entryId, VaultMediaType.VIDEO)
-        val destThumbFile = vaultRepository.thumbnailFileFor(entryId)
+        var destThumbFile: File? = null
 
         try {
-            // Best-effort encrypted thumbnail extraction while staging MP4 is still present.
-            runCatching {
-                generateThumbnail(stagingFile, destThumbFile)
-            }
-
-            if (isDiscardRequested()) {
-                destMediaFile.delete()
-                destThumbFile.delete()
+            if (isDiscardRequested() || vaultRepository.currentWipeGeneration() != wipeGen) {
                 stagingFile.delete()
                 return@withContext null
             }
 
-            // Stream-encrypt MP4 into framed CNV001 file in O(1) RAM.
-            vaultCryptoEngine.encryptFile(stagingFile, destMediaFile)
-
-            if (isDiscardRequested()) {
-                destMediaFile.delete()
-                destThumbFile.delete()
-                stagingFile.delete()
-                return@withContext null
-            }
-
-            val measuredDurationMs = runCatching {
-                extractDurationMs(stagingFile)
-            }.getOrNull()
             val fallbackDurationMs = (chunk.endedAtEpochMs - chunk.startedAtEpochMs).coerceAtLeast(0L)
-            val durationMs = measuredDurationMs?.takeIf { it > 0L } ?: fallbackDurationMs
+            val encryptedFile = java.io.FileInputStream(stagingFile).use { input ->
+                vaultRepository.encryptStreamAndAddEntry(
+                    entryId = entryId,
+                    mediaType = VaultMediaType.VIDEO,
+                    plaintextStream = input,
+                    createdAtEpochMs = chunk.startedAtEpochMs,
+                    durationMs = fallbackDurationMs,
+                    lensFacing = lensFacing.name,
+                    recovered = false,
+                    expectedWipeGeneration = wipeGen,
+                    shouldAbort = isDiscardRequested,
+                    resolveDurationMs = {
+                        val measuredDurationMs = runCatching {
+                            extractDurationMs(stagingFile)
+                        }.getOrNull()
+                        measuredDurationMs?.takeIf { it > 0L } ?: fallbackDurationMs
+                    },
+                    onBeforeIndexLocked = {
+                        // Runs exclusively under VaultRepository.mutex after wipeGeneration is
+                        // confirmed, so thumbnail encryption can never recreate a wiped KEK.
+                        val thumbFile = File(vaultRepository.thumbsDir, "$entryId.thumb.cnv")
+                        destThumbFile = thumbFile
+                        runCatching {
+                            generateThumbnail(stagingFile, thumbFile)
+                        }
+                    },
+                )
+            }
 
-            val entry = VaultEntry(
-                id = entryId,
-                createdAtEpochMs = chunk.startedAtEpochMs,
-                durationMs = durationMs,
-                sizeBytes = destMediaFile.length(),
-                mediaType = VaultMediaType.VIDEO,
-                lensFacing = lensFacing.name,
-                recovered = false,
-            )
-            vaultRepository.addEntry(entry)
+            if (encryptedFile == null) {
+                destThumbFile?.delete()
+                stagingFile.delete()
+                return@withContext null
+            }
 
             stagingFile.delete()
             entryId
+        } catch (fnf: java.io.FileNotFoundException) {
+            destThumbFile?.delete()
+            stagingFile.delete()
+            if (isDiscardRequested() || vaultRepository.currentWipeGeneration() != wipeGen) {
+                null
+            } else {
+                throw fnf
+            }
         } catch (t: Throwable) {
-            destMediaFile.delete()
-            destThumbFile.delete()
+            destThumbFile?.delete()
             stagingFile.delete()
             throw t
         }

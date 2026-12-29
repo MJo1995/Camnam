@@ -379,6 +379,7 @@ class BootReconcileTest {
         isPluggedIn: Boolean,
         watchdogStartSucceeds: Boolean = true,
         wallNowMs: Long = 1_700_000_000_000L,
+        loadSafeSimulationEnabled: suspend () -> Boolean = { false },
     ): BootHarness {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val recents = FakeRecentsController()
@@ -404,6 +405,7 @@ class BootReconcileTest {
             },
             safetyCoordinator = coordinator,
             elapsedClockMs = { 5_000L },
+            loadSafeSimulationEnabled = loadSafeSimulationEnabled,
         )
 
         return BootHarness(
@@ -413,6 +415,41 @@ class BootReconcileTest {
             effects = effects,
             watchdogStartCallsProvider = { startCalls },
         )
+    }
+
+    @Test
+    fun coldStartOverdueTimerEscalationPreservesSafeSimulationAndFailsClosedOnReadError() = runTest {
+        val wallNow = 1_700_000_000_000L
+        val overdue = PersistedRuntimeState(
+            safetyTimerMainDeadlineEpochMs = wallNow - 180_000L,
+            safetyTimerGraceDeadlineEpochMs = wallNow - 60_000L,
+        )
+
+        val simEnv = createHarness(
+            isDirect = true,
+            persisted = overdue,
+            isPluggedIn = false,
+            wallNowMs = wallNow,
+            loadSafeSimulationEnabled = { true },
+        )
+        simEnv.orchestrator.handleBootBroadcast(BootReconcileOrchestrator.ACTION_BOOT_COMPLETED)
+        runCurrent()
+        assertTrue(simEnv.coordinator.snapshot.value.telemetry.safeSimulationEnabled)
+        val simStartSos = simEnv.effects.filterIsInstance<SafetyEffect.StartSosActive>().single()
+        assertTrue(simStartSos.safeSimulationEnabled)
+
+        val errorEnv = createHarness(
+            isDirect = true,
+            persisted = overdue,
+            isPluggedIn = false,
+            wallNowMs = wallNow,
+            loadSafeSimulationEnabled = { error("keystore unavailable") },
+        )
+        errorEnv.orchestrator.ensureReconciledAndAwaitSettled()
+        runCurrent()
+        assertTrue(errorEnv.coordinator.snapshot.value.telemetry.safeSimulationEnabled)
+        val errStartSos = errorEnv.effects.filterIsInstance<SafetyEffect.StartSosActive>().single()
+        assertTrue("Transient read error MUST fail closed to safeSimulationEnabled=true", errStartSos.safeSimulationEnabled)
     }
 
     private class BootHarness(
