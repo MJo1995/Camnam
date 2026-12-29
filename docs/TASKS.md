@@ -53,7 +53,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.3), §2.1`, `docs/ARCHITECTURE.md §2.3, §2.4, §5.1, §5.3`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.crypto.VaultCryptoEngineTest" && ./gradlew assembleDirectDebug assemblePlayDebug && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 
-- [ ] **T-05: Implement `PinHasher`, `EncryptedDataStoreFactory` & Tink-Encrypted DataStore Repositories**
+- [x] **T-05: Implement `PinHasher`, `EncryptedDataStoreFactory` & Tink-Encrypted DataStore Repositories**
   - **Target:** `src/main` (`com.camnam.app.crypto.PinHasher`, `EncryptedDataStoreFactory`; `com.camnam.app.data.SecurityPreferencesRepo`, `ConfigPreferencesRepo`, `RuntimeStateRepo`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.3), §2.1`, `docs/ARCHITECTURE.md §2.4, §5.1–§5.3`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.crypto.PinHasherTest" && ./gradlew assembleDirectDebug assemblePlayDebug && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
