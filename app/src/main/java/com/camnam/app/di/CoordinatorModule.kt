@@ -3,7 +3,9 @@ package com.camnam.app.di
 import android.content.Context
 import android.os.SystemClock
 import com.camnam.app.compat.AndroidRecentsVisibilityController
+import com.camnam.app.coordinator.CameraLens
 import com.camnam.app.coordinator.CooldownGuard
+import com.camnam.app.coordinator.PowerButtonAction
 import com.camnam.app.coordinator.RecentsVisibilityController
 import com.camnam.app.coordinator.SafetyConfigProvider
 import com.camnam.app.coordinator.SafetyCoordinator
@@ -11,11 +13,14 @@ import com.camnam.app.coordinator.SafetyCoordinatorConfig
 import com.camnam.app.coordinator.SafetyEffect
 import com.camnam.app.coordinator.SafetyEffectExecutor
 import com.camnam.app.coordinator.SafetyEvent
+import com.camnam.app.data.ConfigPreferences
+import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.data.RuntimeStateRepo
 import com.camnam.app.data.VaultRepository
 import com.camnam.app.engine.alarm.SirenStrobeEngine
 import com.camnam.app.engine.recording.RecordingEngine
 import com.camnam.app.engine.timer.SafetyTimerEngine
+import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.FlavorCapabilities
 import com.camnam.app.gateway.SimMonitorGateway
 import com.camnam.app.receiver.AndroidChargingStateProvider
@@ -32,11 +37,14 @@ import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
+import java.util.Locale
 import javax.inject.Provider
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.stateIn
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -69,8 +77,45 @@ object CoordinatorModule {
     @Singleton
     fun provideSafetyConfigProvider(
         capabilities: FlavorCapabilities,
-    ): SafetyConfigProvider = SafetyConfigProvider {
-        SafetyCoordinatorConfig(isDirectFlavor = capabilities.isDirectFlavor)
+        configPreferencesRepo: ConfigPreferencesRepo,
+        deviceAdminGateway: DeviceAdminGateway,
+        @ApplicationScope applicationScope: CoroutineScope,
+    ): SafetyConfigProvider {
+        // Non-blocking in-memory mirror of encrypted ConfigPreferences so the reducer
+        // reads current user settings synchronously without ever calling runBlocking.
+        val cachedPrefs = configPreferencesRepo.data.stateIn(
+            scope = applicationScope,
+            started = SharingStarted.Eagerly,
+            initialValue = ConfigPreferences(),
+        )
+        return SafetyConfigProvider {
+            val prefs = cachedPrefs.value
+            val powerAction = when (prefs.power4xAction.trim().uppercase(Locale.ROOT)) {
+                "STEALTH_RECORD" -> PowerButtonAction.STEALTH_RECORD
+                "SOS" -> PowerButtonAction.SOS
+                else -> PowerButtonAction.DISABLED
+            }
+            val lens = if (prefs.recLens.trim().equals("FRONT", ignoreCase = true)) {
+                CameraLens.FRONT
+            } else {
+                CameraLens.BACK
+            }
+            SafetyCoordinatorConfig(
+                isDirectFlavor = capabilities.isDirectFlavor,
+                powerButtonAction = powerAction,
+                sosCountdownSeconds = prefs.sosCountdownSec,
+                sosBypassCountdown = prefs.sosBypassCountdown,
+                sosAutoCallEnabled = prefs.sosAutoCallEnabled,
+                emergencyContactsCount = prefs.emergencyContacts().size,
+                sosTrackingIntervalMinutes = prefs.sosTrackingIntervalMin.coerceAtLeast(1),
+                antiTheftTrackingIntervalMinutes = prefs.sosTrackingIntervalMin.coerceAtLeast(1),
+                recordingLens = lens,
+                recordingAudioEnabled = prefs.recAudioEnabled,
+                recordingTorchDefault = prefs.recTorchEnabled,
+                deviceAdminActive = deviceAdminGateway.isAdminActive(),
+                safeChargingReassuranceEnabled = prefs.safeChargingReassuranceEnabled,
+            )
+        }
     }
 
     @Provides
@@ -261,7 +306,7 @@ object CoordinatorModule {
     ): SafetyCoordinator = SafetyCoordinator(
         scope = applicationScope,
         reducerDispatcher = defaultDispatcher.limitedParallelism(1),
-        effectDispatcher = ioDispatcher,
+        effectDispatcher = ioDispatcher.limitedParallelism(1),
         configProvider = configProvider,
         recentsVisibilityController = recentsVisibilityController,
         effectExecutor = effectExecutor,

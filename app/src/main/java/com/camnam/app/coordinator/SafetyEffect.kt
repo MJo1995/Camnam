@@ -152,6 +152,10 @@ sealed interface SafetyEffect {
         val safeSimulationEnabled: Boolean,
     ) : SafetyEffect
 
+    data class SendSafeChargingReassuranceSms(
+        val safeSimulationEnabled: Boolean,
+    ) : SafetyEffect
+
     data class StartAntiTheftTracking(
         val senderNumber: String,
         val subscriptionId: Int,

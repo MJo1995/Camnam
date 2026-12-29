@@ -17,6 +17,7 @@ data class SafetyCoordinatorConfig(
     val isDirectFlavor: Boolean = true,
     val powerButtonAction: PowerButtonAction = PowerButtonAction.STEALTH_RECORD,
     val sosCountdownSeconds: Int = DEFAULT_SOS_COUNTDOWN_SEC,
+    val sosBypassCountdown: Boolean = false,
     val sosAutoCallEnabled: Boolean = true,
     val emergencyContactsCount: Int = 1,
     val sosTrackingIntervalMinutes: Int = DEFAULT_TRACKING_INTERVAL_MIN,
@@ -27,6 +28,7 @@ data class SafetyCoordinatorConfig(
     val dndOverrideEnabled: Boolean = true,
     val deviceAdminActive: Boolean = true,
     val canStartRecording: Boolean = true,
+    val safeChargingReassuranceEnabled: Boolean = false,
 ) {
     val clampedSosCountdownSeconds: Int
         get() = sosCountdownSeconds.coerceIn(MIN_SOS_COUNTDOWN_SEC, MAX_SOS_COUNTDOWN_SEC)

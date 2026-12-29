@@ -5,12 +5,14 @@ import android.content.Context
 import android.os.Build
 import android.telephony.SubscriptionManager
 import java.util.concurrent.Executor
+import kotlinx.serialization.Serializable
 
 /**
  * Privacy-safe SIM subscription fingerprint derived strictly from `SubscriptionInfo`
  * metadata (`subscriptionId`, `carrierId`, `simSlotIndex`, `mccString`, `mncString`).
  * Never reads restricted `getIccId()`.
  */
+@Serializable
 data class SimFingerprint(
     val subscriptionId: Int,
     val carrierId: Int,
@@ -48,14 +50,17 @@ object SimCompat {
     }
 
     /**
-     * Pure comparison detecting SIM insertion, removal, slot move, or carrier/MCC/MNC change
+     * Pure comparison detecting SIM insertion, slot move, or carrier/MCC/MNC change
      * against a previously captured baseline inventory.
+     *
+     * Returns `false` when [baseline] is empty (first capture) or when [current] is empty
+     * (airplane mode / transient radio reset where no SIM is available to send SMS anyway).
      */
     fun hasSimInventoryChanged(
         baseline: List<SimFingerprint>,
         current: List<SimFingerprint>,
     ): Boolean {
-        if (baseline.isEmpty()) return false
+        if (baseline.isEmpty() || current.isEmpty()) return false
         val baselineKeys = baseline.mapTo(HashSet()) { it.stableKey() }
         val currentKeys = current.mapTo(HashSet()) { it.stableKey() }
         return baselineKeys != currentKeys

@@ -2,6 +2,7 @@ package com.camnam.app.coordinator
 
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.BufferOverflow
@@ -23,7 +24,8 @@ import kotlinx.coroutines.sync.withLock
  *   acquires [reducerMutex], reduces one event atomically, increments `revision`, updates
  *   [RecentsVisibilityController], and publishes an immutable [SafetySnapshot].
  * - Slow or blocking I/O / hardware teardown NEVER runs inside [reducerMutex]; instead,
- *   ordered [SafetyEffect] commands are dispatched onto [effectDispatcher] after the lock is released.
+ *   ordered [SafetyEffect] batches are enqueued onto a FIFO [effectChannel] drained sequentially
+ *   on [effectDispatcher] (`Dispatchers.IO.limitedParallelism(1)`) with per-effect fault isolation.
  * - Pure Kotlin with zero `android.*` imports for deterministic JVM unit testing.
  */
 @Singleton
@@ -43,6 +45,9 @@ class SafetyCoordinator(
         capacity = EVENT_CHANNEL_CAPACITY,
         onBufferOverflow = BufferOverflow.DROP_OLDEST,
     )
+    private val effectChannel = Channel<List<SafetyEffect>>(
+        capacity = Channel.UNLIMITED,
+    )
 
     private val _snapshot = MutableStateFlow(SafetySnapshot())
     val snapshot: StateFlow<SafetySnapshot> = _snapshot.asStateFlow()
@@ -53,6 +58,20 @@ class SafetyCoordinator(
         scope.launch(reducerDispatcher) {
             for (event in eventChannel) {
                 processSingleEvent(event)
+            }
+        }
+        scope.launch(effectDispatcher) {
+            for (batch in effectChannel) {
+                for (effect in batch) {
+                    try {
+                        effectExecutor.execute(effect)
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        // Isolate unexpected executor faults so remaining effects and subsequent
+                        // batches execute cleanly without crashing the safety coordinator process.
+                    }
+                }
             }
         }
     }
@@ -85,11 +104,7 @@ class SafetyCoordinator(
         }
 
         if (effects.isNotEmpty()) {
-            scope.launch(effectDispatcher) {
-                for (effect in effects) {
-                    effectExecutor.execute(effect)
-                }
-            }
+            effectChannel.trySend(effects)
         }
     }
 
@@ -116,14 +131,14 @@ class SafetyCoordinator(
             is SafetyEvent.UiTriggerSos -> handleSosTrigger(
                 current = current,
                 source = TriggerSource.UI_TAP,
-                bypassCountdown = event.bypassCountdown,
+                bypassCountdown = event.bypassCountdown || config.sosBypassCountdown,
                 elapsedMs = event.elapsedMs,
                 config = config,
             )
             is SafetyEvent.WidgetSos3TapTriggered -> handleSosTrigger(
                 current = current,
                 source = TriggerSource.HOME_WIDGET,
-                bypassCountdown = false,
+                bypassCountdown = config.sosBypassCountdown,
                 elapsedMs = event.elapsedMs,
                 config = config,
             )
@@ -201,7 +216,7 @@ class SafetyCoordinator(
             is SafetyEvent.SmsStatus -> handleParallelSmsStatus(current, event, config)
             is SafetyEvent.SimChangeDetected -> handleParallelSimChange(current, event, config)
             is SafetyEvent.BatteryLowThresholdReached -> handleParallelBatteryLow(current, event, config)
-            is SafetyEvent.PowerConnected -> handlePowerConnected(current)
+            is SafetyEvent.PowerConnected -> handlePowerConnected(current, config)
             is SafetyEvent.TrackingSessionExpired -> handleTrackingSessionExpired(current, event)
 
             // --- OS Exceptions & Process Recovery ---
@@ -459,15 +474,15 @@ class SafetyCoordinator(
         )
         if (decision !is CooldownDecision.Allowed) return Reduction(current)
 
-        cooldownGuard.tryAcquireSosTrigger(source, elapsedMs)
-        val updatedTelemetry = current.telemetry.copy(
-            lastLocalTriggerAtElapsedMs = if (isLocalSource(source)) {
-                elapsedMs
-            } else {
-                current.telemetry.lastLocalTriggerAtElapsedMs
-            },
-            lastSosTriggeredAtElapsedMs = elapsedMs,
-        )
+        // Acquire only the 3s local debounce on trigger entry; the 60s global SOS cooldown
+        // is recorded exclusively when SOS actually activates (enterSosActive) so canceling
+        // a countdown never locks out a real emergency.
+        val updatedTelemetry = if (isLocalSource(source)) {
+            cooldownGuard.tryAcquireLocalTrigger(elapsedMs)
+            current.telemetry.copy(lastLocalTriggerAtElapsedMs = elapsedMs)
+        } else {
+            current.telemetry
+        }
 
         val postFlushAction = if (bypassCountdown) {
             PostFlushAction.EnterSosActive(source = source, bypassCountdown = true)
@@ -492,20 +507,13 @@ class SafetyCoordinator(
         event: SafetyEvent.SafetyTimerGraceExpired,
         config: SafetyCoordinatorConfig,
     ): Reduction {
+        if (current.telemetry.safetyTimer is SafetyTimerStatus.Inactive) return Reduction(current)
         if (!ModePriority.P2_SOS.dominates(current.state.priority)) return Reduction(current)
 
         val effects = mutableListOf<SafetyEffect>(SafetyEffect.CancelSafetyTimerAlarms)
         val updatedTelemetry = current.telemetry.copy(
             safetyTimer = SafetyTimerStatus.Inactive,
-            lastSosTriggeredAtElapsedMs = if (config.isDirectFlavor) {
-                event.elapsedMs
-            } else {
-                current.telemetry.lastSosTriggeredAtElapsedMs
-            },
         )
-        if (config.isDirectFlavor) {
-            cooldownGuard.recordSosTriggered(event.elapsedMs)
-        }
         effects += persistEffect(updatedTelemetry)
 
         val postFlushAction = if (config.isDirectFlavor) {
@@ -653,6 +661,8 @@ class SafetyCoordinator(
         config: SafetyCoordinatorConfig,
         effects: MutableList<SafetyEffect>,
     ): Reduction {
+        cooldownGuard.recordSosTriggered(elapsedMs)
+        val endsAtEpochMs = wallClockMs() + MAX_TRACKING_DURATION_MS
         val tracking = TrackingSession(
             kind = TrackingKind.SOS,
             startedAtElapsedMs = elapsedMs,
@@ -661,6 +671,7 @@ class SafetyCoordinator(
             updatesSent = 0,
             recipientNumbers = emptyList(),
             replySubscriptionId = null,
+            endsAtEpochMs = endsAtEpochMs,
         )
         val sosState = SafetyState.SosActive(
             sessionId = sessionId,
@@ -672,6 +683,7 @@ class SafetyCoordinator(
         val updatedTelemetry = current.telemetry.copy(
             gpsActive = true,
             sosTrackingSession = tracking,
+            lastSosTriggeredAtElapsedMs = elapsedMs,
         )
         effects += SafetyEffect.StartSosActive(
             sessionId = sessionId,
@@ -748,7 +760,7 @@ class SafetyCoordinator(
 
             else -> {
                 val needsAudioSettle =
-                    state is SafetyState.AntiTheftAlarmFlash &&
+                    HardwareLease.ALARM_AUDIO_STREAM in state.requiredLeases &&
                         postFlushAction is PostFlushAction.EnterAntiTheftCallbackCall
                 teardownNonRecordingState(state, current.telemetry, sendSosReassurance = false, effects)
                 enterPostFlushTarget(
@@ -781,7 +793,7 @@ class SafetyCoordinator(
             PowerButtonAction.SOS -> handleSosTrigger(
                 current = current,
                 source = TriggerSource.POWER_BUTTON_4X,
-                bypassCountdown = false,
+                bypassCountdown = config.sosBypassCountdown,
                 elapsedMs = event.elapsedMs,
                 config = config,
             )
@@ -825,12 +837,13 @@ class SafetyCoordinator(
         teardownNonRecordingState(current.state, current.telemetry, sendSosReassurance = false, effects)
 
         val sessionId = sessionIdGenerator()
+        val effectiveTorch = config.recordingTorchDefault && config.recordingLens == CameraLens.BACK
         val recordState = SafetyState.StealthRecord(
             sessionId = sessionId,
             startedAtElapsedMs = elapsedMs,
             lensFacing = config.recordingLens,
             audioEnabled = config.recordingAudioEnabled,
-            torchEnabled = config.recordingTorchDefault,
+            torchEnabled = effectiveTorch,
             source = source,
         )
         effects += SafetyEffect.StartRecording(
@@ -1062,7 +1075,7 @@ class SafetyCoordinator(
                     senderNumber = postFlushAction.senderNumber,
                     subscriptionId = postFlushAction.subscriptionId,
                     recoveryContact = postFlushAction.recoveryContact,
-                    screenLocked = true,
+                    screenLocked = config.deviceAdminActive,
                 )
                 effects += SafetyEffect.StartLockMessage(
                     senderNumber = postFlushAction.senderNumber,
@@ -1328,7 +1341,7 @@ class SafetyCoordinator(
                 val newMain = wallClockMs() + extMs
                 val extended = SafetyTimerStatus.Armed(
                     mainDeadlineEpochMs = newMain,
-                    graceDurationMs = DEFAULT_GRACE_DURATION_MS,
+                    graceDurationMs = timer.graceDurationMs,
                 )
                 extended to SafetyEffect.ScheduleSafetyTimer(
                     mainDeadlineEpochMs = extended.mainDeadlineEpochMs,
@@ -1368,7 +1381,10 @@ class SafetyCoordinator(
             ?: return Reduction(current)
         val graceDeadline = wallClockMs() + armed.graceDurationMs
         val nextTelemetry = current.telemetry.copy(
-            safetyTimer = SafetyTimerStatus.GracePeriod(graceDeadlineEpochMs = graceDeadline),
+            safetyTimer = SafetyTimerStatus.GracePeriod(
+                graceDeadlineEpochMs = graceDeadline,
+                graceDurationMs = armed.graceDurationMs,
+            ),
         )
         // Active StealthRecord or ChargerAlarm continues uninterrupted during the grace window.
         return Reduction(
@@ -1405,6 +1421,7 @@ class SafetyCoordinator(
         config: SafetyCoordinatorConfig,
     ): Reduction {
         if (!config.isDirectFlavor) return Reduction(current)
+        val endsAtEpochMs = wallClockMs() + MAX_TRACKING_DURATION_MS
         val session = TrackingSession(
             kind = TrackingKind.ANTI_THEFT,
             startedAtElapsedMs = event.elapsedMs,
@@ -1413,6 +1430,7 @@ class SafetyCoordinator(
             updatesSent = 0,
             recipientNumbers = listOf(event.senderNumber),
             replySubscriptionId = event.subscriptionId,
+            endsAtEpochMs = endsAtEpochMs,
         )
         val nextTelemetry = current.telemetry.copy(
             gpsActive = true,
@@ -1489,12 +1507,22 @@ class SafetyCoordinator(
         )
     }
 
-    private fun handlePowerConnected(current: SafetySnapshot): Reduction {
+    private fun handlePowerConnected(
+        current: SafetySnapshot,
+        config: SafetyCoordinatorConfig,
+    ): Reduction {
         if (!current.telemetry.lowBatteryAlertSentLatch) return Reduction(current)
         val nextTelemetry = current.telemetry.copy(lowBatteryAlertSentLatch = false)
+        val effects = mutableListOf<SafetyEffect>()
+        if (config.isDirectFlavor && config.safeChargingReassuranceEnabled) {
+            effects += SafetyEffect.SendSafeChargingReassuranceSms(
+                safeSimulationEnabled = nextTelemetry.safeSimulationEnabled,
+            )
+        }
+        effects += persistEffect(nextTelemetry)
         return Reduction(
             snapshot = current.copy(telemetry = nextTelemetry),
-            effects = listOf(persistEffect(nextTelemetry)),
+            effects = effects,
         )
     }
 
@@ -1616,9 +1644,6 @@ class SafetyCoordinator(
         val persisted = event.persisted
         val effects = mutableListOf<SafetyEffect>()
 
-        // 1. Always restore Recents visibility on cold process start in Idle (§3.4 & §5.3.1).
-        recentsVisibilityController.restoreVisible()
-
         // 2. Sweep orphaned staging files on IO; NEVER auto-restart RecordingService (§5.3.2).
         effects += SafetyEffect.SweepOrphanedStagingFiles
 
@@ -1628,33 +1653,37 @@ class SafetyCoordinator(
         val reconciledChargerArmed = persisted.chargerAlarmArmed && event.isDevicePluggedIn
         effects += SafetyEffect.UpdateChargerAlarmMonitoring(armed = reconciledChargerArmed)
 
-        // 5. Active tracking sessions reconciliation with 2h cap (§5.3.5).
+        // 5. Active tracking sessions reconciliation with immutable deadline capped at 2h (§5.3.5).
         val sosTracking = persisted.activeSosTrackingEndEpochMs
             ?.takeIf { it > nowWall }
             ?.let { endEpoch ->
+                val remaining = (endEpoch - nowWall).coerceAtMost(MAX_TRACKING_DURATION_MS)
                 TrackingSession(
                     kind = TrackingKind.SOS,
                     startedAtElapsedMs = event.elapsedMs,
-                    maxDurationMs = (endEpoch - nowWall).coerceAtMost(MAX_TRACKING_DURATION_MS),
+                    maxDurationMs = remaining,
                     intervalMinutes = persisted.activeSosTrackingIntervalMin
                         ?: config.sosTrackingIntervalMinutes,
                     updatesSent = 0,
                     recipientNumbers = emptyList(),
                     replySubscriptionId = null,
+                    endsAtEpochMs = nowWall + remaining,
                 )
             }
 
         val antiTheftTracking = persisted.activeAntiTheftTrackingEndEpochMs
             ?.takeIf { it > nowWall }
             ?.let { endEpoch ->
+                val remaining = (endEpoch - nowWall).coerceAtMost(MAX_TRACKING_DURATION_MS)
                 TrackingSession(
                     kind = TrackingKind.ANTI_THEFT,
                     startedAtElapsedMs = event.elapsedMs,
-                    maxDurationMs = (endEpoch - nowWall).coerceAtMost(MAX_TRACKING_DURATION_MS),
+                    maxDurationMs = remaining,
                     intervalMinutes = config.antiTheftTrackingIntervalMinutes,
                     updatesSent = 0,
                     recipientNumbers = listOfNotNull(persisted.activeAntiTheftSender),
                     replySubscriptionId = persisted.activeAntiTheftSubId,
+                    endsAtEpochMs = nowWall + remaining,
                 )
             }
 
@@ -1676,9 +1705,14 @@ class SafetyCoordinator(
                 }
 
                 graceDeadline != null && nowWall < graceDeadline -> {
+                    val graceDuration = if (mainDeadline != null && graceDeadline > mainDeadline) {
+                        graceDeadline - mainDeadline
+                    } else {
+                        DEFAULT_GRACE_DURATION_MS
+                    }
                     effects += SafetyEffect.ScheduleSafetyTimerGrace(graceDeadline)
                     effects += SafetyEffect.NotifySafetyTimerGraceCheckIn
-                    SafetyTimerStatus.GracePeriod(graceDeadline)
+                    SafetyTimerStatus.GracePeriod(graceDeadline, graceDuration)
                 }
 
                 graceDeadline != null && (nowWall - graceDeadline) < STALE_TIMER_CUTOFF_MS -> {
@@ -1728,25 +1762,17 @@ class SafetyCoordinator(
             } else {
                 PostFlushAction.EnterSafetyTimerAlarm
             }
-            if (config.isDirectFlavor) {
-                cooldownGuard.recordSosTriggered(event.elapsedMs)
+            if (!config.isDirectFlavor) {
+                effects += persistEffect(reconciledTelemetry)
             }
-            val escalatingTelemetry = reconciledTelemetry.copy(
-                lastSosTriggeredAtElapsedMs = if (config.isDirectFlavor) {
-                    event.elapsedMs
-                } else {
-                    reconciledTelemetry.lastSosTriggeredAtElapsedMs
-                },
-            )
-            effects += persistEffect(escalatingTelemetry)
             enterPostFlushTarget(
-                current = baseSnapshot.copy(telemetry = escalatingTelemetry),
+                current = baseSnapshot,
                 postFlushAction = targetAction,
                 elapsedMs = event.elapsedMs,
                 config = config,
                 effects = effects,
                 preserveRecentsOnSosCountdown = false,
-            )
+            ).copy(forceRecentsSync = true)
         } else {
             effects += persistEffect(reconciledTelemetry)
             Reduction(
@@ -1830,8 +1856,8 @@ class SafetyCoordinator(
             is SafetyTimerStatus.Armed -> timer.mainDeadlineEpochMs to (timer.mainDeadlineEpochMs + timer.graceDurationMs)
             is SafetyTimerStatus.GracePeriod -> null to timer.graceDeadlineEpochMs
         }
-        val sosEnd = telemetry.sosTrackingSession?.let { nowWall + it.maxDurationMs }
-        val antiTheftEnd = telemetry.antiTheftTrackingSession?.let { nowWall + it.maxDurationMs }
+        val sosEnd = telemetry.sosTrackingSession?.let { it.endsAtEpochMs ?: (nowWall + it.maxDurationMs) }
+        val antiTheftEnd = telemetry.antiTheftTrackingSession?.let { it.endsAtEpochMs ?: (nowWall + it.maxDurationMs) }
 
         return SafetyEffect.PersistRuntimeState(
             PersistedRuntimeState(

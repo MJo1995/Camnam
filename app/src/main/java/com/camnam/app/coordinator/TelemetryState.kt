@@ -12,6 +12,7 @@ data class TrackingSession(
     val updatesSent: Int,
     val recipientNumbers: List<String>,
     val replySubscriptionId: Int?, // Non-null for SMS anti-theft multi-SIM affinity
+    val endsAtEpochMs: Long? = null, // Immutable wall-clock deadline set on session creation
 )
 
 /**
@@ -21,7 +22,10 @@ data class TrackingSession(
 sealed interface SafetyTimerStatus {
     data object Inactive : SafetyTimerStatus
     data class Armed(val mainDeadlineEpochMs: Long, val graceDurationMs: Long) : SafetyTimerStatus
-    data class GracePeriod(val graceDeadlineEpochMs: Long) : SafetyTimerStatus
+    data class GracePeriod(
+        val graceDeadlineEpochMs: Long,
+        val graceDurationMs: Long = SafetyCoordinator.DEFAULT_GRACE_DURATION_MS,
+    ) : SafetyTimerStatus
 }
 
 /**

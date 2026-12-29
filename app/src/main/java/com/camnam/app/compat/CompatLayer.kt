@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.telephony.SmsManager
+import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 
 /**
@@ -143,4 +145,31 @@ object CompatLayer {
         Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
+
+    /**
+     * Resolves an [SmsManager] bound to [subscriptionId] for multi-SIM reply affinity
+     * across Android 10–16 (`ARCHITECTURE.md §2.5`).
+     */
+    fun getSmsManager(
+        context: Context,
+        subscriptionId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+    ): SmsManager {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            val base = requireNotNull(context.getSystemService(SmsManager::class.java)) {
+                "SmsManager system service unavailable"
+            }
+            if (subscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                base.createForSubscriptionId(subscriptionId)
+            } else {
+                base
+            }
+        } else {
+            @Suppress("DEPRECATION")
+            if (subscriptionId != SubscriptionManager.INVALID_SUBSCRIPTION_ID) {
+                SmsManager.getSmsManagerForSubscriptionId(subscriptionId)
+            } else {
+                SmsManager.getDefault()
+            }
+        }
+    }
 }
