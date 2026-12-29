@@ -33,7 +33,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
 
 ## Phase 1 — Foundation, Product Flavors, CI & Security Core
 
-- [ ] **T-01: Initialize Clean-Room Gradle Skeleton, Dependency Allowlist, Fail-Fast Signing & Base Resources**
+- [x] **T-01: Initialize Clean-Room Gradle Skeleton, Dependency Allowlist, Fail-Fast Signing & Base Resources**
   - **Target:** `src/main` | `src/direct` | `src/play` (`settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml` incl. `kotlinx-serialization-json` + KSP, `app/build.gradle.kts` with `buildFeatures { compose = true; buildConfig = true }`, `app/proguard-rules.pro`, `com.camnam.app.CamNamApplication` with API 36 debug `StrictMode` BAL detection, minimal placeholder `com.camnam.app.ui.MainActivity`, `res/xml/data_extraction_rules.xml`, minimal paired `res/values/strings.xml` & `res/values-ar/strings.xml`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.1)`, `docs/ARCHITECTURE.md §1.1, §1.3, §1.4`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest` exits `0`, and running `./gradlew assembleDirectRelease` with unset `CAMNAM_KEYSTORE_*` env vars fails fast with `"FAIL-FAST SIGNING GUARD"`
