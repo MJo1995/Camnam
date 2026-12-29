@@ -1,0 +1,163 @@
+package com.camnam.app.crypto
+
+import androidx.datastore.core.DataStoreFactory
+import com.camnam.app.data.SecurityPreferences
+import com.camnam.app.data.SecurityPreferencesRepo
+import com.google.crypto.tink.Aead
+import com.google.crypto.tink.KeyTemplates
+import com.google.crypto.tink.KeysetHandle
+import com.google.crypto.tink.RegistryConfiguration
+import com.google.crypto.tink.aead.AeadConfig
+import com.google.crypto.tink.subtle.Ed25519Sign
+import java.io.File
+import java.util.Base64
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class LicenseEngineTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    companion object {
+        private lateinit var aead: Aead
+
+        @JvmStatic
+        @BeforeClass
+        fun initTink() {
+            AeadConfig.register()
+            val handle = KeysetHandle.generateNew(KeyTemplates.get("AES256_GCM"))
+            aead = handle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+        }
+    }
+
+    private fun createEngine(
+        seed: DeviceIdentitySeed = DeviceIdentitySeed("com.camnam.app", "android-id-9f8e7d6c5b4a"),
+        publicKey: ByteArray = LicenseEngine.REPLACEABLE_DEV_ED25519_PUBLIC_KEY,
+        repo: SecurityPreferencesRepo,
+    ): LicenseEngine = LicenseEngine(
+        deviceIdentityProvider = object : DeviceIdentityProvider {
+            override fun getDeviceIdentitySeed(): DeviceIdentitySeed = seed
+        },
+        securityPreferencesRepo = repo,
+        publicKeyBytes = publicKey,
+    )
+
+    private fun createRepo(
+        scope: kotlinx.coroutines.CoroutineScope,
+        fileName: String = "sec_lic.pb",
+    ): SecurityPreferencesRepo {
+        val store = DataStoreFactory.create(
+            serializer = EncryptedJsonSerializer(
+                aeadProvider = { aead },
+                associatedData = "TEST_LIC:$fileName".encodeToByteArray(),
+                kSerializer = SecurityPreferences.serializer(),
+                defaultValue = SecurityPreferences(),
+            ),
+            scope = scope,
+            produceFile = { File(tempFolder.root, fileName) },
+        )
+        return SecurityPreferencesRepo(store)
+    }
+
+    @Test
+    fun deviceCodeIsDeterministicAndFormattedAsCrockfordBase32() = runTest {
+        val engine = createEngine(repo = createRepo(backgroundScope, "det.pb"))
+
+        val codeA1 = engine.generateDeviceCode("com.camnam.app", "deadbeef01234567")
+        val codeA2 = engine.generateDeviceCode("com.camnam.app", "deadbeef01234567")
+        val codeB = engine.generateDeviceCode("com.camnam.app", "deadbeef01234568")
+
+        assertEquals(codeA1, codeA2)
+        assertNotEquals(codeA1, codeB)
+        assertTrue(
+            "Expected XXXX-XXXX-XXXX-XXXX Crockford Base32, got $codeA1",
+            Regex("^[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}-[0-9A-HJKMNP-TV-Z]{4}$")
+                .matches(codeA1),
+        )
+        // Confirm excluded Crockford characters never appear
+        for (forbidden in listOf('I', 'L', 'O', 'U')) {
+            assertTrue(!codeA1.contains(forbidden))
+        }
+    }
+
+    @Test
+    fun validEd25519SignaturePassesInBase64UrlAndCrockfordBase32AndPersists() = runTest {
+        val keyPair = Ed25519Sign.KeyPair.newKeyPair()
+        val signer = Ed25519Sign(keyPair.privateKey)
+        val repo = createRepo(backgroundScope, "valid.pb")
+        val engine = createEngine(publicKey = keyPair.publicKey, repo = repo)
+
+        val deviceCode = engine.currentDeviceCode()
+        val payload = engine.buildLicensePayload(deviceCode, "PRO")
+        assertEquals("CAMNAM_LIC_V1|$deviceCode|PRO", payload.decodeToString())
+
+        val signatureBytes = signer.sign(payload)
+        val sigBase64Url = Base64.getUrlEncoder().withoutPadding().encodeToString(signatureBytes)
+        val sigCrockford32 = LicenseEngine.encodeCrockfordBase32(signatureBytes)
+
+        assertEquals(
+            LicenseVerificationResult.Valid(deviceCode, "PRO"),
+            engine.verifyActivation(deviceCode, "PRO", sigBase64Url),
+        )
+        assertEquals(
+            LicenseVerificationResult.Valid(deviceCode, "PRO"),
+            engine.verifyActivation(deviceCode, "pro", sigCrockford32),
+        )
+
+        // Activate and verify persisted reload
+        val activation = engine.activateForCurrentDevice("PRO", sigBase64Url)
+        assertTrue(activation is LicenseVerificationResult.Valid)
+        assertEquals(
+            LicenseStatus.Licensed(deviceCode, "PRO"),
+            engine.verifyPersistedLicense(),
+        )
+    }
+
+    @Test
+    fun tamperedTierWrongDeviceOrBitFlippedSignatureFailsVerification() = runTest {
+        val keyPair = Ed25519Sign.KeyPair.newKeyPair()
+        val signer = Ed25519Sign(keyPair.privateKey)
+        val repo = createRepo(backgroundScope, "tamper.pb")
+        val engine = createEngine(publicKey = keyPair.publicKey, repo = repo)
+
+        val deviceCode = engine.currentDeviceCode()
+        val payload = engine.buildLicensePayload(deviceCode, "PRO")
+        val signatureBytes = signer.sign(payload)
+        val validSigB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(signatureBytes)
+
+        // 1. Tampered tier
+        assertTrue(
+            engine.verifyActivation(deviceCode, "ENTERPRISE", validSigB64)
+                is LicenseVerificationResult.Invalid,
+        )
+
+        // 2. Wrong device code
+        val otherDeviceCode = engine.generateDeviceCode("com.camnam.app", "different-device-id")
+        assertTrue(
+            engine.verifyActivation(otherDeviceCode, "PRO", validSigB64)
+                is LicenseVerificationResult.Invalid,
+        )
+
+        // 3. 1-bit flipped signature
+        val flipped = signatureBytes.copyOf()
+        flipped[17] = (flipped[17].toInt() xor 0x04).toByte()
+        val flippedSigB64 = Base64.getUrlEncoder().withoutPadding().encodeToString(flipped)
+        assertTrue(
+            engine.verifyActivation(deviceCode, "PRO", flippedSigB64)
+                is LicenseVerificationResult.Invalid,
+        )
+
+        // 4. Garbage input
+        assertTrue(
+            engine.verifyActivation(deviceCode, "PRO", "not-a-valid-signature")
+                is LicenseVerificationResult.Invalid,
+        )
+    }
+}

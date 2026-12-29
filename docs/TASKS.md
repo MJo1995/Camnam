@@ -63,7 +63,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.3)`, `docs/ARCHITECTURE.md §2.4, §5.1`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest && ./gradlew assembleDirectDebug assemblePlayDebug && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 
-- [ ] **T-07: Implement Offline Ed25519 `LicenseEngine`**
+- [x] **T-07: Implement Offline Ed25519 `LicenseEngine`**
   - **Target:** `src/main` (`com.camnam.app.crypto.LicenseEngine` — deterministic `XXXX-XXXX-XXXX-XXXX` 80-bit Crockford Base32 device code + replaceable dev Ed25519 public key)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.3), §2.1`, `docs/ARCHITECTURE.md §2.7`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.crypto.LicenseEngineTest" && ./gradlew assembleDirectDebug assemblePlayDebug`
