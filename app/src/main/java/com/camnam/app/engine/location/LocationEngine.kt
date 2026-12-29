@@ -86,32 +86,40 @@ class AndroidPlatformLocationSource @Inject constructor(
         val looper = handlerThread.looper
         val listeners = mutableListOf<LocationListener>()
 
-        for (provider in providers) {
-            val listener = object : LocationListener {
-                override fun onLocationChanged(location: Location) {
-                    trySend(location.toLocationFix(provider))
+        try {
+            for (provider in providers) {
+                val listener = object : LocationListener {
+                    override fun onLocationChanged(location: Location) {
+                        trySend(location.toLocationFix(provider))
+                    }
+
+                    @Deprecated("Deprecated in API 29")
+                    override fun onStatusChanged(p: String?, status: Int, extras: Bundle?) = Unit
+
+                    override fun onProviderEnabled(p: String) = Unit
+                    override fun onProviderDisabled(p: String) = Unit
                 }
-
-                @Deprecated("Deprecated in API 29")
-                override fun onStatusChanged(p: String?, status: Int, extras: Bundle?) = Unit
-
-                override fun onProviderEnabled(p: String) = Unit
-                override fun onProviderDisabled(p: String) = Unit
+                try {
+                    manager.requestLocationUpdates(
+                        provider,
+                        RACE_MIN_TIME_MS,
+                        0f,
+                        listener,
+                        looper,
+                    )
+                    listeners += listener
+                } catch (_: SecurityException) {
+                    // Provider cannot be accessed with current permissions.
+                } catch (_: IllegalArgumentException) {
+                    // Provider unavailable on this device (e.g. non-GMS AOSP without fused).
+                }
             }
-            try {
-                manager.requestLocationUpdates(
-                    provider,
-                    RACE_MIN_TIME_MS,
-                    0f,
-                    listener,
-                    looper,
-                )
-                listeners += listener
-            } catch (_: SecurityException) {
-                // Provider cannot be accessed with current permissions.
-            } catch (_: IllegalArgumentException) {
-                // Provider unavailable on this device (e.g. non-GMS AOSP without fused).
+        } catch (t: Throwable) {
+            for (listener in listeners) {
+                runCatching { manager.removeUpdates(listener) }
             }
+            handlerThread.quitSafely()
+            throw t
         }
 
         if (listeners.isEmpty()) {
@@ -140,7 +148,7 @@ class AndroidPlatformLocationSource @Inject constructor(
     private fun Location.toLocationFix(fallbackProvider: String): LocationFix = LocationFix(
         latitude = latitude,
         longitude = longitude,
-        accuracyMeters = if (hasAccuracy()) accuracy else Float.MAX_VALUE,
+        accuracyMeters = if (hasAccuracy()) accuracy else Float.NaN,
         provider = provider ?: fallbackProvider,
         elapsedRealtimeNanos = elapsedRealtimeNanos,
     )
@@ -219,8 +227,8 @@ class LocationEngine @Inject constructor(
         windowMs: Long,
     ): LocationFix? {
         val startElapsedMs = clock.elapsedRealtimeMs()
+        val bestLock = Any()
         var bestFix: LocationFix? = null
-        var bestScore = Float.POSITIVE_INFINITY
 
         try {
             withTimeoutOrNull(windowMs) {
@@ -232,9 +240,17 @@ class LocationEngine @Inject constructor(
                                 return@collect
                             }
                             val candidateScore = scorer.score(candidate, nowNanos)
-                            if (bestFix == null || candidateScore < bestScore) {
-                                bestFix = candidate
-                                bestScore = candidateScore
+                            synchronized(bestLock) {
+                                val currentBest = bestFix
+                                // Dynamically rescore currentBest at nowNanos so older fixes age accurately.
+                                val currentBestScore = if (currentBest != null) {
+                                    scorer.score(currentBest, nowNanos)
+                                } else {
+                                    Float.POSITIVE_INFINITY
+                                }
+                                if (currentBest == null || candidateScore < currentBestScore) {
+                                    bestFix = candidate
+                                }
                             }
                             val raceElapsedMs = (clock.elapsedRealtimeMs() - startElapsedMs)
                                 .coerceAtLeast(0L)
@@ -247,7 +263,7 @@ class LocationEngine @Inject constructor(
                     // Also re-check best candidate at the 6_000ms relaxed early-exit threshold
                     val relaxedCheckJob = launch {
                         delay(FixQualityScorer.EARLY_EXIT_RELAXED_AFTER_MS)
-                        val currentBest = bestFix
+                        val currentBest = synchronized(bestLock) { bestFix }
                         if (currentBest != null) {
                             val nowNanos = clock.elapsedRealtimeNanos()
                             val raceElapsedMs = (clock.elapsedRealtimeMs() - startElapsedMs)
@@ -269,7 +285,7 @@ class LocationEngine @Inject constructor(
             // Expected fast-path termination; callbackFlow awaitClose has already removed updates.
         }
 
-        return bestFix
+        return synchronized(bestLock) { bestFix }
     }
 
     private class EarlyExitSignal : CancellationException("Early exit threshold reached")

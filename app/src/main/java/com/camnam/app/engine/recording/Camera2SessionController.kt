@@ -27,6 +27,8 @@ import java.util.concurrent.Executor
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -40,6 +42,22 @@ interface Camera2SessionListener {
 }
 
 /**
+ * Minimal camera-session port implemented by [Camera2SessionController] so [RecordingEngine]
+ * lifecycle, WakeLock, and preemption paths can be verified deterministically in JVM unit tests.
+ */
+interface RecordingCameraPort {
+    suspend fun startSession(
+        config: RecordingConfig,
+        initialOutputFile: File,
+        listener: Camera2SessionListener,
+    )
+
+    fun setTorchEnabled(enabled: Boolean): Boolean
+
+    suspend fun stopAndClose(): String?
+}
+
+/**
  * Headless Camera2 + `MediaRecorder` (`TEMPLATE_RECORD`) session controller running on a
  * dedicated `HandlerThread` (`camnam-cam2`) so recording survives screen-off and Doze.
  *
@@ -48,12 +66,13 @@ interface Camera2SessionListener {
  * - Flashlight toggled STRICTLY via `CaptureRequest.FLASH_MODE_TORCH` on the active repeating session
  *   (never `CameraManager.setTorchMode`).
  * - `stopAndClose()` executes `stopRepeating` -> `abortCaptures` -> `mediaRecorder.stop()` ->
- *   `mediaRecorder.release()` -> `cameraDevice.close()` and awaits `CameraDevice.onClosed()` (`<= 1_000ms`).
+ *   `mediaRecorder.release()` -> `cameraDevice.close()` and awaits `CameraDevice.onClosed()` (`<= 1_000ms`)
+ *   inside `withContext(NonCancellable)` with `surface.release()` and `thread.quitSafely()` in `finally`.
  */
 @Singleton
 class Camera2SessionController @Inject constructor(
     @ApplicationContext private val context: Context,
-) {
+) : RecordingCameraPort {
     private val stateLock = Any()
 
     private var handlerThread: HandlerThread? = null
@@ -72,7 +91,7 @@ class Camera2SessionController @Inject constructor(
      * session, and starts recording into [initialOutputFile].
      */
     @SuppressLint("MissingPermission")
-    suspend fun startSession(
+    override suspend fun startSession(
         config: RecordingConfig,
         initialOutputFile: File,
         listener: Camera2SessionListener,
@@ -201,36 +220,35 @@ class Camera2SessionController @Inject constructor(
      * Toggles in-session recording flashlight strictly via `CaptureRequest.FLASH_MODE_TORCH`
      * on the active Camera2 repeating request (never `CameraManager.setTorchMode`).
      */
-    fun setTorchEnabled(enabled: Boolean): Boolean {
+    override fun setTorchEnabled(enabled: Boolean): Boolean {
         val session: CameraCaptureSession
-        val builder: CaptureRequest.Builder
+        val request: CaptureRequest
         val handler: Handler
         synchronized(stateLock) {
             if (!flashAvailable) return false
             session = captureSession ?: return false
-            builder = recordRequestBuilder ?: return false
+            val builder = recordRequestBuilder ?: return false
             handler = cameraHandler ?: return false
-        }
-
-        return runCatching {
             builder.set(
                 CaptureRequest.FLASH_MODE,
                 if (enabled) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF,
             )
-            session.setRepeatingRequest(builder.build(), null, handler)
+            request = builder.build()
+        }
+
+        return runCatching {
+            session.setRepeatingRequest(request, null, handler)
             true
         }.getOrDefault(false)
     }
 
     /**
-     * Executes atomic hardware teardown:
+     * Executes atomic hardware teardown inside `NonCancellable`:
      * `stopRepeating()` -> `abortCaptures()` -> `mediaRecorder.stop()` -> `mediaRecorder.release()` ->
-     * `captureSession.close()` -> `cameraDevice.close()` + wait `onClosed()` (`<= 1_000ms`).
-     *
-     * Returns `null` on clean finalization or a diagnostic error string if `mediaRecorder.stop()`
-     * failed (e.g., recording stopped before receiving valid frames).
+     * `captureSession.close()` -> `cameraDevice.close()` + wait `onClosed()` (`<= 1_000ms`),
+     * releasing `Surface` and quitting `HandlerThread` unconditionally in `finally`.
      */
-    suspend fun stopAndClose(): String? {
+    override suspend fun stopAndClose(): String? = withContext(NonCancellable) {
         val session: CameraCaptureSession?
         val device: CameraDevice?
         val recorder: MediaRecorder?
@@ -261,46 +279,46 @@ class Camera2SessionController @Inject constructor(
         }
 
         var stopError: String? = null
+        try {
+            if (session != null) {
+                runCatching { session.stopRepeating() }
+                runCatching { session.abortCaptures() }
+            }
 
-        if (session != null) {
-            runCatching { session.stopRepeating() }
-            runCatching { session.abortCaptures() }
-        }
+            if (recorder != null) {
+                if (wasStarted) {
+                    try {
+                        recorder.stop()
+                    } catch (e: RuntimeException) {
+                        stopError = e.message ?: "MediaRecorder.stop() failed"
+                    }
+                }
+                runCatching { recorder.reset() }
+                runCatching { recorder.release() }
+            }
 
-        if (recorder != null) {
-            if (wasStarted) {
-                try {
-                    recorder.stop()
-                } catch (e: RuntimeException) {
-                    stopError = e.message ?: "MediaRecorder.stop() failed"
+            if (session != null) {
+                runCatching { session.close() }
+            }
+
+            if (device != null) {
+                runCatching { device.close() }
+                if (closedDeferred != null) {
+                    withTimeoutOrNull(CAMERA_CLOSE_TIMEOUT_MS) {
+                        closedDeferred.await()
+                    }
                 }
             }
-            runCatching { recorder.reset() }
-            runCatching { recorder.release() }
-        }
-
-        if (session != null) {
-            runCatching { session.close() }
-        }
-
-        if (device != null) {
-            runCatching { device.close() }
-            if (closedDeferred != null) {
-                withTimeoutOrNull(CAMERA_CLOSE_TIMEOUT_MS) {
-                    closedDeferred.await()
-                }
+        } finally {
+            if (surface != null) {
+                runCatching { surface.release() }
+            }
+            if (thread != null) {
+                runCatching { thread.quitSafely() }
             }
         }
 
-        if (surface != null) {
-            runCatching { surface.release() }
-        }
-
-        if (thread != null) {
-            runCatching { thread.quitSafely() }
-        }
-
-        return stopError
+        stopError
     }
 
     private fun configureMediaRecorder(

@@ -40,39 +40,70 @@ class VaultDataSource(
         val uri = dataSpec.uri
         val path = uri.path
             ?: throw FileNotFoundException("VaultDataSource URI missing file path: $uri")
-        val cnvFile = File(path)
+        return openFile(
+            cnvFile = File(path),
+            position = dataSpec.position,
+            length = dataSpec.length,
+            uriForTransfer = uri,
+            dataSpec = dataSpec,
+        )
+    }
+
+    /**
+     * Core open implementation isolated from `android.net.Uri` so JVM unit tests can directly
+     * verify cross-chunk 64 KB seeking, bounded `length` reads, `OUT_OF_RANGE`, reopen cleanup,
+     * and corrupted-header `IOException` wrapping.
+     */
+    internal fun openFile(
+        cnvFile: File,
+        position: Long = 0L,
+        length: Long = C.LENGTH_UNSET.toLong(),
+        uriForTransfer: Uri? = null,
+        dataSpec: DataSpec? = null,
+    ): Long {
+        if (reader != null || opened) {
+            close()
+        }
         if (!cnvFile.exists() || !cnvFile.isFile || !cnvFile.canRead()) {
             throw FileNotFoundException("Vault file not found or unreadable: ${cnvFile.absolutePath}")
         }
 
-        transferInitializing(dataSpec)
+        if (dataSpec != null) {
+            transferInitializing(dataSpec)
+        }
 
         val openedReader = try {
             vaultCryptoEngine.openRandomAccess(cnvFile)
         } catch (e: GeneralSecurityException) {
             throw IOException("Failed to authenticate/decrypt vault header", e)
+        } catch (e: IllegalArgumentException) {
+            throw IOException("Malformed vault file header", e)
+        } catch (e: ArithmeticException) {
+            throw IOException("Vault file size overflow", e)
         }
 
         val totalLength = openedReader.plaintextLength
-        if (dataSpec.position < 0L || dataSpec.position > totalLength) {
+        if (position < 0L || position > totalLength) {
             runCatching { openedReader.close() }
             throw DataSourceException(PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE)
         }
 
-        val availableFromPosition = totalLength - dataSpec.position
-        val resolvedLength = if (dataSpec.length != C.LENGTH_UNSET.toLong()) {
-            minOf(dataSpec.length, availableFromPosition)
+        val availableFromPosition = totalLength - position
+        val resolvedLength = if (length != C.LENGTH_UNSET.toLong()) {
+            minOf(length.coerceAtLeast(0L), availableFromPosition)
         } else {
             availableFromPosition
         }
 
         reader = openedReader
-        currentUri = uri
-        currentPosition = dataSpec.position
+        currentUri = uriForTransfer
+        currentPosition = position
         bytesRemaining = resolvedLength
-        opened = true
+        opened = dataSpec != null
 
-        transferStarted(dataSpec)
+        if (dataSpec != null) {
+            transferStarted(dataSpec)
+        }
         return bytesRemaining
     }
 

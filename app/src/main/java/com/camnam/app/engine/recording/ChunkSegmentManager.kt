@@ -91,7 +91,7 @@ class ChunkSegmentManager internal constructor(
 
     /**
      * Allocates the next staging file when `MediaRecorder` emits
-     * `MEDIA_RECORDER_INFO_MAX_DURATION_APPROACHING` for `setNextOutputFile()`.
+     * `MEDIA_RECORDER_INFO_MAX_FILESIZE_APPROACHING` for `setNextOutputFile()`.
      */
     fun prepareNextChunk(sessionId: String): File? {
         synchronized(lock) {
@@ -172,19 +172,32 @@ class ChunkSegmentManager internal constructor(
     }
 
     /**
+     * Validates whether a staging MP4 file contains playable container metadata/duration
+     * (used to discard corrupt staging files after a `MediaRecorder.stop()` failure).
+     */
+    fun isPlayableStagingFile(stagingFile: File): Boolean {
+        if (!stagingFile.exists() || stagingFile.length() <= 0L) return false
+        val duration = runCatching { extractDurationMs(stagingFile) }.getOrNull()
+        return duration != null && duration > 0L
+    }
+
+    /**
      * Generates an encrypted thumbnail, stream-encrypts [chunk] into `vault/media/<uuid>.cnv`,
      * updates `vault_index.cnv`, and deletes the staging `.mp4.tmp` file.
      *
-     * When [discardStaging] is `true` (e.g., P1 `RemoteWipe` preemption), immediately deletes
-     * the staging file without encrypting or indexing it.
+     * When [discardStaging] is `true` or [isDiscardRequested] flips `true` mid-flight (e.g.,
+     * P1 `RemoteWipe` preemption), immediately deletes all outputs and the staging `.mp4.tmp`
+     * without indexing. On any fatal error, deletes both partial encrypted artifacts and the
+     * plaintext `.mp4.tmp` staging file so plaintext media never leaks on disk.
      */
     suspend fun finalizeAndEncryptChunk(
         chunk: CompletedStagingChunk,
         lensFacing: CameraLens,
         discardStaging: Boolean,
+        isDiscardRequested: () -> Boolean = { false },
     ): String? = withContext(NonCancellable + ioDispatcher) {
         val stagingFile = chunk.file
-        if (discardStaging || !stagingFile.exists() || stagingFile.length() <= 0L) {
+        if (discardStaging || isDiscardRequested() || !stagingFile.exists() || stagingFile.length() <= 0L) {
             if (stagingFile.exists()) {
                 stagingFile.delete()
             }
@@ -201,8 +214,22 @@ class ChunkSegmentManager internal constructor(
                 generateThumbnail(stagingFile, destThumbFile)
             }
 
+            if (isDiscardRequested()) {
+                destMediaFile.delete()
+                destThumbFile.delete()
+                stagingFile.delete()
+                return@withContext null
+            }
+
             // Stream-encrypt MP4 into framed CNV001 file in O(1) RAM.
             vaultCryptoEngine.encryptFile(stagingFile, destMediaFile)
+
+            if (isDiscardRequested()) {
+                destMediaFile.delete()
+                destThumbFile.delete()
+                stagingFile.delete()
+                return@withContext null
+            }
 
             val measuredDurationMs = runCatching {
                 extractDurationMs(stagingFile)
@@ -226,6 +253,7 @@ class ChunkSegmentManager internal constructor(
         } catch (t: Throwable) {
             destMediaFile.delete()
             destThumbFile.delete()
+            stagingFile.delete()
             throw t
         }
     }

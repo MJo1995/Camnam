@@ -27,6 +27,7 @@ data class ResolvedVideoProfile(
 object CameraCompat {
 
     private const val DEFAULT_FPS = 30
+    private const val MIN_VIDEO_BIT_RATE = 1_500_000
     private const val DEFAULT_AUDIO_SAMPLE_RATE = 44_100
     private const val DEFAULT_AUDIO_BIT_RATE = 128_000
 
@@ -58,8 +59,10 @@ object CameraCompat {
         }
 
         val frameRate = (platformProfile?.frameRate ?: DEFAULT_FPS).coerceIn(15, 60)
-        val videoBitRate = (platformProfile?.videoBitRate ?: defaultBitRate)
-            .coerceAtLeast(1_500_000)
+        val videoBitRate = clampVideoBitRate(
+            platformBitRate = platformProfile?.videoBitRate,
+            defaultBitRate = defaultBitRate,
+        )
         val videoEncoder = platformProfile?.videoEncoder ?: MediaRecorder.VideoEncoder.H264
         val audioSampleRate = (platformProfile?.audioSampleRate ?: DEFAULT_AUDIO_SAMPLE_RATE)
             .coerceAtLeast(16_000)
@@ -75,6 +78,22 @@ object CameraCompat {
             audioSampleRate = audioSampleRate,
             audioBitRate = audioBitRate,
         )
+    }
+
+    /**
+     * Pure-Kotlin video bitrate clamp preventing fallback profiles (e.g., `QUALITY_HIGH` 4K)
+     * from assigning an excessive bitrate to a lower clamped resolution (e.g., 720p).
+     */
+    fun clampVideoBitRate(
+        platformBitRate: Int?,
+        defaultBitRate: Int,
+    ): Int {
+        val maxBitRate = ((defaultBitRate.toLong() * 3L) / 2L)
+            .coerceAtLeast(MIN_VIDEO_BIT_RATE.toLong())
+            .coerceAtMost(Int.MAX_VALUE.toLong())
+            .toInt()
+        val candidate = platformBitRate ?: defaultBitRate
+        return candidate.coerceIn(MIN_VIDEO_BIT_RATE, maxBitRate)
     }
 
     /**

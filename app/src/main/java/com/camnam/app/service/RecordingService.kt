@@ -131,6 +131,7 @@ class RecordingService : Service() {
     private fun handleStartAction(intent: Intent) {
         val sessionId = intent.getStringExtra(EXTRA_SESSION_ID).orEmpty()
         if (sessionId.isBlank()) {
+            completeStartConfirmation(false)
             stopSelf()
             return
         }
@@ -174,7 +175,19 @@ class RecordingService : Service() {
         completeStartConfirmation(true)
 
         serviceScope.launch {
+            if (!isSessionActiveInCoordinator(sessionId)) {
+                ServiceCompatExt.stopForegroundCompat(this@RecordingService, removeNotification = true)
+                stopSelf()
+                return@launch
+            }
+
             val prefs = runCatching { configPreferencesRepo.current() }.getOrNull()
+            if (!isSessionActiveInCoordinator(sessionId)) {
+                ServiceCompatExt.stopForegroundCompat(this@RecordingService, removeNotification = true)
+                stopSelf()
+                return@launch
+            }
+
             val customTitle = prefs?.neutralNotificationTitle?.takeIf { it.isNotBlank() }
             if (customTitle != null) {
                 // Single one-time neutral title refresh preserving the original chronometer base.
@@ -238,6 +251,7 @@ class RecordingService : Service() {
                         )
                     }
                 },
+                isSessionStillActive = { isSessionActiveInCoordinator(sessionId) },
             )
 
             if (!started) {
@@ -245,6 +259,12 @@ class RecordingService : Service() {
                 stopSelf()
             }
         }
+    }
+
+    private fun isSessionActiveInCoordinator(sessionId: String): Boolean {
+        val state = safetyCoordinator.snapshot.value.state
+        return state is com.camnam.app.coordinator.SafetyState.StealthRecord &&
+            state.sessionId == sessionId
     }
 
     private fun handleFlushAndStop(

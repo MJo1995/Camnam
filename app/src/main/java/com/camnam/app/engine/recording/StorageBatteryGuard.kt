@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 @Singleton
 class StorageBatteryGuard internal constructor(
     private val availableBytesProvider: () -> Long,
+    private val currentBatteryPctProvider: () -> Int? = { null },
     private val registerBatteryReceiver: ((BroadcastReceiver, IntentFilter) -> Intent?)?,
     private val unregisterBatteryReceiver: ((BroadcastReceiver) -> Unit)?,
     private val ioDispatcher: CoroutineDispatcher,
@@ -44,6 +45,21 @@ class StorageBatteryGuard internal constructor(
     ) : this(
         availableBytesProvider = {
             StorageBatteryGuard.queryAvailableBytes(vaultRepository.ensureVaultStructure())
+        },
+        currentBatteryPctProvider = {
+            val sticky = try {
+                context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            } catch (_: RuntimeException) {
+                null
+            }
+            if (sticky != null) {
+                StorageBatteryGuard.computeBatteryPct(
+                    level = sticky.getIntExtra(BatteryManager.EXTRA_LEVEL, -1),
+                    scale = sticky.getIntExtra(BatteryManager.EXTRA_SCALE, -1),
+                )
+            } else {
+                null
+            }
         },
         registerBatteryReceiver = { receiver, filter ->
             CompatLayer.registerDynamicReceiver(
@@ -73,6 +89,8 @@ class StorageBatteryGuard internal constructor(
     private var activeOnBatteryCutoff: ((Int) -> Unit)? = null
 
     fun availableBytes(): Long = availableBytesProvider()
+
+    fun currentBatteryPct(): Int? = currentBatteryPctProvider()
 
     fun hasSufficientStorage(): Boolean = !isLowStorage(availableBytes())
 
