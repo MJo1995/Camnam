@@ -121,7 +121,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
 
 ## Phase 3 — `direct` Flavor Safety & Anti-Theft Engines
 
-- [ ] **T-17: Implement Pure-Kotlin `SmsCommandParser`, `SmsMessageFormatter` (Zero-URL 2-SMS) & `SmsRateLimiter`**
+- [x] **T-17: Implement Pure-Kotlin `SmsCommandParser`, `SmsMessageFormatter` (Zero-URL 2-SMS) & `SmsRateLimiter`**
   - **Target:** `src/direct` (`com.camnam.app.direct.sms.SmsCommandParser`, `SmsMessageFormatter` enforcing zero `http://`/`https://` URLs + `<= 150` pure GSM-7 EN / `<= 70` UCS-2 AR single-segment alerts + raw coordinates SMS #2, `SmsRateLimiter`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 3.1), §2.1`, `docs/ARCHITECTURE.md §2.5`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest --tests "com.camnam.app.direct.sms.SmsCommandParserTest" --tests "com.camnam.app.direct.sms.SmsMessageFormatterTest" && ./gradlew testPlayDebugUnitTest assembleDirectDebug assemblePlayDebug`
