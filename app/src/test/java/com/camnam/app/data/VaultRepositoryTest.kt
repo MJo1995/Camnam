@@ -114,8 +114,10 @@ class VaultRepositoryTest {
         repo.exportDecryptedToStream(entry, exported)
         assertArrayEquals(payload, exported.toByteArray())
 
-        // RemoteWipe destroys KEK, purges all vault files, and recreates empty dirs + .nomedia
-        repo.purgeAllForRemoteWipe()
+        // RemoteWipe destroys KEK, purges all vault files, verifies 0 remaining, and recreates empty dirs + .nomedia
+        val wipeResult = repo.purgeAllForRemoteWipe()
+        assertTrue(wipeResult.success)
+        assertEquals(3, wipeResult.filesDeleted) // media + thumb + vault_index.cnv
         assertFalse(keyProvider.hasVaultKek())
         assertFalse(mediaFile.exists())
         assertFalse(thumbFile.exists())
@@ -125,5 +127,83 @@ class VaultRepositoryTest {
         assertTrue(repo.thumbsDir.isDirectory)
         assertTrue(repo.stagingDir.isDirectory)
         assertTrue(repo.indexDir.isDirectory)
+    }
+
+    @Test
+    fun corruptedVaultIndexFailsClosedAndDoesNotOverwriteExistingIndexOnAddEntry() = runTest {
+        val keyProvider = TestKeyProvider()
+        val cryptoEngine = VaultCryptoEngine(keyProvider)
+        val repo = VaultRepository(
+            filesDir = tempFolder.root,
+            aeadProvider = { aead },
+            vaultCryptoEngine = cryptoEngine,
+            keyProvider = keyProvider,
+            ioDispatcher = Dispatchers.IO,
+        )
+
+        val firstEntry = VaultEntry(
+            id = "clip-original",
+            createdAtEpochMs = 1_700_000_000_000L,
+            durationMs = 5_000L,
+            sizeBytes = 128L,
+            mediaType = VaultMediaType.VIDEO,
+            lensFacing = "BACK",
+        )
+        repo.addEntry(firstEntry)
+        val originalCiphertext = repo.indexFile.readBytes()
+
+        // Simulate transient AEAD/Keystore decryption failure (wrong AEAD key)
+        val wrongAead = KeysetHandle.generateNew(KeyTemplates.get("AES256_GCM"))
+            .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+        val failingRepo = VaultRepository(
+            filesDir = tempFolder.root,
+            aeadProvider = { wrongAead },
+            vaultCryptoEngine = cryptoEngine,
+            keyProvider = keyProvider,
+            ioDispatcher = Dispatchers.IO,
+        )
+
+        var loadFailed = false
+        try {
+            failingRepo.loadIndex()
+        } catch (_: java.security.GeneralSecurityException) {
+            loadFailed = true
+        }
+        assertTrue("Expected loadIndex to fail closed on AEAD error", loadFailed)
+
+        var addFailed = false
+        try {
+            failingRepo.addEntry(firstEntry.copy(id = "clip-new"))
+        } catch (_: java.security.GeneralSecurityException) {
+            addFailed = true
+        }
+        assertTrue("Expected addEntry to fail closed instead of wiping existing index", addFailed)
+
+        // Original encrypted vault_index.cnv MUST remain untouched and readable once Keystore recovers
+        assertArrayEquals(originalCiphertext, repo.indexFile.readBytes())
+        assertEquals(listOf(firstEntry), repo.loadIndex())
+    }
+
+    @Test
+    fun pathTraversalIdsAreRejected() {
+        val keyProvider = TestKeyProvider()
+        val repo = VaultRepository(
+            filesDir = tempFolder.root,
+            aeadProvider = { aead },
+            vaultCryptoEngine = VaultCryptoEngine(keyProvider),
+            keyProvider = keyProvider,
+            ioDispatcher = Dispatchers.IO,
+        )
+
+        val malicious = listOf("", " ", ".", "..", "../escape", "dir/file", "a\\b", "clip..evil")
+        for (bad in malicious) {
+            var rejected = false
+            try {
+                repo.mediaFileFor(bad, VaultMediaType.VIDEO)
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue("Expected IllegalArgumentException for id='$bad'", rejected)
+        }
     }
 }

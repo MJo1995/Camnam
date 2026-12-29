@@ -80,7 +80,7 @@ class CompatLayerAndOemRegistryTest {
     }
 
     @Test
-    fun `SimCompat detects SIM inventory changes without getIccId`() {
+    fun `SimCompat detects SIM inventory changes without getIccId and ignores empty transient radio state`() {
         val sim1 = SimFingerprint(subscriptionId = 1, carrierId = 1839, simSlotIndex = 0, mccString = "602", mncString = "02")
         val sim2 = SimFingerprint(subscriptionId = 2, carrierId = 1900, simSlotIndex = 1, mccString = "602", mncString = "01")
         val swappedSim1 = sim1.copy(subscriptionId = 5, carrierId = 2001)
@@ -88,7 +88,13 @@ class CompatLayerAndOemRegistryTest {
         assertFalse(SimCompat.hasSimInventoryChanged(emptyList(), listOf(sim1)))
         assertFalse(SimCompat.hasSimInventoryChanged(listOf(sim1, sim2), listOf(sim2, sim1)))
         assertTrue(SimCompat.hasSimInventoryChanged(listOf(sim1), listOf(swappedSim1)))
-        assertTrue(SimCompat.hasSimInventoryChanged(listOf(sim1), emptyList()))
+        // Airplane mode / transient radio reset (empty active SIM list) must not fire false SIM change alert
+        assertFalse(SimCompat.hasSimInventoryChanged(listOf(sim1), emptyList()))
+
+        // SimFingerprint round-trips cleanly via kotlinx.serialization
+        val encoded = kotlinx.serialization.json.Json.encodeToString(SimFingerprint.serializer(), sim1)
+        val decoded = kotlinx.serialization.json.Json.decodeFromString(SimFingerprint.serializer(), encoded)
+        assertEquals(sim1, decoded)
     }
 
     @Test

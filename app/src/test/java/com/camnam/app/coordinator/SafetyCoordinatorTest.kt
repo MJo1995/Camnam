@@ -1,5 +1,6 @@
 package com.camnam.app.coordinator
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -29,20 +30,25 @@ class SafetyCoordinatorTest {
         testScope: TestScope,
         initialConfig: SafetyCoordinatorConfig = SafetyCoordinatorConfig(isDirectFlavor = true),
         initialWallClockMs: Long = 1_700_000_000_000L,
+        private val customEffectHook: (suspend (SafetyEffect) -> Unit)? = null,
     ) {
         var config: SafetyCoordinatorConfig = initialConfig
         var wallClock: Long = initialWallClockMs
         val recents = FakeRecentsController()
         val effects = mutableListOf<SafetyEffect>()
-        private val dispatcher = StandardTestDispatcher(testScope.testScheduler)
+        val reducerDispatcher = StandardTestDispatcher(testScope.testScheduler)
+        val effectDispatcher = StandardTestDispatcher(testScope.testScheduler)
 
         val coordinator = SafetyCoordinator(
             scope = testScope.backgroundScope,
-            reducerDispatcher = dispatcher,
-            effectDispatcher = dispatcher,
+            reducerDispatcher = reducerDispatcher,
+            effectDispatcher = effectDispatcher,
             configProvider = SafetyConfigProvider { config },
             recentsVisibilityController = recents,
-            effectExecutor = SafetyEffectExecutor { effect -> effects += effect },
+            effectExecutor = SafetyEffectExecutor { effect ->
+                effects += effect
+                customEffectHook?.invoke(effect)
+            },
             cooldownGuard = CooldownGuard(),
             wallClockMs = { wallClock },
         )
@@ -394,7 +400,14 @@ class SafetyCoordinatorTest {
             )
             assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
 
-            // Manual re-trigger 5s later MUST be dropped by 60s cooldown
+            // Arm safety timer & enter grace period
+            send(
+                SafetyEvent.UiArmSafetyTimer(mainDurationMs = 60_000L, graceDurationMs = 30_000L, elapsedMs = 15_000L),
+                SafetyEvent.SafetyTimerMainExpired(elapsedMs = 16_000L),
+            )
+            assertTrue(coordinator.snapshot.value.telemetry.safetyTimer is SafetyTimerStatus.GracePeriod)
+
+            // Manual re-trigger 7s after SosActive MUST be dropped by 60s cooldown
             send(SafetyEvent.UiTriggerSos(bypassCountdown = true, elapsedMs = 17_000L))
             assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
 
@@ -494,7 +507,7 @@ class SafetyCoordinatorTest {
     // -------------------------------------------------------------------------
 
     @Test
-    fun `ProcessRestartReconcile escalates timer under 30m overdue and restores Recents first`() = runTest {
+    fun `ProcessRestartReconcile escalates timer under 30m overdue with single Recents sync`() = runTest {
         val now = 1_700_000_000_000L
         val h = TestHarness(this, initialWallClockMs = now)
         with(h) {
@@ -512,10 +525,9 @@ class SafetyCoordinatorTest {
                 ),
             )
 
-            // Recents was restored to false on startup before SosActive hid it
-            assertEquals(false, recents.history.first())
-            // Escalated immediately to SosActive in direct flavor
+            // Escalated immediately to SosActive in direct flavor with a single Recents hide sync (zero flash)
             assertTrue(coordinator.snapshot.value.state is SafetyState.SosActive)
+            assertEquals(listOf(true), recents.history)
             // Charger alarm reset to false because device was unplugged while powered off
             assertFalse(coordinator.snapshot.value.telemetry.chargerAlarmArmed)
             assertTrue(effects.any { it is SafetyEffect.SweepOrphanedStagingFiles })
@@ -547,7 +559,7 @@ class SafetyCoordinatorTest {
 
             assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
             assertFalse(coordinator.snapshot.value.recentsExcluded)
-            assertFalse(recents.currentExcluded)
+            assertEquals(listOf(false), recents.history) // Single restore call, zero duplicate sync
             assertEquals(SafetyTimerStatus.Inactive, coordinator.snapshot.value.telemetry.safetyTimer)
             assertEquals(
                 SafetyCoordinator.NOTICE_STALE_SAFETY_TIMER_MISSED,
@@ -604,7 +616,7 @@ class SafetyCoordinatorTest {
     }
 
     @Test
-    fun `PowerButton4x toggles StealthRecord and respects 3s debounce and 60s cooldown in SOS mode`() = runTest {
+    fun `PowerButton4x cancels countdown with 3s debounce only and enforces 60s cooldown only after SosActive`() = runTest {
         val h = TestHarness(this)
         with(h) {
             config = SafetyCoordinatorConfig(
@@ -620,25 +632,382 @@ class SafetyCoordinatorTest {
             send(SafetyEvent.MediaFlushCompleted(flushing.sessionId, "vid-pwr", null, elapsedMs = 7_000L))
             assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
 
-            // Switch 4x Power to SOS and verify cooldown enforcement
+            // Switch 4x Power to SOS: enter countdown then cancel before any SMS is sent
             config = config.copy(powerButtonAction = PowerButtonAction.SOS)
             send(SafetyEvent.PowerButton4xTriggered(elapsedMs = 20_000L))
             assertTrue(coordinator.snapshot.value.state is SafetyState.SosCountdown)
+            assertNull(coordinator.snapshot.value.telemetry.lastSosTriggeredAtElapsedMs)
 
             send(SafetyEvent.UiCancelSosCountdown(elapsedMs = 21_000L))
             assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
 
-            // Within 3s local debounce -> dropped
+            // Within 3s local debounce (22_000 - 20_000 = 2_000ms) -> dropped independently of 60s SOS cooldown
             send(SafetyEvent.PowerButton4xTriggered(elapsedMs = 22_000L))
             assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
 
-            // Past 3s but within 60s global SOS cooldown -> dropped
+            // At 3s after cancelled trigger (23_000ms) -> ALLOWED because countdown was cancelled and no SOS was sent!
+            send(SafetyEvent.PowerButton4xTriggered(elapsedMs = 23_000L))
+            val countdown = coordinator.snapshot.value.state as SafetyState.SosCountdown
+
+            // Now let countdown elapse into SosActive at 28_000ms -> 60s global SOS cooldown starts here
+            send(
+                SafetyEvent.SosCountdownElapsed(countdown.sessionId, elapsedMs = 28_000L),
+                SafetyEvent.UiSafeStop(elapsedMs = 30_000L),
+            )
+            assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
+            assertEquals(28_000L, coordinator.snapshot.value.telemetry.lastSosTriggeredAtElapsedMs)
+
+            // Past 3s local debounce (50_000ms) but within 60s of SosActive (28_000 + 60_000 = 88_000ms) -> dropped
             send(SafetyEvent.PowerButton4xTriggered(elapsedMs = 50_000L))
             assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
 
-            // At 60s after initial trigger -> allowed
-            send(SafetyEvent.PowerButton4xTriggered(elapsedMs = 80_000L))
+            // At 88_000ms (60s after SosActive) -> allowed again
+            send(SafetyEvent.PowerButton4xTriggered(elapsedMs = 88_000L))
             assertTrue(coordinator.snapshot.value.state is SafetyState.SosCountdown)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 11. Adversarial Concurrency, Non-Blocking Reducer, FIFO & Fault Isolation
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `reducer lock is never held across slow blocking IO effect and effects execute FIFO with fault isolation`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val executionLog = mutableListOf<String>()
+        val h = TestHarness(
+            testScope = this,
+            customEffectHook = { effect ->
+                when (effect) {
+                    is SafetyEffect.StartManualSiren -> {
+                        executionLog += "siren-start-begin"
+                        gate.await() // Simulate slow blocking IO/audio startup
+                        executionLog += "siren-start-end"
+                        throw RuntimeException("Simulated audio HAL fault")
+                    }
+                    is SafetyEffect.StopAlarmAndTorch -> {
+                        executionLog += "alarm-stop"
+                    }
+                    else -> Unit
+                }
+            },
+        )
+        with(h) {
+            // Dispatch StartManualSiren -> reducer updates state, effect suspends on gate
+            coordinator.dispatch(SafetyEvent.UiStartManualSiren(withTorch = false, elapsedMs = 1_000L))
+            runCurrent()
+            assertTrue(coordinator.snapshot.value.state is SafetyState.ManualSiren)
+            assertEquals(listOf("siren-start-begin"), executionLog)
+
+            // Dispatch UiStopManualSiren WHILE first effect is still blocked -> reducer MUST NOT block!
+            coordinator.dispatch(SafetyEvent.UiStopManualSiren(elapsedMs = 1_500L))
+            runCurrent()
+            assertEquals(
+                "Reducer must transition to Idle immediately while prior effect is suspended on IO",
+                SafetyState.Idle,
+                coordinator.snapshot.value.state,
+            )
+            // Stop effect must NOT overtake in-flight Start effect (strict FIFO ordering)
+            assertEquals(listOf("siren-start-begin"), executionLog)
+
+            // Release blocked Start effect (which also throws) -> Stop effect still runs cleanly afterward
+            gate.complete(Unit)
+            runCurrent()
+            assertEquals(
+                listOf("siren-start-begin", "siren-start-end", "alarm-stop"),
+                executionLog,
+            )
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // 12. Adversarial Mid-Flush Preemption, Stale Timer, Countdown & P3/P5 Edge Cases
+    // -------------------------------------------------------------------------
+
+    @Test
+    fun `FlushingMedia upgrades mid-flush to RemoteWipe and overrides non-wipe postFlushAction on SmsStopAll`() = runTest {
+        val h = TestHarness(this)
+        with(h) {
+            // Case A: Normal user stop -> FlushingMedia(ReturnToIdle) -> SmsRemoteWipe arrives mid-flush
+            send(
+                SafetyEvent.UiStartStealthRecord(elapsedMs = 1_000L),
+                SafetyEvent.UiStopStealthRecord(elapsedMs = 2_000L),
+            )
+            val flush1 = coordinator.snapshot.value.state as SafetyState.FlushingMedia
+            assertFalse(flush1.discardStaging)
+
+            send(SafetyEvent.SmsRemoteWipe(senderNumber = "+201001112222", subscriptionId = 2, elapsedMs = 2_500L))
+            val upgraded = coordinator.snapshot.value.state as SafetyState.FlushingMedia
+            assertTrue(upgraded.discardStaging)
+            assertTrue(upgraded.postFlushAction is PostFlushAction.EnterRemoteWipe)
+
+            send(SafetyEvent.MediaFlushCompleted(flush1.sessionId, null, null, elapsedMs = 3_000L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.RemoteWipe)
+            send(SafetyEvent.RemoteWipeCompleted(success = true, filesDeleted = 2, simulatedOnly = false, elapsedMs = 3_500L))
+            assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
+
+            // Case B: StealthRecord preempted by SmsAlarmFlash -> FlushingMedia -> SmsStopAll overrides to ReturnToIdle
+            send(
+                SafetyEvent.UiStartStealthRecord(elapsedMs = 4_000L),
+                SafetyEvent.SmsAlarmFlash(senderNumber = "+201001112222", subscriptionId = 2, elapsedMs = 5_000L),
+            )
+            val flush2 = coordinator.snapshot.value.state as SafetyState.FlushingMedia
+            assertTrue(flush2.postFlushAction is PostFlushAction.EnterAntiTheftAlarmFlash)
+
+            effects.clear()
+            send(SafetyEvent.SmsStopAll(senderNumber = "+201001112222", subscriptionId = 2, elapsedMs = 5_500L))
+            val overridden = coordinator.snapshot.value.state as SafetyState.FlushingMedia
+            assertEquals(PostFlushAction.ReturnToIdle, overridden.postFlushAction)
+            assertTrue(effects.any { it is SafetyEffect.ReplySmsAck && it.command == "STOP" && it.subscriptionId == 2 })
+
+            send(SafetyEvent.MediaFlushCompleted(flush2.sessionId, "vid-2", null, elapsedMs = 6_000L))
+            assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
+        }
+    }
+
+    @Test
+    fun `stale SafetyTimerGraceExpired when timer is Inactive is ignored and custom graceDurationMs is preserved on extend`() = runTest {
+        val h = TestHarness(this)
+        with(h) {
+            // Stale grace expiry when timer was never armed / already cancelled -> NO-OP
+            val revBefore = coordinator.snapshot.value.revision
+            send(SafetyEvent.SafetyTimerGraceExpired(elapsedMs = 1_000L))
+            assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
+            assertEquals(revBefore, coordinator.snapshot.value.revision)
+
+            // Arm with custom 90s grace -> cancel -> stale expiry must still be ignored
+            send(
+                SafetyEvent.UiArmSafetyTimer(mainDurationMs = 60_000L, graceDurationMs = 90_000L, elapsedMs = 2_000L),
+                SafetyEvent.UiCancelSafetyTimer(elapsedMs = 3_000L),
+                SafetyEvent.SafetyTimerGraceExpired(elapsedMs = 4_000L),
+            )
+            assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
+
+            // Arm with custom 90s grace -> enter GracePeriod -> extend -> graceDurationMs stays 90_000L
+            send(
+                SafetyEvent.UiArmSafetyTimer(mainDurationMs = 60_000L, graceDurationMs = 90_000L, elapsedMs = 5_000L),
+                SafetyEvent.SafetyTimerMainExpired(elapsedMs = 6_000L),
+                SafetyEvent.UiExtendSafetyTimer(extensionMs = 900_000L, elapsedMs = 7_000L),
+            )
+            val rearmed = coordinator.snapshot.value.telemetry.safetyTimer as SafetyTimerStatus.Armed
+            assertEquals(90_000L, rearmed.graceDurationMs)
+        }
+    }
+
+    @Test
+    fun `SosCountdown ignores mismatched sessionId, promotes on UiSendSosImmediately, and honors sosBypassCountdown`() = runTest {
+        val h = TestHarness(this)
+        with(h) {
+            send(SafetyEvent.UiTriggerSos(bypassCountdown = false, elapsedMs = 1_000L))
+            val countdown = coordinator.snapshot.value.state as SafetyState.SosCountdown
+
+            // Mismatched tick & elapsed MUST be ignored
+            send(
+                SafetyEvent.SosCountdownTick(sessionId = "wrong-id", remainingSeconds = 1, elapsedMs = 1_500L),
+                SafetyEvent.SosCountdownElapsed(sessionId = "wrong-id", elapsedMs = 2_000L),
+            )
+            assertEquals(countdown, coordinator.snapshot.value.state)
+
+            // Matching tick updates remainingSeconds
+            send(SafetyEvent.SosCountdownTick(sessionId = countdown.sessionId, remainingSeconds = 3, elapsedMs = 2_500L))
+            assertEquals(3, (coordinator.snapshot.value.state as SafetyState.SosCountdown).remainingSeconds)
+
+            // UiSendSosImmediately promotes immediately to SosActive
+            send(SafetyEvent.UiSendSosImmediately(elapsedMs = 3_000L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.SosActive)
+
+            send(SafetyEvent.UiSafeStop(elapsedMs = 4_000L))
+
+            // With sosBypassCountdown = true, WidgetSos3TapTriggered enters SosActive directly after cooldown
+            config = config.copy(sosBypassCountdown = true)
+            send(SafetyEvent.WidgetSos3TapTriggered(elapsedMs = 70_000L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.SosActive)
+        }
+    }
+
+    @Test
+    fun `SmsLockMessage reflects deviceAdminActive, dismisses overlay on sibling P3, and SmsCallbackCall settles audio after ManualSiren or ChargerAlarm`() = runTest {
+        val h = TestHarness(this, initialConfig = SafetyCoordinatorConfig(isDirectFlavor = true, deviceAdminActive = false))
+        with(h) {
+            send(SafetyEvent.SmsLockMessage("+201001112222", subscriptionId = 1, recoveryContact = "+201009998888", elapsedMs = 1_000L))
+            val lockState = coordinator.snapshot.value.state as SafetyState.AntiTheftLockMessage
+            assertFalse("screenLocked must be false when Device Admin is inactive", lockState.screenLocked)
+
+            // Sibling P3 SmsCallbackCall dismisses lock overlay first
+            effects.clear()
+            send(SafetyEvent.SmsCallbackCall("+201001112222", subscriptionId = 1, elapsedMs = 2_000L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.AntiTheftCallbackCall)
+            assertTrue(effects.any { it is SafetyEffect.DismissLockMessageOverlay })
+            send(SafetyEvent.UiSafeStop(elapsedMs = 3_000L))
+
+            // Preempting ManualSiren (P5 ALARM_AUDIO_STREAM) with SmsCallbackCall applies 200ms audio settle
+            send(SafetyEvent.UiStartManualSiren(withTorch = true, elapsedMs = 4_000L))
+            effects.clear()
+            send(SafetyEvent.SmsCallbackCall("+201001112222", subscriptionId = 1, elapsedMs = 5_000L))
+            assertEquals(
+                listOf(
+                    SafetyEffect.StopAlarmAndTorch(restoreVolumeAndDnd = true),
+                    SafetyEffect.StartCallbackCall(
+                        senderNumber = "+201001112222",
+                        subscriptionId = 1,
+                        audioSettleDelayMs = SafetyCoordinator.AUDIO_SETTLE_DELAY_MS,
+                        safeSimulationEnabled = false,
+                    ),
+                ),
+                effects,
+            )
+        }
+    }
+
+    @Test
+    fun `ChargerAlarm dismiss and preemption plus IntruderCapture abort on higher priority`() = runTest {
+        val h = TestHarness(this)
+        with(h) {
+            // Arm -> unplug -> ChargerAlarm -> authenticated dismiss
+            send(
+                SafetyEvent.UiArmChargerAlarm(elapsedMs = 1_000L),
+                SafetyEvent.ChargerDisconnected(elapsedMs = 2_000L),
+            )
+            assertTrue(coordinator.snapshot.value.state is SafetyState.ChargerAlarm)
+            send(SafetyEvent.UiDismissChargerAlarmAuthenticated(elapsedMs = 3_000L))
+            assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
+            assertFalse(coordinator.snapshot.value.telemetry.chargerAlarmArmed)
+
+            // IntruderCapture (P5) preempted by P4 StealthRecord emits AbortIntruderCapture first
+            send(SafetyEvent.PasswordFailed(consecutiveCount = 3, elapsedMs = 4_000L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.IntruderCapture)
+            effects.clear()
+            send(SafetyEvent.UiStartStealthRecord(elapsedMs = 5_000L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.StealthRecord)
+            assertEquals(
+                listOf(SafetyEffect.AbortIntruderCapture::class, SafetyEffect.StartRecording::class),
+                effects.map { it::class },
+            )
+        }
+    }
+
+    @Test
+    fun `Play flavor rejects all direct-only events cleanly and escalates overdue boot timer to SafetyTimerAlarm`() = runTest {
+        val now = 1_700_000_000_000L
+        val h = TestHarness(
+            testScope = this,
+            initialConfig = SafetyCoordinatorConfig(isDirectFlavor = false),
+            initialWallClockMs = now,
+        )
+        with(h) {
+            val revBefore = coordinator.snapshot.value.revision
+            send(
+                SafetyEvent.UiTriggerSos(bypassCountdown = true, elapsedMs = 1_000L),
+                SafetyEvent.WidgetSos3TapTriggered(elapsedMs = 1_500L),
+                SafetyEvent.PowerButton4xTriggered(elapsedMs = 2_000L),
+                SafetyEvent.SmsAlarmFlash("+2010", 1, elapsedMs = 2_500L),
+                SafetyEvent.SmsLockMessage("+2010", 1, "+2011", elapsedMs = 3_000L),
+                SafetyEvent.SmsCallbackCall("+2010", 1, elapsedMs = 3_500L),
+                SafetyEvent.SmsRemoteWipe("+2010", 1, elapsedMs = 4_000L),
+                SafetyEvent.SmsLocate("+2010", 1, elapsedMs = 4_500L),
+                SafetyEvent.SmsTrackStart("+2010", 1, elapsedMs = 5_000L),
+                SafetyEvent.SmsStatus("+2010", 1, elapsedMs = 5_500L),
+                SafetyEvent.SimChangeDetected(1, "sim", elapsedMs = 6_000L),
+                SafetyEvent.BatteryLowThresholdReached(10, elapsedMs = 6_500L),
+                SafetyEvent.PasswordFailed(3, elapsedMs = 7_000L),
+            )
+            assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
+            assertEquals(revBefore, coordinator.snapshot.value.revision)
+            assertTrue(effects.isEmpty())
+
+            // Play ProcessRestartReconcile with <30m overdue timer -> SafetyTimerAlarm (zero SIM verify)
+            val persisted = PersistedRuntimeState(
+                safetyTimerMainDeadlineEpochMs = now - 15L * 60_000L,
+                safetyTimerGraceDeadlineEpochMs = now - 5L * 60_000L,
+                chargerAlarmArmed = true,
+            )
+            send(
+                SafetyEvent.ProcessRestartReconcile(
+                    persisted = persisted,
+                    isDevicePluggedIn = true,
+                    elapsedMs = 8_000L,
+                ),
+            )
+            assertTrue(coordinator.snapshot.value.state is SafetyState.SafetyTimerAlarm)
+            assertTrue(coordinator.snapshot.value.telemetry.chargerAlarmArmed)
+            assertTrue(effects.none { it is SafetyEffect.VerifyActiveSimsPostBoot })
+        }
+    }
+
+    @Test
+    fun `persistEffect preserves immutable 2h tracking deadline across unrelated state mutations`() = runTest {
+        val startWall = 1_700_000_000_000L
+        val h = TestHarness(this, initialWallClockMs = startWall)
+        with(h) {
+            send(SafetyEvent.UiTriggerSos(bypassCountdown = true, elapsedMs = 1_000L))
+            val expectedEnd = startWall + SafetyCoordinator.MAX_TRACKING_DURATION_MS
+
+            // Advance wall clock by 45 minutes and fire unrelated events that trigger persistEffect
+            wallClock = startWall + 45L * 60_000L
+            effects.clear()
+            send(SafetyEvent.UiArmChargerAlarm(elapsedMs = 2_000L))
+            val persistedSos = effects.filterIsInstance<SafetyEffect.PersistRuntimeState>().last().persisted
+            assertEquals(
+                "SOS 2h deadline must remain immutable and never drift forward",
+                expectedEnd,
+                persistedSos.activeSosTrackingEndEpochMs,
+            )
+
+            // Same immutability check for Anti-Theft SmsTrackStart
+            val trackStartWall = wallClock
+            val expectedAntiTheftEnd = trackStartWall + SafetyCoordinator.MAX_TRACKING_DURATION_MS
+            send(SafetyEvent.SmsTrackStart("+201001112222", subscriptionId = 2, elapsedMs = 3_000L))
+            wallClock = trackStartWall + 30L * 60_000L
+            effects.clear()
+            send(SafetyEvent.UiDisarmChargerAlarm(elapsedMs = 4_000L))
+            val persistedAntiTheft = effects.filterIsInstance<SafetyEffect.PersistRuntimeState>().last().persisted
+            assertEquals(expectedAntiTheftEnd, persistedAntiTheft.activeAntiTheftTrackingEndEpochMs)
+        }
+    }
+
+    @Test
+    fun `front lens blocks torch lease, PowerConnected emits safe-charging reassurance, and HardwareError routes cleanly`() = runTest {
+        val h = TestHarness(
+            this,
+            initialConfig = SafetyCoordinatorConfig(
+                isDirectFlavor = true,
+                recordingLens = CameraLens.FRONT,
+                recordingTorchDefault = true,
+                safeChargingReassuranceEnabled = true,
+            ),
+        )
+        with(h) {
+            // Front lens must NOT lease CAMERA2_TORCH even if recordingTorchDefault = true
+            send(SafetyEvent.UiStartStealthRecord(elapsedMs = 1_000L))
+            val rec = coordinator.snapshot.value.state as SafetyState.StealthRecord
+            assertFalse(rec.torchEnabled)
+            assertFalse(HardwareLease.CAMERA2_TORCH in coordinator.snapshot.value.activeLeases)
+
+            // Non-fatal HardwareError sets health notice without interrupting StealthRecord
+            send(SafetyEvent.HardwareError("Mic", "gain_warn", fatalToActiveMode = false, elapsedMs = 1_500L))
+            assertTrue(coordinator.snapshot.value.state is SafetyState.StealthRecord)
+            assertEquals("Mic: gain_warn", coordinator.snapshot.value.telemetry.activeHealthNotice)
+
+            // Fatal HardwareError during StealthRecord enters FlushingMedia(HARDWARE_ERROR)
+            send(SafetyEvent.HardwareError("Camera2", "disconnected", fatalToActiveMode = true, elapsedMs = 2_000L))
+            val flushing = coordinator.snapshot.value.state as SafetyState.FlushingMedia
+            assertEquals(FlushReason.HARDWARE_ERROR, flushing.reason)
+            send(SafetyEvent.MediaFlushCompleted(flushing.sessionId, null, null, elapsedMs = 2_500L))
+            assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
+
+            // Fatal HardwareError during ManualSiren stops alarm & returns to Idle
+            send(SafetyEvent.UiStartManualSiren(withTorch = true, elapsedMs = 3_000L))
+            effects.clear()
+            send(SafetyEvent.HardwareError("AudioTrack", "underrun", fatalToActiveMode = true, elapsedMs = 3_500L))
+            assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
+            assertTrue(effects.any { it is SafetyEffect.StopAlarmAndTorch })
+
+            // Low battery latch -> PowerConnected emits SendSafeChargingReassuranceSms when enabled
+            send(SafetyEvent.BatteryLowThresholdReached(batteryPct = 10, elapsedMs = 4_000L))
+            effects.clear()
+            send(SafetyEvent.PowerConnected(elapsedMs = 5_000L))
+            assertFalse(coordinator.snapshot.value.telemetry.lowBatteryAlertSentLatch)
+            assertTrue(effects.any { it is SafetyEffect.SendSafeChargingReassuranceSms && !it.safeSimulationEnabled })
         }
     }
 }

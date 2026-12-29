@@ -49,9 +49,35 @@ class PinHasherTest {
     }
 
     @Test
+    fun verifyRejectsWrongSaltAndMismatchedValidIterationCount() {
+        val first = hasher.hash("654321")
+        val second = hasher.hash("654321")
+
+        // Same PIN verified against another salt must fail
+        assertFalse(
+            hasher.verify("654321", first.hashBase64, second.saltBase64, first.iterations),
+        )
+        // Different iteration count >= MIN_ITERATIONS must fail
+        assertFalse(
+            hasher.verify("654321", first.hashBase64, first.saltBase64, PinHasher.MIN_ITERATIONS),
+        )
+    }
+
+    @Test
+    fun charArrayOverloadsRoundTripAndRejectWrongPin() {
+        val pin = charArrayOf('4', '8', '2', '9', '1', '0')
+        val hashed = hasher.hash(pin)
+        assertTrue(hasher.verify(charArrayOf('4', '8', '2', '9', '1', '0'), hashed.hashBase64, hashed.saltBase64, hashed.iterations))
+        assertFalse(hasher.verify(charArrayOf('4', '8', '2', '9', '1', '1'), hashed.hashBase64, hashed.saltBase64, hashed.iterations))
+    }
+
+    @Test
     fun constantTimeEqualsMatchesExactStringsOnly() {
         assertTrue(hasher.constantTimeEquals("987654", "987654"))
+        assertTrue(hasher.constantTimeEquals("", ""))
+        assertTrue(hasher.constantTimeEquals("أمان123", "أمان123"))
         assertFalse(hasher.constantTimeEquals("987654", "987655"))
         assertFalse(hasher.constantTimeEquals("987654", "98765"))
+        assertFalse(hasher.constantTimeEquals("123456", "١٢٣٤٥٦"))
     }
 }

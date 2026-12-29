@@ -122,4 +122,23 @@ class EncryptedDataStoreTest {
         securitySerializer.writeTo(SecurityPreferences(smsSecretPin = "123456"), out)
         configSerializer.readFrom(ByteArrayInputStream(out.toByteArray()))
     }
+
+    @Test(expected = CorruptionException::class)
+    fun corruptedSecurityPreferencesFailsClosedWithoutResettingDefaults() = runTest {
+        val secFile = File(tempFolder.root, "corrupted_${SecurityPreferencesRepo.FILE_NAME}").apply {
+            writeBytes(byteArrayOf(0x01, 0x02, 0x03, 0x04, 0x05))
+        }
+        val secStore = DataStoreFactory.create(
+            serializer = EncryptedJsonSerializer(
+                aeadProvider = { aead },
+                associatedData = "CAMNAM_DS_V1:${SecurityPreferencesRepo.FILE_NAME}".encodeToByteArray(),
+                kSerializer = SecurityPreferences.serializer(),
+                defaultValue = SecurityPreferences(),
+            ),
+            corruptionHandler = null, // Matches SecurityPreferencesRepo failClosedOnCorruption = true
+            scope = backgroundScope,
+            produceFile = { secFile },
+        )
+        SecurityPreferencesRepo(secStore).current()
+    }
 }

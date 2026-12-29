@@ -222,4 +222,99 @@ class VaultCryptoEngineTest {
         }
         assertTrue("Expected decryption to fail after KEK destruction", threw)
     }
+
+    @Test
+    fun tamperingAnyHeaderFieldThrowsAeadBadTagException() {
+        val engine = VaultCryptoEngine(FakeSoftwareKeyProvider())
+        val original = deterministicBytes(VaultStreamFormat.DEFAULT_CHUNK_SIZE + 512, seed = 123L)
+        val valid = engine.encryptBytes(original)
+
+        // Magic byte, KEK wrap IV, wrapped DEK, stream salt, and chunk size offsets
+        val headerOffsets = listOf(
+            0, // Magic
+            VaultStreamFormat.MAGIC_SIZE + 3, // KEK wrap IV
+            VaultStreamFormat.MAGIC_SIZE + VaultStreamFormat.KEK_WRAP_IV_SIZE + 10, // Wrapped DEK
+            VaultStreamFormat.MAGIC_SIZE + VaultStreamFormat.KEK_WRAP_IV_SIZE +
+                VaultStreamFormat.WRAPPED_DEK_SIZE + 2, // Stream salt
+            VaultStreamFormat.HEADER_SIZE - 1, // Chunk size low byte
+        )
+
+        for (offset in headerOffsets) {
+            val tampered = valid.copyOf()
+            tampered[offset] = (tampered[offset].toInt() xor 0xFF).toByte()
+            var rejected = false
+            try {
+                engine.decryptBytes(tampered)
+            } catch (_: AEADBadTagException) {
+                rejected = true
+            }
+            assertTrue("Expected AEADBadTagException when tampering header offset=$offset", rejected)
+        }
+    }
+
+    @Test(expected = AEADBadTagException::class)
+    fun swappingChunkOrderInRandomAccessThrowsAeadBadTagException() {
+        val engine = VaultCryptoEngine(FakeSoftwareKeyProvider())
+        val chunkSize = VaultStreamFormat.DEFAULT_CHUNK_SIZE
+        val encrypted = engine.encryptBytes(deterministicBytes(chunkSize * 2 + 512))
+        val frameSize = VaultStreamFormat.encryptedFrameSize(chunkSize)
+
+        val chunk0Start = VaultStreamFormat.HEADER_SIZE
+        val chunk1Start = chunk0Start + frameSize
+        val chunk0Copy = encrypted.copyOfRange(chunk0Start, chunk0Start + frameSize)
+        val chunk1Copy = encrypted.copyOfRange(chunk1Start, chunk1Start + frameSize)
+
+        System.arraycopy(chunk1Copy, 0, encrypted, chunk0Start, frameSize)
+        System.arraycopy(chunk0Copy, 0, encrypted, chunk1Start, frameSize)
+
+        val swappedFile = File(tempFolder.root, "swapped_ra.cnv").apply { writeBytes(encrypted) }
+        engine.openRandomAccess(swappedFile).use { reader ->
+            reader.readAt(0L, ByteArray(128))
+        }
+    }
+
+    @Test
+    fun truncatedHeaderOrTagThrowsAeadBadTagException() {
+        val engine = VaultCryptoEngine(FakeSoftwareKeyProvider())
+        val encrypted = engine.encryptBytes(deterministicBytes(256))
+
+        // Mid-header (< 78 bytes)
+        var headerThrew = false
+        try {
+            engine.decryptBytes(encrypted.copyOfRange(0, 40))
+        } catch (_: AEADBadTagException) {
+            headerThrew = true
+        }
+        assertTrue(headerThrew)
+
+        // Header + partial GCM tag (< 16 bytes)
+        var tagThrew = false
+        try {
+            engine.decryptBytes(encrypted.copyOfRange(0, VaultStreamFormat.HEADER_SIZE + 8))
+        } catch (_: AEADBadTagException) {
+            tagThrew = true
+        }
+        assertTrue(tagThrew)
+    }
+
+    @Test(expected = AEADBadTagException::class)
+    fun tamperedEmptyFileRejectedByOpenRandomAccess() {
+        val engine = VaultCryptoEngine(FakeSoftwareKeyProvider())
+        val encryptedEmpty = engine.encryptBytes(ByteArray(0))
+        encryptedEmpty[encryptedEmpty.lastIndex] =
+            (encryptedEmpty[encryptedEmpty.lastIndex].toInt() xor 0x01).toByte()
+        val file = File(tempFolder.root, "tampered_empty.cnv").apply { writeBytes(encryptedEmpty) }
+        engine.openRandomAccess(file).use { }
+    }
+
+    @Test(expected = IllegalStateException::class)
+    fun readAtAfterCloseThrowsIllegalStateException() {
+        val engine = VaultCryptoEngine(FakeSoftwareKeyProvider())
+        val cnvFile = File(tempFolder.root, "closed_reader.cnv").apply {
+            writeBytes(engine.encryptBytes(deterministicBytes(1_024)))
+        }
+        val reader = engine.openRandomAccess(cnvFile)
+        reader.close()
+        reader.readAt(0L, ByteArray(16))
+    }
 }

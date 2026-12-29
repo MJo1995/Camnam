@@ -159,5 +159,70 @@ class LicenseEngineTest {
             engine.verifyActivation(deviceCode, "PRO", "not-a-valid-signature")
                 is LicenseVerificationResult.Invalid,
         )
+
+        // 5. Pipe delimiter injection in tierCode
+        assertTrue(
+            engine.verifyActivation(deviceCode, "PRO|ADMIN", validSigB64)
+                is LicenseVerificationResult.Invalid,
+        )
+    }
+
+    @Test
+    fun persistedLicenseCopiedToDifferentDeviceOrTamperedReturnsUnlicensed() = runTest {
+        val keyPair = Ed25519Sign.KeyPair.newKeyPair()
+        val signer = Ed25519Sign(keyPair.privateKey)
+        val repo = createRepo(backgroundScope, "cross_device.pb")
+
+        val deviceA = createEngine(
+            seed = DeviceIdentitySeed("com.camnam.app", "device-alpha"),
+            publicKey = keyPair.publicKey,
+            repo = repo,
+        )
+        val sig = Base64.getUrlEncoder().withoutPadding()
+            .encodeToString(signer.sign(deviceA.buildLicensePayload(deviceA.currentDeviceCode(), "PRO")))
+        assertTrue(deviceA.activateForCurrentDevice("PRO", sig) is LicenseVerificationResult.Valid)
+        assertTrue(deviceA.verifyPersistedLicense() is LicenseStatus.Licensed)
+
+        // Loading the same encrypted prefs on a different device must reject
+        val deviceB = createEngine(
+            seed = DeviceIdentitySeed("com.camnam.app", "device-beta"),
+            publicKey = keyPair.publicKey,
+            repo = repo,
+        )
+        assertEquals(
+            LicenseStatus.Unlicensed(deviceB.currentDeviceCode()),
+            deviceB.verifyPersistedLicense(),
+        )
+
+        // Tampering the persisted tier in DataStore must fail re-verification on deviceA too
+        repo.saveLicense(deviceA.currentDeviceCode(), sig, "ULTIMATE")
+        assertEquals(
+            LicenseStatus.Unlicensed(deviceA.currentDeviceCode()),
+            deviceA.verifyPersistedLicense(),
+        )
+    }
+
+    @Test
+    fun turkishLocaleLowercaseNormalizationUsesLocaleRoot() = runTest {
+        val previousLocale = java.util.Locale.getDefault()
+        try {
+            java.util.Locale.setDefault(java.util.Locale.forLanguageTag("tr-TR"))
+            val keyPair = Ed25519Sign.KeyPair.newKeyPair()
+            val signer = Ed25519Sign(keyPair.privateKey)
+            val repo = createRepo(backgroundScope, "turkish_locale.pb")
+            val engine = createEngine(publicKey = keyPair.publicKey, repo = repo)
+
+            val deviceCode = engine.currentDeviceCode()
+            val payload = engine.buildLicensePayload(deviceCode.lowercase(), "basic_pro")
+            assertEquals("CAMNAM_LIC_V1|$deviceCode|BASIC_PRO", payload.decodeToString())
+
+            val sigCrockford = LicenseEngine.encodeCrockfordBase32(signer.sign(payload)).lowercase()
+            assertEquals(
+                LicenseVerificationResult.Valid(deviceCode, "BASIC_PRO"),
+                engine.verifyActivation(deviceCode.lowercase(), "basic_pro", sigCrockford),
+            )
+        } finally {
+            java.util.Locale.setDefault(previousLocale)
+        }
     }
 }
