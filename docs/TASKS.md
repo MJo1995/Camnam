@@ -58,7 +58,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.3), §2.1`, `docs/ARCHITECTURE.md §2.4, §5.1–§5.3`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.crypto.PinHasherTest" && ./gradlew assembleDirectDebug assemblePlayDebug && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 
-- [ ] **T-06: Implement `VaultAuthGate`, `VaultRepository` (`vault_index.cnv`) & `SimulationLogStore`**
+- [x] **T-06: Implement `VaultAuthGate`, `VaultRepository` (`vault_index.cnv`) & `SimulationLogStore`**
   - **Target:** `src/main` (`com.camnam.app.crypto.VaultAuthGate`; `com.camnam.app.data.VaultRepository`, `SimulationLogStore`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.3)`, `docs/ARCHITECTURE.md §2.4, §5.1`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest && ./gradlew assembleDirectDebug assemblePlayDebug && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`

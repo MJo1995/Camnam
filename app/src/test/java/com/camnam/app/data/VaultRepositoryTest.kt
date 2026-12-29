@@ -1,0 +1,129 @@
+package com.camnam.app.data
+
+import com.camnam.app.crypto.VaultCryptoEngine
+import com.camnam.app.crypto.VaultKeyProvider
+import com.camnam.app.crypto.VaultStreamFormat
+import com.camnam.app.crypto.WrappedDek
+import com.google.crypto.tink.Aead
+import com.google.crypto.tink.KeyTemplates
+import com.google.crypto.tink.KeysetHandle
+import com.google.crypto.tink.RegistryConfiguration
+import com.google.crypto.tink.aead.AeadConfig
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class VaultRepositoryTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    companion object {
+        private lateinit var aead: Aead
+
+        @JvmStatic
+        @BeforeClass
+        fun initTink() {
+            AeadConfig.register()
+            val handle = KeysetHandle.generateNew(KeyTemplates.get("AES256_GCM"))
+            aead = handle.getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+        }
+    }
+
+    private class TestKeyProvider : VaultKeyProvider {
+        private var key: ByteArray? = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        private val random = SecureRandom()
+
+        override fun wrapDek(dekBytes: ByteArray): WrappedDek {
+            val k = key ?: error("KEK destroyed")
+            val iv = ByteArray(VaultStreamFormat.KEK_WRAP_IV_SIZE).also { random.nextBytes(it) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(k, "AES"), GCMParameterSpec(128, iv))
+            return WrappedDek(iv, cipher.doFinal(dekBytes))
+        }
+
+        override fun unwrapDek(iv: ByteArray, wrappedDekWithTag: ByteArray): ByteArray {
+            val k = key ?: throw IllegalStateException("KEK destroyed")
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(k, "AES"), GCMParameterSpec(128, iv))
+            return cipher.doFinal(wrappedDekWithTag)
+        }
+
+        override fun hasVaultKek(): Boolean = key != null
+        override fun destroyVaultKek() {
+            key?.fill(0)
+            key = null
+        }
+    }
+
+    @Test
+    fun indexCrudSafExportAndRemoteWipePurge() = runTest {
+        val keyProvider = TestKeyProvider()
+        val cryptoEngine = VaultCryptoEngine(keyProvider)
+        val repo = VaultRepository(
+            filesDir = tempFolder.root,
+            aeadProvider = { aead },
+            vaultCryptoEngine = cryptoEngine,
+            keyProvider = keyProvider,
+            ioDispatcher = Dispatchers.IO,
+        )
+
+        repo.ensureVaultStructure()
+        assertTrue(File(tempFolder.root, ".nomedia").exists())
+        assertTrue(File(repo.vaultRootDir, ".nomedia").exists())
+
+        // Write an encrypted video and register in vault_index.cnv
+        val payload = "simulated-mp4-video-payload".encodeToByteArray()
+        val mediaFile = repo.mediaFileFor("clip-1", VaultMediaType.VIDEO)
+        val thumbFile = repo.thumbnailFileFor("clip-1")
+        mediaFile.writeBytes(cryptoEngine.encryptBytes(payload))
+        thumbFile.writeBytes(cryptoEngine.encryptBytes("thumb-jpeg".encodeToByteArray()))
+
+        val entry = VaultEntry(
+            id = "clip-1",
+            createdAtEpochMs = 1_700_000_000_000L,
+            durationMs = 12_500L,
+            sizeBytes = payload.size.toLong(),
+            mediaType = VaultMediaType.VIDEO,
+            lensFacing = "BACK",
+            recovered = false,
+        )
+        repo.addEntry(entry)
+
+        // Verify vault_index.cnv is encrypted on disk (no plaintext entry id)
+        assertTrue(repo.indexFile.exists())
+        assertFalse(repo.indexFile.readText(Charsets.ISO_8859_1).contains("clip-1"))
+
+        // Reload index and verify SAF stream export
+        val loaded = repo.loadIndex()
+        assertEquals(listOf(entry), loaded)
+        val exported = ByteArrayOutputStream()
+        repo.exportDecryptedToStream(entry, exported)
+        assertArrayEquals(payload, exported.toByteArray())
+
+        // RemoteWipe destroys KEK, purges all vault files, and recreates empty dirs + .nomedia
+        repo.purgeAllForRemoteWipe()
+        assertFalse(keyProvider.hasVaultKek())
+        assertFalse(mediaFile.exists())
+        assertFalse(thumbFile.exists())
+        assertTrue(repo.entries.value.isEmpty())
+        assertTrue(File(repo.vaultRootDir, ".nomedia").exists())
+        assertTrue(repo.mediaDir.isDirectory)
+        assertTrue(repo.thumbsDir.isDirectory)
+        assertTrue(repo.stagingDir.isDirectory)
+        assertTrue(repo.indexDir.isDirectory)
+    }
+}
