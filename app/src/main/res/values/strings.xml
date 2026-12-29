@@ -10,4 +10,13 @@
     <string name="notif_channel_recording_desc">Ongoing background media session</string>
     <string name="notif_recording_title_default">System Sync Running</string>
     <string name="notif_recording_text_default">Background task in progress</string>
+    <string name="notif_channel_alarm_name">Safety Alarms</string>
+    <string name="notif_channel_alarm_desc">High-priority siren, charger unplug, and safety timer alerts</string>
+    <string name="notif_alarm_title_manual">Siren Active</string>
+    <string name="notif_alarm_title_charger">Charger Unplugged Alert</string>
+    <string name="notif_alarm_title_timer">Safety Timer Alarm</string>
+    <string name="notif_alarm_title_antitheft">Anti-Theft Alarm Active</string>
+    <string name="notif_alarm_text_tap_open">Tap to open CamNam and silence alarm</string>
+    <string name="notif_timer_grace_title">Safety Timer Check-In</string>
+    <string name="notif_timer_grace_text">Tap now to confirm you are safe before escalation</string>
 </resources>

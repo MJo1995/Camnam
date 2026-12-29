@@ -127,6 +127,24 @@ class BootReconcileTest {
     }
 
     @Test
+    fun playColdStartRebootWhileArmed_ensureReconciledAndAwaitSettledWaitsForCoordinator() = runTest {
+        val env = createHarness(
+            isDirect = false,
+            persisted = PersistedRuntimeState(chargerAlarmArmed = true),
+            isPluggedIn = true,
+        )
+
+        val chargerRemainsArmed = env.orchestrator.ensureReconciledAndAwaitSettled()
+
+        assertTrue(chargerRemainsArmed)
+        assertTrue(
+            "SafetyCoordinator must have settled revision > 0 before WatchdogService checks play idle",
+            env.coordinator.snapshot.value.revision > 0L,
+        )
+        assertTrue(env.coordinator.snapshot.value.telemetry.chargerAlarmArmed)
+    }
+
+    @Test
     fun ignoresUnsupportedAndLockedBootActions() = runTest {
         val env = createHarness(isDirect = true, persisted = PersistedRuntimeState(), isPluggedIn = true)
 

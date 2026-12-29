@@ -16,6 +16,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.first
 
 /**
  * Abstraction for starting the `specialUse` [WatchdogService] safely across API 29–36.
@@ -155,6 +156,38 @@ class BootReconcileOrchestrator internal constructor(
         return dispatchProcessReconcileOnce(persisted, isPluggedIn, elapsedClockMs())
     }
 
+    /**
+     * Cold-start safe variant for [WatchdogService]: ensures `ProcessRestartReconcile` is
+     * dispatched AND waits for [SafetyCoordinator]'s serialized reducer to settle (`revision > 0`)
+     * when persisted state could mutate the snapshot, returning whether persisted Charger Alarm
+     * remains armed (`persisted.chargerAlarmArmed && isDevicePluggedIn`).
+     */
+    suspend fun ensureReconciledAndAwaitSettled(
+        settleTimeoutMs: Long = RECONCILE_SETTLE_TIMEOUT_MS,
+    ): Boolean {
+        val persisted = loadPersistedState()
+        val isPluggedIn = chargingStateProvider.isDevicePluggedIn()
+        val chargerRemainsArmed = persisted.chargerAlarmArmed && isPluggedIn
+
+        dispatchProcessReconcileOnce(persisted, isPluggedIn, elapsedClockMs())
+
+        val expectsSnapshotMutation = chargerRemainsArmed ||
+            persisted.chargerAlarmArmed ||
+            persisted.safetyTimerMainDeadlineEpochMs != null ||
+            persisted.safetyTimerGraceDeadlineEpochMs != null ||
+            persisted.activeSosTrackingEndEpochMs != null ||
+            persisted.activeAntiTheftTrackingEndEpochMs != null ||
+            persisted.lowBatteryAlertSentLatch
+
+        if (expectsSnapshotMutation && safetyCoordinator.snapshot.value.revision == 0L) {
+            kotlinx.coroutines.withTimeoutOrNull(settleTimeoutMs) {
+                safetyCoordinator.snapshot.first { it.revision > 0L }
+            }
+        }
+
+        return chargerRemainsArmed
+    }
+
     private fun dispatchProcessReconcileOnce(
         persisted: PersistedRuntimeState,
         isDevicePluggedIn: Boolean,
@@ -175,6 +208,7 @@ class BootReconcileOrchestrator internal constructor(
         const val ACTION_BOOT_COMPLETED = "android.intent.action.BOOT_COMPLETED"
         const val ACTION_MY_PACKAGE_REPLACED = "android.intent.action.MY_PACKAGE_REPLACED"
         const val WATCHDOG_SERVICE_NAME = "WatchdogService"
+        const val RECONCILE_SETTLE_TIMEOUT_MS = 2_000L
 
         fun isSupportedBootAction(action: String?): Boolean =
             action == ACTION_BOOT_COMPLETED || action == ACTION_MY_PACKAGE_REPLACED

@@ -10,4 +10,13 @@
     <string name="notif_channel_recording_desc">جلسة وسائط نشطة في الخلفية</string>
     <string name="notif_recording_title_default">مزامنة النظام قيد التشغيل</string>
     <string name="notif_recording_text_default">مهمة الخلفية قيد التنفيذ</string>
+    <string name="notif_channel_alarm_name">تنبيهات الأمان</string>
+    <string name="notif_channel_alarm_desc">تنبيهات صفارة الإنذار وفصل الشاحن ومؤقت الأمان ذات الأولوية العالية</string>
+    <string name="notif_alarm_title_manual">صفارة الإنذار نشطة</string>
+    <string name="notif_alarm_title_charger">تنبيه فصل الشاحن</string>
+    <string name="notif_alarm_title_timer">إنذار مؤقت الأمان</string>
+    <string name="notif_alarm_title_antitheft">إنذار مكافحة السرقة نشط</string>
+    <string name="notif_alarm_text_tap_open">اضغط لفتح كام نام وإيقاف الإنذار</string>
+    <string name="notif_timer_grace_title">تأكيد مؤقت الأمان</string>
+    <string name="notif_timer_grace_text">اضغط الآن لتأكيد أنك بخير قبل التصعيد</string>
 </resources>

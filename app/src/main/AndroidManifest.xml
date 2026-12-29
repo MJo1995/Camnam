@@ -67,6 +67,12 @@
             android:stopWithTask="false"
             android:foregroundServiceType="camera|microphone" />
 
+        <!-- Siren & Flashlight Strobe Service -->
+        <service
+            android:name=".service.AlarmService"
+            android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
+
         <!-- Boot & App Update Recovery (Launches specialUse WatchdogService ONLY) -->
         <receiver
             android:name=".receiver.BootCompletedReceiver"
@@ -77,6 +83,11 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- Shared Exact Safety Timer Alarm Receiver -->
+        <receiver
+            android:name=".receiver.SafetyTimerAlarmReceiver"
+            android:exported="false" />
 
     </application>
 </manifest>

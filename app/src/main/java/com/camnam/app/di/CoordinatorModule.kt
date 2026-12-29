@@ -13,13 +13,17 @@ import com.camnam.app.coordinator.SafetyEffectExecutor
 import com.camnam.app.coordinator.SafetyEvent
 import com.camnam.app.data.RuntimeStateRepo
 import com.camnam.app.data.VaultRepository
+import com.camnam.app.engine.alarm.SirenStrobeEngine
 import com.camnam.app.engine.recording.RecordingEngine
+import com.camnam.app.engine.timer.SafetyTimerEngine
 import com.camnam.app.gateway.FlavorCapabilities
 import com.camnam.app.gateway.SimMonitorGateway
 import com.camnam.app.receiver.AndroidChargingStateProvider
 import com.camnam.app.receiver.AndroidWatchdogLauncher
 import com.camnam.app.receiver.ChargingStateProvider
 import com.camnam.app.receiver.WatchdogLauncher
+import com.camnam.app.service.AlarmMode
+import com.camnam.app.service.AlarmService
 import com.camnam.app.service.RecordingService
 import com.camnam.app.service.WatchdogService
 import dagger.Binds
@@ -79,8 +83,40 @@ object CoordinatorModule {
         simMonitorGateway: SimMonitorGateway,
         watchdogLauncher: WatchdogLauncher,
         recordingEngine: RecordingEngine,
+        sirenStrobeEngine: SirenStrobeEngine,
+        safetyTimerEngine: SafetyTimerEngine,
         safetyCoordinatorProvider: Provider<SafetyCoordinator>,
     ): SafetyEffectExecutor = SafetyEffectExecutor { effect ->
+        fun startAlarmWithWatchdogFallback(
+            mode: AlarmMode,
+            withTorch: Boolean,
+            overrideDnd: Boolean,
+        ) {
+            val started = AlarmService.start(
+                context = context,
+                mode = mode,
+                withTorch = withTorch,
+                overrideDnd = overrideDnd,
+            )
+            if (!started) {
+                val hostedInWatchdog = WatchdogService.startFallbackAlarm(
+                    context = context,
+                    mode = mode,
+                    withTorch = withTorch,
+                    overrideDnd = overrideDnd,
+                )
+                if (!hostedInWatchdog) {
+                    // Last-resort direct playback + high-priority notification so alarm never silently fails.
+                    sirenStrobeEngine.start(withTorch = withTorch, overrideDnd = overrideDnd)
+                    val notification = AlarmService.buildAlarmNotification(context, mode)
+                    val manager = context.getSystemService(android.app.NotificationManager::class.java)
+                    runCatching {
+                        manager?.notify(AlarmService.FALLBACK_NOTIFICATION_ID, notification)
+                    }
+                }
+            }
+        }
+
         when (effect) {
             is SafetyEffect.StartRecording -> {
                 val started = RecordingService.start(
@@ -121,6 +157,63 @@ object CoordinatorModule {
                 )
             }
 
+            is SafetyEffect.StartSafetyTimerAlarm -> {
+                startAlarmWithWatchdogFallback(
+                    mode = AlarmMode.SAFETY_TIMER_ALARM,
+                    withTorch = false,
+                    overrideDnd = effect.dndOverridden,
+                )
+            }
+
+            is SafetyEffect.StartAlarmFlash -> {
+                startAlarmWithWatchdogFallback(
+                    mode = AlarmMode.ANTI_THEFT_ALARM_FLASH,
+                    withTorch = true,
+                    overrideDnd = effect.dndOverridden,
+                )
+            }
+
+            is SafetyEffect.StartManualSiren -> {
+                startAlarmWithWatchdogFallback(
+                    mode = AlarmMode.MANUAL_SIREN,
+                    withTorch = effect.withTorch,
+                    overrideDnd = effect.dndOverridden,
+                )
+            }
+
+            is SafetyEffect.StartChargerAlarm -> {
+                startAlarmWithWatchdogFallback(
+                    mode = AlarmMode.CHARGER_ALARM,
+                    withTorch = false,
+                    overrideDnd = effect.dndOverridden,
+                )
+            }
+
+            is SafetyEffect.StopAlarmAndTorch -> {
+                sirenStrobeEngine.stop(restoreVolumeAndDnd = effect.restoreVolumeAndDnd)
+                AlarmService.stop(context)
+                WatchdogService.stopFallbackAlarm(
+                    context = context,
+                    restoreVolumeAndDnd = effect.restoreVolumeAndDnd,
+                )
+            }
+
+            is SafetyEffect.ScheduleSafetyTimer -> {
+                safetyTimerEngine.scheduleMainExpiry(effect.mainDeadlineEpochMs)
+            }
+
+            is SafetyEffect.ScheduleSafetyTimerGrace -> {
+                safetyTimerEngine.scheduleGraceExpiry(effect.graceDeadlineEpochMs)
+            }
+
+            SafetyEffect.CancelSafetyTimerAlarms -> {
+                safetyTimerEngine.cancelAll()
+            }
+
+            SafetyEffect.NotifySafetyTimerGraceCheckIn -> {
+                safetyTimerEngine.postGraceCheckInNotification()
+            }
+
             is SafetyEffect.PersistRuntimeState -> {
                 runCatching { runtimeStateRepo.persist(effect.persisted) }
             }
@@ -144,8 +237,8 @@ object CoordinatorModule {
             }
 
             else -> {
-                // Remaining hardware/service effects (Alarm, SafetyTimer, SOS, SMS)
-                // are wired sequentially in T-16 through T-23.
+                // Remaining direct-flavor effects (SOS, SMS, DeviceAdmin, RemoteWipe)
+                // are wired sequentially in Phase 3 (T-17 through T-23).
             }
         }
     }
