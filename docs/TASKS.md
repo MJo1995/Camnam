@@ -10,6 +10,25 @@
 
 *(Canonical screen IDs `S01`–`S12` and external surfaces follow `docs/UI_UX_SPEC.md`; state contracts follow `docs/STATE_AND_INTERACTIONS.md`; flavor/engine architecture follows `docs/ARCHITECTURE.md`; verification gates follow `docs/BUILD_AND_TEST_PLAN.md`.)*
 
+## Recommended Orchestrator Session Map (11 Clean Chats — 3–5 Tasks Each)
+
+To keep context lean and accuracy at maximum without mid-session context bloat, run each slice below in its own fresh chat (1 commit per task, stopping cleanly at the slice boundary):
+
+| Session | Task Slice | Tasks | Scope & Architectural Milestone |
+| :--- | :--- | :---: | :--- |
+| **Chat 1** | `T-01` → `T-03` | 3 | Gradle skeleton, multi-flavor manifests/gateway DI, CI & `aapt2` invariant gates |
+| **Chat 2** | `T-04` → `T-07` | 4 | Keystore, `.cnv` `VaultCryptoEngine`, `PinHasher`, Tink DataStore repos, `VaultAuthGate`, `LicenseEngine` |
+| **Chat 3** | `T-08` → `T-10` | 3 | API 29–36 `CompatLayer`, `SafetyCoordinator` FSM & full preemption matrix tests *(Phase 1 Complete)* |
+| **Chat 4** | `T-11` → `T-13` | 3 | Unified `LocationEngine`, pure-Kotlin `PowerTriggerEngine`, `WatchdogService` & `BootCompletedReceiver` |
+| **Chat 5** | `T-14` → `T-16` | 3 | `RecordingEngine`/Camera2, `RecordingService`/Media3 `VaultDataSource`, `AlarmService` & `SafetyTimer` *(Phase 2 Complete)* |
+| **Chat 6** | `T-17` → `T-20` | 4 | Zero-URL 2-SMS parser/formatter/engine/simulation, `SosTrackingService`/Call, `DeviceAdmin` & `IntruderPhotoCapture` |
+| **Chat 7** | `T-21` → `T-23` | 3 | SMS anti-theft wiring & `RemoteWipe`, SIM monitor & two-stage Battery alerts, `1x1` Trampoline & Shizuku *(Phase 3 Complete)* |
+| **Chat 8** | `T-24` → `T-28` | 5 | Dark-first Material 3 theme/navigation, shared EN/AR strings & lint parity, screens `S01`–`S04` |
+| **Chat 9** | `T-29` → `T-33` | 5 | Screens `S05`–`S09` (Vault + Media3 Player, SOS, Safety Timer, Anti-Theft Center, Battery Alerts) |
+| **Chat 10** | `T-34` → `T-36` | 3 | Screens `S10`–`S12` (Readiness Shield + OEM profiles, Safe Simulation Mode, Settings & Neutral Presence) |
+| **Chat 11** | `T-37` → `T-39` | 3 | Lock-screen overlays (`RecoveryLockActivity`, `ChargerAlarmActivity`), Widgets/QS Tile, R8 & signed release hardening *(Code Complete)* |
+| **Device QA** | `T-40` → `T-44` | 5 | Physical OEM device QA (`T-40`–`T-43`) + Final Release Go/No-Go sign-off (`T-44`) |
+
 ---
 
 ## Phase 1 — Foundation, Product Flavors, CI & Security Core
