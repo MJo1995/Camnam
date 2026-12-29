@@ -279,6 +279,100 @@ class BootReconcileTest {
         }
     }
 
+    @Test
+    fun liveCoordinatorStateIsNeverClobberedByLateWatchdogReconcile() = runTest {
+        // Simulate cold UI launch where user starts StealthRecord and arms Charger Alarm BEFORE
+        // WatchdogService runs ensureReconciledAndAwaitSettled() with stale persisted state.
+        val env = createHarness(
+            isDirect = false,
+            persisted = PersistedRuntimeState(chargerAlarmArmed = false),
+            isPluggedIn = false,
+        )
+
+        env.coordinator.dispatch(
+            com.camnam.app.coordinator.SafetyEvent.UiStartStealthRecord(elapsedMs = 1_000L),
+        )
+        env.coordinator.dispatch(
+            com.camnam.app.coordinator.SafetyEvent.UiArmChargerAlarm(elapsedMs = 1_500L),
+        )
+        runCurrent()
+
+        assertTrue(env.coordinator.snapshot.value.state is SafetyState.StealthRecord)
+        assertTrue(env.coordinator.snapshot.value.telemetry.chargerAlarmArmed)
+
+        // Verify PersistRuntimeState is emitted BEFORE UpdateChargerAlarmMonitoring (C-1 ordering).
+        val persistIdx = env.effects.indexOfLast { it is SafetyEffect.PersistRuntimeState }
+        val monitorIdx = env.effects.indexOfLast { it is SafetyEffect.UpdateChargerAlarmMonitoring }
+        assertTrue("PersistRuntimeState must precede UpdateChargerAlarmMonitoring", persistIdx in 0 until monitorIdx)
+
+        val effectsCountBefore = env.effects.size
+        val remainsArmed = env.orchestrator.ensureReconciledAndAwaitSettled()
+        runCurrent()
+
+        assertTrue("Live chargerAlarmArmed must be preserved", remainsArmed)
+        assertTrue(
+            "Active StealthRecord must NEVER be wiped to Idle by late Watchdog reconcile",
+            env.coordinator.snapshot.value.state is SafetyState.StealthRecord,
+        )
+        assertTrue(env.coordinator.snapshot.value.telemetry.chargerAlarmArmed)
+        assertFalse(
+            "SweepOrphanedStagingFiles must NEVER run while StealthRecord is active",
+            env.effects.drop(effectsCountBefore).any { it is SafetyEffect.SweepOrphanedStagingFiles },
+        )
+    }
+
+    @Test
+    fun watchdogPlayTeardownPreservesHostedFallbackAlarmAndAvoidsSpuriousSpawn() {
+        // Play flavor hosting a fallback alarm must NOT stop even when chargerAlarmArmed == false.
+        assertFalse(
+            com.camnam.app.service.WatchdogService.evaluatePlayIdleTeardown(
+                runsPersistentWatchdog = false,
+                reconciledReady = true,
+                fallbackAlarmHosted = true,
+                chargerAlarmArmed = false,
+                persistedChargerRemainsArmed = false,
+                coordinatorRevision = 2L,
+            ),
+        )
+        // Once fallback alarm ends and charger is disarmed, play Watchdog stops immediately.
+        assertTrue(
+            com.camnam.app.service.WatchdogService.evaluatePlayIdleTeardown(
+                runsPersistentWatchdog = false,
+                reconciledReady = true,
+                fallbackAlarmHosted = false,
+                chargerAlarmArmed = false,
+                persistedChargerRemainsArmed = false,
+                coordinatorRevision = 3L,
+            ),
+        )
+        // Direct flavor never stops on idle.
+        assertFalse(
+            com.camnam.app.service.WatchdogService.evaluatePlayIdleTeardown(
+                runsPersistentWatchdog = true,
+                reconciledReady = true,
+                fallbackAlarmHosted = false,
+                chargerAlarmArmed = false,
+                persistedChargerRemainsArmed = false,
+                coordinatorRevision = 3L,
+            ),
+        )
+        // stopIfIdle / stopFallbackAlarm must be no-op when WatchdogService is not running (zero spurious spawn).
+        assertEquals(
+            null,
+            com.camnam.app.service.WatchdogService.resolveControlActionWhenRunning(
+                running = false,
+                action = com.camnam.app.service.WatchdogService.ACTION_STOP_IF_IDLE,
+            ),
+        )
+        assertEquals(
+            com.camnam.app.service.WatchdogService.ACTION_STOP_IF_IDLE,
+            com.camnam.app.service.WatchdogService.resolveControlActionWhenRunning(
+                running = true,
+                action = com.camnam.app.service.WatchdogService.ACTION_STOP_IF_IDLE,
+            ),
+        )
+    }
+
     private fun TestScope.createHarness(
         isDirect: Boolean,
         persisted: PersistedRuntimeState,

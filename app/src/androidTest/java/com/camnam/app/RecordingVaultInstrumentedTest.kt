@@ -197,7 +197,35 @@ class RecordingVaultInstrumentedTest {
             cryptoEngine.encryptFile(plainFile, cnvFile)
             plainFile.delete()
 
-            // Verify random-access read at EOF-adjacent offset (simulating MP4 moov atom seek).
+            // 1. Verify random-access read spanning a 64 KB chunk boundary (chunk 0 -> chunk 1).
+            val crossStart = VaultStreamFormat.DEFAULT_CHUNK_SIZE - 1_024L
+            val crossLength = 4_096
+            val expectedCross = payload.copyOfRange(crossStart.toInt(), crossStart.toInt() + crossLength)
+            val actualCross = ByteArray(crossLength)
+
+            val crossSource = VaultDataSource(cryptoEngine)
+            try {
+                val openedCross = crossSource.open(
+                    DataSpec.Builder()
+                        .setUri(Uri.fromFile(cnvFile))
+                        .setPosition(crossStart)
+                        .setLength(crossLength.toLong())
+                        .build(),
+                )
+                assertEquals(crossLength.toLong(), openedCross)
+                var cursor = 0
+                while (cursor < crossLength) {
+                    val count = crossSource.read(actualCross, cursor, crossLength - cursor)
+                    assertTrue("Unexpected EOF during cross-chunk read", count > 0)
+                    cursor += count
+                }
+                assertEquals(C.RESULT_END_OF_INPUT, crossSource.read(ByteArray(16), 0, 16))
+                assertArrayEquals(expectedCross, actualCross)
+            } finally {
+                crossSource.close()
+            }
+
+            // 2. Verify random-access read at EOF-adjacent offset (simulating MP4 moov atom seek).
             val seekOffset = payload.size - 12_345L
             val expectedSlice = payload.copyOfRange(seekOffset.toInt(), payload.size)
             val actualSlice = ByteArray(expectedSlice.size)

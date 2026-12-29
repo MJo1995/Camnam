@@ -8,7 +8,9 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -179,6 +181,104 @@ class LocationEngineTest {
         assertTrue(outcome is LocationOutcome.Unavailable)
         assertEquals(0, source.registeredCount)
         assertEquals(0, source.removedCount)
+    }
+
+    @Test
+    fun dynamicallyRescoresBestFixSoFresherCandidateBeatsAgedEarlierFix() = runTest {
+        val clock = TestLocationClock(this)
+        val source = FakePlatformLocationSource(
+            clock = clock,
+            emitScript = { emit ->
+                delay(1_000L)
+                // At t=1s: score = 25.0; at t=10s its age is 9s -> true score = 25 + 18 = 43.0
+                emit(fix(accuracy = 25f, ageMs = 0L, provider = "fused"))
+                delay(9_000L)
+                // At t=10s: fresh fix with accuracy 28m -> score = 28.0 < 43.0, MUST win!
+                emit(fix(accuracy = 28f, ageMs = 0L, provider = "gps"))
+                delay(20_000L)
+            },
+        )
+        val engine = createEngine(source, clock = clock)
+
+        val outcome = engine.acquireBestFix(windowMs = 12_000L)
+
+        assertTrue(outcome is LocationOutcome.Coordinates)
+        val coords = outcome as LocationOutcome.Coordinates
+        assertEquals("gps", coords.provider)
+        assertEquals(28f, coords.accuracyMeters, 0.01f)
+        assertEquals(1, source.removedCount)
+    }
+
+    @Test
+    fun callerCancellationMidRaceAlwaysRemovesLocationUpdates() = runTest {
+        val clock = TestLocationClock(this)
+        val source = FakePlatformLocationSource(
+            clock = clock,
+            emitScript = { delay(30_000L) },
+        )
+        val engine = createEngine(source, clock = clock)
+
+        val job = launch {
+            engine.acquireBestFix(windowMs = 15_000L)
+        }
+        advanceTimeBy(3_000L)
+        runCurrent()
+        assertEquals(1, source.registeredCount)
+        assertEquals(0, source.removedCount)
+
+        job.cancel()
+        job.join()
+        assertEquals("removeUpdates() must run on caller cancellation", 1, source.removedCount)
+    }
+
+    @Test
+    fun rejectsNanInfinityNegativeAccuracyAndInvalidCoordinates() = runTest {
+        val clock = TestLocationClock(this)
+        val source = FakePlatformLocationSource(
+            clock = clock,
+            emitScript = { emit ->
+                delay(500L)
+                emit(fix(accuracy = Float.NaN, ageMs = 0L, provider = "gps"))
+                emit(fix(accuracy = Float.POSITIVE_INFINITY, ageMs = 0L, provider = "gps"))
+                emit(fix(accuracy = -5f, ageMs = 0L, provider = "gps"))
+                emit(
+                    LocationFix(
+                        latitude = 95.0,
+                        longitude = 31.0,
+                        accuracyMeters = 5f,
+                        provider = "gps",
+                        elapsedRealtimeNanos = clock.elapsedRealtimeNanos(),
+                    ),
+                )
+                delay(20_000L)
+            },
+        )
+        val engine = createEngine(source, clock = clock)
+
+        val outcome = engine.acquireBestFix(windowMs = 12_000L)
+
+        assertTrue(outcome is LocationOutcome.Unavailable)
+        assertEquals(1, source.removedCount)
+    }
+
+    @Test
+    fun relaxed6sEarlyExitSkipsCandidateThatHasAgedPast10Seconds() = runTest {
+        val clock = TestLocationClock(this)
+        val source = FakePlatformLocationSource(
+            clock = clock,
+            emitScript = { emit ->
+                // Emitted at t=0s already 5s old -> by t=6s its age is 11s (> 10s EARLY_EXIT_MAX_AGE_MS).
+                emit(fix(accuracy = 18f, ageMs = 5_000L, provider = "fused"))
+                delay(20_000L)
+            },
+        )
+        val engine = createEngine(source, clock = clock)
+
+        val outcome = engine.acquireBestFix(windowMs = 12_000L)
+
+        assertTrue(outcome is LocationOutcome.Coordinates)
+        assertEquals("Must wait full window when candidate aged past 10s", 12_000L, currentTime)
+        assertEquals(1, source.removedCount)
     }
 
     private fun TestScope.createEngine(
