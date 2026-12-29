@@ -78,7 +78,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.4), §2.1`, `docs/STATE_AND_INTERACTIONS.md §1, §5.2`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.coordinator.CooldownGuardTest" && ./gradlew assembleDirectDebug assemblePlayDebug`
 
-- [ ] **T-10: Implement Serialized `SafetyCoordinator` Reducer, `RecentsVisibilityController` & Full Preemption Matrix Tests**
+- [x] **T-10: Implement Serialized `SafetyCoordinator` Reducer, `RecentsVisibilityController` & Full Preemption Matrix Tests**
   - **Target:** `src/main` (`com.camnam.app.coordinator.SafetyCoordinator`, `RecentsVisibilityController`, `SafetyCoordinatorTest`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.4 & Exit Gates), §2.1`, `docs/ARCHITECTURE.md §2.1`, `docs/STATE_AND_INTERACTIONS.md §1–§5`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.coordinator.SafetyCoordinatorTest" --tests "com.camnam.app.coordinator.CooldownGuardTest" && ./gradlew assembleDirectDebug assemblePlayDebug && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
