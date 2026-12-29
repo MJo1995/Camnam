@@ -79,7 +79,7 @@
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.engine.power.PowerTriggerEngineTest" && ./gradlew assembleDirectDebug assemblePlayDebug`
 
 - [ ] **T-13: Implement Event-Driven `WatchdogService` (`specialUse`), `ChargerConnectionReceiver` & Shared `BootCompletedReceiver`**
-  - **Target:** `src/main` (`com.camnam.app.service.WatchdogService`, `com.camnam.app.receiver.ChargerConnectionReceiver`, `com.camnam.app.receiver.BootCompletedReceiver`, manifest entries in `src/main/AndroidManifest.xml`, `BootReconcileTest`)
+  - **Target:** `src/main` (`com.camnam.app.service.WatchdogService` — continuous 24/7 in `direct`, on-demand ONLY while Charger Alarm is armed in `play`; `com.camnam.app.receiver.ChargerConnectionReceiver`, `com.camnam.app.receiver.BootCompletedReceiver`, manifest entries in `src/main/AndroidManifest.xml`, `BootReconcileTest`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 2.2)`, `docs/ARCHITECTURE.md §3.1, §3.3, §4.1, §6.1`, `docs/STATE_AND_INTERACTIONS.md §5.3`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.receiver.BootReconcileTest" && ./gradlew assembleDirectDebug assemblePlayDebug && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 
@@ -118,7 +118,7 @@
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 
 - [ ] **T-20: Implement Device Admin (`CamNamDeviceAdminReceiver`, `DirectDeviceAdminGateway`) & `IntruderPhotoCapture`**
-  - **Target:** `src/direct` (`com.camnam.app.direct.admin.CamNamDeviceAdminReceiver`, `DirectDeviceAdminGateway` with `RecoveryLockLauncher` contract, `IntruderPhotoCapture`, `src/direct/res/xml/device_admin_policies.xml`, `src/direct/AndroidManifest.xml` receiver entry)
+  - **Target:** `src/direct` (`com.camnam.app.direct.admin.CamNamDeviceAdminReceiver` using 3-arg `onPasswordFailed`/`onPasswordSucceeded(context, intent, user)` checking `user == Process.myUserHandle()`, `DirectDeviceAdminGateway` with `RecoveryLockLauncher` contract, `IntruderPhotoCapture`, `src/direct/res/xml/device_admin_policies.xml`, `src/direct/AndroidManifest.xml` receiver entry)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 3.3)`, `docs/ARCHITECTURE.md §1.2, §3.1, §6.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 

@@ -116,6 +116,11 @@ All body text enforces a minimum **WCAG AA contrast ratio of 4.5:1** (`>= 3:1` f
    - Never concatenate translated fragments in Kotlin; use positional format specifiers (`%1$s`, `%2$d`).
    - Use `<plurals>` with full Arabic plural categories (`zero`, `one`, `two`, `few`, `many`, `other`) for counts (contacts, failed unlocks, recordings, minutes, readiness checks).
    - Outgoing SMS templates (`direct` flavor) follow the **Zero-URL 2-SMS Single-Segment Protocol** (never embedding `http://`/`https://` links so carrier anti-smishing firewalls and Google Messages spam filters never block alerts, even from unknown SIMs): **SMS #1** is strictly single-segment alert text (`<= 150` chars pure GSM-7 English by default, or `<= 70` chars UCS-2 Arabic when the optional Arabic SMS toggle is enabled); **SMS #2** sends pure copy-pasteable coordinates (`30.044420, 31.235712 (Acc 12m)`) or raw Cell Tower tuple (`CELL LTE MCC:602 MNC:01 LAC:1234 CID:56789`).
+6. **Android 16 (`targetSdk = 36`) Mandatory UI Compliance:**
+   - **Edge-to-Edge Without Opt-Out:** `windowOptOutEdgeToEdgeEnforcement` is disabled on API 36. `MainActivity`, `ChargerAlarmActivity`, and `RecoveryLockActivity` must call `enableEdgeToEdge()` and apply `WindowInsets.safeDrawing` / `systemBars` + `displayCutout` + `ime` padding explicitly.
+   - **Predictive Back Enabled by Default:** Never override deprecated `onBackPressed()` or intercept `KeyEvent.KEYCODE_BACK`; use Compose `BackHandler` / `OnBackPressedDispatcher` (`OnBackInvokedCallback`) for every custom back flow (including lock-screen overlays and active countdowns).
+   - **Arabic `elegantTextHeight` Line-Height:** Android 16 forces `elegantTextHeight` ON for Arabic script (`Noto Sans Arabic`). Never assign rigid fixed `height(...)` to text containers, buttons, or chips; always use `heightIn(min = ...)` so tall Arabic glyphs never clip.
+   - **Large-Screen Resizability (`sw600dp+`):** Orientation/resizability locks are ignored on tablets and foldables on API 36; persist all safety/UI state in `ViewModel` + `SafetyCoordinator` (never `remember` alone).
 
 ---
 

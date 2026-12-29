@@ -239,6 +239,12 @@ android {
         buildConfig = true
     }
 
+    packaging {
+        jniLibs {
+            useLegacyPackaging = false // Android 16 / Play 16 KB ELF page-size compliance
+        }
+    }
+
     flavorDimensions += "distribution"
     productFlavors {
         create("direct") {
@@ -676,7 +682,7 @@ class PowerTriggerEngine(
 | Component | Flavor | Type / `foregroundServiceType` | `exported` | Permission Guard / Launch Mechanism | Lifecycle & Role |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `MainActivity` | `main` | Activity (`singleTask`) | `true` | `MAIN` / `LAUNCHER` + Pinned Shortcuts | Compose UI host; excluded from Recents dynamically only during Recording/SOS. |
-| `WatchdogService` | `main` | Service (`specialUse`) | `false` | `FOREGROUND_SERVICE_SPECIAL_USE`; started by `MainActivity` or `BootCompletedReceiver` | `START_STICKY`, `stopWithTask="false"`. Dynamically registers `ChargerConnectionReceiver`; when `FlavorCapabilities` permits (`direct`), registers `ACTION_SCREEN_ON/OFF`, `BatteryAlertGateway` (two-stage `ACTION_BATTERY_LOW`), and `SimMonitorGateway` (`OnSubscriptionsChangedListener`). Also hosts `SirenStrobeEngine` fallback if `AlarmService` hits API 31+ BG FGS restrictions. Zero polling, zero idle WakeLock. |
+| `WatchdogService` | `main` | Service (`specialUse`) | `false` | `FOREGROUND_SERVICE_SPECIAL_USE`; started by `MainActivity` or `BootCompletedReceiver` | `START_STICKY`, `stopWithTask="false"`. In `direct`, runs persistently 24/7 hosting `ChargerConnectionReceiver`, `ACTION_SCREEN_ON/OFF`, `BatteryAlertGateway` (two-stage `ACTION_BATTERY_LOW`), and `SimMonitorGateway` (`OnSubscriptionsChangedListener`). In `play`, runs **on-demand ONLY while Charger Unplug Alarm is armed** (stops itself immediately when disarmed to satisfy Google Play `specialUse` policy and keep idle battery at `0%`). Also hosts `SirenStrobeEngine` fallback if `AlarmService` hits API 31+ BG FGS restrictions. Zero polling, zero idle WakeLock. |
 | `RecordingService` | `main` | Service (`camera\|microphone`) | `false` | Started by `SafetyCoordinator` (direct from UI/Tile/Widget or via `LockScreenTrampolineActivity`) | Calls `ServiceCompat.startForeground` with `CAMERA \| MICROPHONE` (or `CAMERA` only if audio disabled). Owns `RecordingEngine` + chronometer notification. |
 | `AlarmService` | `main` | Service (`mediaPlayback`) | `false` | Started by `SafetyCoordinator` on Manual Siren, Safety Timer (`play`), Charger Unplug, or SMS `ALARM` | Plays `USAGE_ALARM` siren (DND override if granted) + `CameraManager.setTorchMode` strobe. If background start throws `ForegroundServiceStartNotAllowedException` (e.g., `play` on `ACTION_POWER_DISCONNECTED`), `SafetyCoordinator` falls back cleanly to playing `SirenStrobeEngine` inside already-running `WatchdogService`. |
 | `ChargerAlarmActivity` | `main` | Activity (Lock-Screen Dismiss) | `false` | `direct`: Full-Screen Intent (`USE_FULL_SCREEN_INTENT`); `play`: High-Priority Notification tap | `showWhenLocked="true"`, `turnScreenOn="true"`, `FLAG_SECURE`, `excludeFromRecents="true"`. Requires Biometric/PIN (`UiDismissChargerAlarmAuthenticated`) to silence `ChargerAlarm`. |
@@ -684,12 +690,12 @@ class PowerTriggerEngine(
 | `CamNamTileService` | `main` | `TileService` | `true` | `android.permission.BIND_QUICK_SETTINGS_TILE` | Toggles Quick Stealth Recording; uses `TileCompat.startActivityAndCollapse()` (`PendingIntent` on API 34+). |
 | `QuickRecordWidgetProvider` | `main` | `AppWidgetProvider` | `true` | `APPWIDGET_UPDATE` (`RemoteViews`) | Neutral 1x1/2x1 home widget toggling `WidgetQuickRecordToggle`. |
 | `Sos3TapWidgetProvider` | `direct` | `AppWidgetProvider` | `true` | `APPWIDGET_UPDATE` (`RemoteViews`) | 2x1 3-tap progress-dot widget (`2000ms` reset window) dispatching `WidgetSos3TapTriggered`. |
-| `BootCompletedReceiver` | `main` | BroadcastReceiver | `true` | `BOOT_COMPLETED`, `MY_PACKAGE_REPLACED` (`directBootAware="false"`) | Starts `WatchdogService` (`specialUse` only, catching `ForegroundServiceStartNotAllowedException`), triggers `ProcessRestartReconcile` (re-arming `SafetyTimer`, recovering `vault/staging/`), and invokes `SimMonitorGateway.verifyActiveSims()` (`direct` only). |
+| `BootCompletedReceiver` | `main` | BroadcastReceiver | `true` | `BOOT_COMPLETED`, `MY_PACKAGE_REPLACED` (`directBootAware="false"`) | Starts `WatchdogService` (`specialUse` only, catching `ForegroundServiceStartNotAllowedException`) unconditionally in `direct` and ONLY if `charger_alarm_armed == true` in `play`; triggers `ProcessRestartReconcile` (re-arming `SafetyTimer`, recovering `vault/staging/`), and invokes `SimMonitorGateway.verifyActiveSims()` (`direct` only). |
 | `SafetyTimerAlarmReceiver` | `main` | BroadcastReceiver | `false` | Fired by `AlarmManager` exact alarm `PendingIntent` | Alerts user on main timer expiry; escalates on grace expiry to P2 `SosActive` (`direct`) or P2 `SafetyTimerAlarm` (`play`). |
 | `LockScreenTrampolineActivity` | `direct` | Activity (`1x1` transparent) | `false` | Launched internally from `WatchdogService` / `SmsCommandReceiver` when `SYSTEM_ALERT_WINDOW` is granted | Isolated invisible trampoline promoting `RecordingService` (`camera\|microphone`) or `SosTrackingService` (`location`) legally on Android 14–16 from locked screen. |
 | `RecoveryLockActivity` | `direct` | Activity (Full-Screen Intent) | `false` | Launched via `USE_FULL_SCREEN_INTENT` notification on SMS `LOCK` command | `showWhenLocked="true"`, `turnScreenOn="true"`, `FLAG_SECURE`, displays owner's recovery contact number over lock screen. |
 | `SmsCommandReceiver` | `direct` | BroadcastReceiver | `true` | `android.permission.BROADCAST_SMS` (`SMS_RECEIVED`) | Uses `goAsync()`, parses/authenticates SMS via `SmsCommandParser`, forwards command + `subscriptionId` to `SafetyCoordinator`. |
-| `CamNamDeviceAdminReceiver` | `direct` | `DeviceAdminReceiver` | `true` | `android.permission.BIND_DEVICE_ADMIN` | Counts `onPasswordFailed` (triggers Intruder Alert on 3rd consecutive failure; resets on `onPasswordSucceeded`); backs `lockNow()` and uninstall hardening. |
+| `CamNamDeviceAdminReceiver` | `direct` | `DeviceAdminReceiver` | `true` | `android.permission.BIND_DEVICE_ADMIN` | Overrides 3-arg `onPasswordFailed(context, intent, user)` / `onPasswordSucceeded(context, intent, user)` verifying `user == Process.myUserHandle()` (ignores Work Profile failures; triggers Intruder Alert on 3rd consecutive failure); backs `lockNow()` and uninstall hardening. |
 | `DirectSimMonitorGateway` | `direct` | Runtime Listener (No static receiver) | N/A | `SubscriptionManager.addOnSubscriptionsChangedListener` inside `WatchdogService` (`READ_PHONE_STATE`) + post-boot check | Avoids blocked Android 8+ static `SIM_STATE_CHANGED` broadcast; compares active SIM fingerprints against stored known SIMs and dispatches location SMS on unrecognized SIM. |
 | `BatteryAlertReceiver` | `direct` | BroadcastReceiver (Dynamic, Two-Stage) | `false` | Dynamically registered in `WatchdogService` via `BatteryAlertGateway`: `ACTION_BATTERY_LOW`, `ACTION_BATTERY_OKAY`, `ACTION_POWER_CONNECTED` in `IDLE`; if threshold is `15%`, fires immediately on `ACTION_BATTERY_LOW`; for `5–14%`, attaches `ACTION_BATTERY_CHANGED` **only** while battery `<= 15%` until user threshold or recharge | Zero idle CPU wakeups from 100%–16%; triggers Zero-URL 2-SMS low-battery distress alert at user threshold (`5–15%`) and single safe-charging reassurance SMS on subsequent power connect. |
 | `ChargerConnectionReceiver` | `main` | BroadcastReceiver (Dynamic) | `false` | Dynamically registered in `WatchdogService` (`ACTION_POWER_DISCONNECTED`) | Triggers P5 Charger Unplug Alarm when user has armed Charger Protection mode. |
@@ -869,6 +875,7 @@ Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidMani
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
+        android:intentMatchingFlags="enforceIntentFilter"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
