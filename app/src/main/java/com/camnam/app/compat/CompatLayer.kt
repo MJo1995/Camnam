@@ -1,10 +1,12 @@
 package com.camnam.app.compat
 
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.location.LocationManager
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
@@ -84,6 +86,26 @@ object CompatLayer {
 
     fun supportsBalAllowIfVisible(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
         sdkInt >= SDK_ANDROID_16
+
+    fun requiresVisibleOverlayForBgFgs(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_15
+
+    fun canDrawOverlays(context: Context): Boolean =
+        runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+
+    fun isDeviceLockedOrScreenOff(context: Context): Boolean {
+        val keyguardLocked = runCatching {
+            context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+        }.getOrDefault(false)
+        val screenOff = runCatching {
+            context.getSystemService(PowerManager::class.java)?.isInteractive == false
+        }.getOrDefault(false)
+        return keyguardLocked || screenOff
+    }
+
+    fun isLocationEnabled(context: Context): Boolean = runCatching {
+        context.getSystemService(LocationManager::class.java)?.isLocationEnabled == true
+    }.getOrDefault(false)
 
     fun createMediaRecorder(context: Context): MediaRecorder {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

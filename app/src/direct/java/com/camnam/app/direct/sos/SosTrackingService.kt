@@ -636,7 +636,8 @@ class SosTrackingService : Service() {
         lastStartId = startId
         when (intent?.action) {
             ACTION_START_SOS_TRACKING -> {
-                if (!promoteToForeground(startId)) return START_NOT_STICKY
+                val confirmId = intent.getStringExtra(EXTRA_CONFIRM_ID)
+                if (!promoteToForeground(startId, confirmId)) return START_NOT_STICKY
                 ensureCoordinatorObserver()
                 val intervalMin = intent.getIntExtra(EXTRA_INTERVAL_MINUTES, DEFAULT_INTERVAL_MIN)
                 val nowWall = System.currentTimeMillis()
@@ -669,7 +670,8 @@ class SosTrackingService : Service() {
             }
 
             ACTION_START_ANTI_THEFT_TRACKING -> {
-                if (!promoteToForeground(startId)) return START_NOT_STICKY
+                val confirmId = intent.getStringExtra(EXTRA_CONFIRM_ID)
+                if (!promoteToForeground(startId, confirmId)) return START_NOT_STICKY
                 ensureCoordinatorObserver()
                 val intervalMin = intent.getIntExtra(EXTRA_INTERVAL_MINUTES, DEFAULT_INTERVAL_MIN)
                 val nowWall = System.currentTimeMillis()
@@ -707,7 +709,6 @@ class SosTrackingService : Service() {
             }
 
             ACTION_STOP_TRACKING -> {
-                completeStartConfirmation(false)
                 val rawKind = intent.getStringExtra(EXTRA_TRACKING_KIND)
                 val targetKind = TrackingKind.entries.firstOrNull { it.name == rawKind }
                 if (targetKind != null) {
@@ -722,7 +723,6 @@ class SosTrackingService : Service() {
             }
 
             else -> {
-                completeStartConfirmation(false)
                 stopIfEmpty(startId)
             }
         }
@@ -732,7 +732,7 @@ class SosTrackingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        completeStartConfirmation(false)
+        completeAllStartConfirmations(false)
         runner.stopAll()
         serviceScope.cancel()
         ServiceCompatExt.stopForegroundCompat(this, removeNotification = true)
@@ -773,7 +773,7 @@ class SosTrackingService : Service() {
         }
     }
 
-    private fun promoteToForeground(startId: Int): Boolean {
+    private fun promoteToForeground(startId: Int, confirmId: String?): Boolean {
         val notification = buildNotification()
         return try {
             ServiceCompatExt.startForegroundTyped(
@@ -782,14 +782,14 @@ class SosTrackingService : Service() {
                 notification = notification,
                 type = CamNamFgsType.LOCATION,
             )
-            completeStartConfirmation(true)
+            completeStartConfirmation(confirmId, true)
             true
         } catch (t: Throwable) {
             if (ServiceCompatExt.isForegroundServiceStartNotAllowed(t) ||
                 t is SecurityException ||
                 t is IllegalStateException
             ) {
-                completeStartConfirmation(false)
+                completeStartConfirmation(confirmId, false)
                 safetyCoordinator.dispatch(
                     SafetyEvent.FgsStartNotAllowed(
                         targetService = SERVICE_NAME,
@@ -866,17 +866,37 @@ class SosTrackingService : Service() {
         const val EXTRA_ANTI_THEFT_SUB_ID = "extra_anti_theft_sub_id"
         const val EXTRA_SEND_IMMEDIATELY = "extra_send_immediately"
         const val EXTRA_TRACKING_KIND = "extra_tracking_kind"
+        const val EXTRA_CONFIRM_ID = "extra_confirm_id"
+        private const val MAX_PENDING_CONFIRMATIONS = 16
 
-        private val pendingStartConfirmation = AtomicReference<CompletableDeferred<Boolean>?>(null)
+        private val pendingStartConfirmations = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
 
-        fun prepareStartConfirmation(): CompletableDeferred<Boolean> {
+        fun prepareStartConfirmation(confirmId: String): CompletableDeferred<Boolean> {
+            if (pendingStartConfirmations.size >= MAX_PENDING_CONFIRMATIONS) {
+                pendingStartConfirmations.keys.firstOrNull()?.let { oldestKey ->
+                    pendingStartConfirmations.remove(oldestKey)?.complete(false)
+                }
+            }
             val deferred = CompletableDeferred<Boolean>()
-            pendingStartConfirmation.getAndSet(deferred)?.complete(false)
+            pendingStartConfirmations.put(confirmId, deferred)?.complete(false)
             return deferred
         }
 
-        private fun completeStartConfirmation(started: Boolean) {
-            pendingStartConfirmation.getAndSet(null)?.complete(started)
+        fun cancelStartConfirmation(confirmId: String) {
+            pendingStartConfirmations.remove(confirmId)?.complete(false)
+        }
+
+        private fun completeStartConfirmation(confirmId: String?, started: Boolean) {
+            if (!confirmId.isNullOrBlank()) {
+                pendingStartConfirmations.remove(confirmId)?.complete(started)
+            }
+        }
+
+        private fun completeAllStartConfirmations(started: Boolean) {
+            val keys = pendingStartConfirmations.keys.toList()
+            for (key in keys) {
+                pendingStartConfirmations.remove(key)?.complete(started)
+            }
         }
 
         fun startSosTracking(
@@ -884,12 +904,16 @@ class SosTrackingService : Service() {
             intervalMinutes: Int,
             endsAtEpochMs: Long,
             sendImmediately: Boolean = true,
+            confirmId: String? = null,
         ): Boolean {
             val intent = Intent(context, SosTrackingService::class.java).apply {
                 action = ACTION_START_SOS_TRACKING
                 putExtra(EXTRA_INTERVAL_MINUTES, intervalMinutes)
                 putExtra(EXTRA_ENDS_AT_EPOCH_MS, endsAtEpochMs)
                 putExtra(EXTRA_SEND_IMMEDIATELY, sendImmediately)
+                if (!confirmId.isNullOrBlank()) {
+                    putExtra(EXTRA_CONFIRM_ID, confirmId)
+                }
             }
             return ServiceCompatExt.startForegroundServiceSafe(context, intent)
         }
@@ -901,6 +925,7 @@ class SosTrackingService : Service() {
             intervalMinutes: Int,
             endsAtEpochMs: Long,
             sendImmediately: Boolean = true,
+            confirmId: String? = null,
         ): Boolean {
             val intent = Intent(context, SosTrackingService::class.java).apply {
                 action = ACTION_START_ANTI_THEFT_TRACKING
@@ -909,6 +934,9 @@ class SosTrackingService : Service() {
                 putExtra(EXTRA_INTERVAL_MINUTES, intervalMinutes)
                 putExtra(EXTRA_ENDS_AT_EPOCH_MS, endsAtEpochMs)
                 putExtra(EXTRA_SEND_IMMEDIATELY, sendImmediately)
+                if (!confirmId.isNullOrBlank()) {
+                    putExtra(EXTRA_CONFIRM_ID, confirmId)
+                }
             }
             return ServiceCompatExt.startForegroundServiceSafe(context, intent)
         }

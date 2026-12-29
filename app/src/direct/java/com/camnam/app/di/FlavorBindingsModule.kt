@@ -10,8 +10,6 @@ import com.camnam.app.direct.DirectCapabilities
 import com.camnam.app.direct.DirectSafetyEffectGateway
 import com.camnam.app.direct.DirectTelemetryPort
 import com.camnam.app.direct.DirectTrackingServicePort
-import com.camnam.app.direct.StubDirectRemoteGpsGateway
-import com.camnam.app.direct.StubDirectTrampolineLaunchGateway
 import com.camnam.app.direct.admin.AndroidDevicePolicyPort
 import com.camnam.app.direct.admin.AndroidIntruderCameraPort
 import com.camnam.app.direct.admin.DevicePolicyPort
@@ -25,6 +23,9 @@ import com.camnam.app.direct.battery.DirectBatteryAlertGateway
 import com.camnam.app.direct.call.AndroidPlatformCallPlacer
 import com.camnam.app.direct.call.DirectCallDispatchGateway
 import com.camnam.app.direct.call.PlatformCallPlacer
+import com.camnam.app.direct.shizuku.AndroidRemoteGpsPlatformPort
+import com.camnam.app.direct.shizuku.RemoteGpsPlatformPort
+import com.camnam.app.direct.shizuku.ShizukuRemoteGpsGateway
 import com.camnam.app.direct.sim.AndroidSimSubscriptionPort
 import com.camnam.app.direct.sim.DirectSimMonitorGateway
 import com.camnam.app.direct.sim.SimSubscriptionPort
@@ -35,6 +36,9 @@ import com.camnam.app.direct.sms.SmsEngine
 import com.camnam.app.direct.sms.SmsRateLimiter
 import com.camnam.app.direct.sos.AndroidTrackingWakeLockPort
 import com.camnam.app.direct.sos.TrackingWakeLockPort
+import com.camnam.app.direct.trampoline.AndroidTrampolinePlatformPort
+import com.camnam.app.direct.trampoline.DirectTrampolineLaunchGateway
+import com.camnam.app.direct.trampoline.TrampolinePlatformPort
 import com.camnam.app.gateway.BatteryAlertGateway
 import com.camnam.app.gateway.CallDispatchGateway
 import com.camnam.app.gateway.DeviceAdminGateway
@@ -130,13 +134,25 @@ abstract class FlavorBindingsModule {
 
     @Binds
     @Singleton
+    abstract fun bindTrampolinePlatformPort(
+        impl: AndroidTrampolinePlatformPort,
+    ): TrampolinePlatformPort
+
+    @Binds
+    @Singleton
     abstract fun bindTrampolineLaunchGateway(
-        impl: StubDirectTrampolineLaunchGateway,
+        impl: DirectTrampolineLaunchGateway,
     ): TrampolineLaunchGateway
 
     @Binds
     @Singleton
-    abstract fun bindRemoteGpsGateway(impl: StubDirectRemoteGpsGateway): RemoteGpsGateway
+    abstract fun bindRemoteGpsPlatformPort(
+        impl: AndroidRemoteGpsPlatformPort,
+    ): RemoteGpsPlatformPort
+
+    @Binds
+    @Singleton
+    abstract fun bindRemoteGpsGateway(impl: ShizukuRemoteGpsGateway): RemoteGpsGateway
 }
 
 @Module
@@ -147,6 +163,13 @@ object DirectSmsModule {
     @Singleton
     fun provideSmsRateLimiter(): SmsRateLimiter =
         SmsRateLimiter(clockElapsedMs = SystemClock::elapsedRealtime)
+
+    @Provides
+    @Singleton
+    fun provideTrampolineTokenStore(): com.camnam.app.direct.trampoline.TrampolineTokenStore =
+        com.camnam.app.direct.trampoline.TrampolineTokenStore(
+            elapsedClockMs = SystemClock::elapsedRealtime,
+        )
 
     @Provides
     @Singleton

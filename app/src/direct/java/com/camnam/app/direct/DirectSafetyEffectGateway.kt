@@ -34,6 +34,8 @@ import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.FlavorSafetyEffectGateway
 import com.camnam.app.gateway.RemoteGpsGateway
 import com.camnam.app.gateway.SmsDispatchGateway
+import com.camnam.app.gateway.TrampolineLaunchGateway
+import com.camnam.app.gateway.TrampolineLaunchResult
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
@@ -93,6 +95,7 @@ class AndroidDirectTelemetryPort @Inject constructor(
     private val wakeLockGuard = Any()
     private var wakeLock: PowerManager.WakeLock? = null
     private var activeBursts: Int = 0
+    private var maxExpiryElapsedMs: Long = 0L
 
     override fun readBatteryPct(): Int {
         // One-shot sticky query — never registers a persistent idle receiver.
@@ -124,15 +127,24 @@ class AndroidDirectTelemetryPort @Inject constructor(
 
     private fun acquireBurstWakeLock(timeoutMs: Long) {
         synchronized(wakeLockGuard) {
+            val now = SystemClock.elapsedRealtime()
+            val targetExpiry = now + timeoutMs.coerceAtLeast(0L)
             activeBursts++
             val existing = wakeLock
             if (existing != null) {
+                if (targetExpiry <= maxExpiryElapsedMs && existing.isHeld) {
+                    return
+                }
                 val renewed = runCatching {
                     existing.acquire(timeoutMs)
                     true
                 }.getOrDefault(false)
-                if (renewed) return
+                if (renewed) {
+                    maxExpiryElapsedMs = maxOf(maxExpiryElapsedMs, targetExpiry)
+                    return
+                }
                 wakeLock = null
+                maxExpiryElapsedMs = 0L
             }
             val powerManager = context.getSystemService(PowerManager::class.java) ?: return
             val created = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, WAKE_LOCK_TAG).apply {
@@ -144,6 +156,7 @@ class AndroidDirectTelemetryPort @Inject constructor(
             }.getOrDefault(false)
             if (acquired) {
                 wakeLock = created
+                maxExpiryElapsedMs = targetExpiry
             }
         }
     }
@@ -154,6 +167,7 @@ class AndroidDirectTelemetryPort @Inject constructor(
             if (activeBursts == 0) {
                 val held = wakeLock
                 wakeLock = null
+                maxExpiryElapsedMs = 0L
                 if (held != null && held.isHeld) {
                     runCatching { held.release() }
                 }
@@ -236,6 +250,10 @@ class DirectSafetyEffectGateway internal constructor(
     private val wallClockMs: () -> Long,
     private val elapsedClockMs: () -> Long,
     private val delayFn: suspend (Long) -> Unit = { ms -> delay(ms) },
+    private val trampolineLaunchGateway: TrampolineLaunchGateway = object : TrampolineLaunchGateway {
+        override suspend fun launchFromLockScreen(actionToken: String): TrampolineLaunchResult =
+            TrampolineLaunchResult.UnsupportedInFlavor
+    },
 ) : FlavorSafetyEffectGateway {
 
     @Inject
@@ -252,6 +270,7 @@ class DirectSafetyEffectGateway internal constructor(
         vaultRepository: VaultRepository,
         simulationLogStore: SimulationLogStore,
         remoteGpsGateway: RemoteGpsGateway,
+        trampolineLaunchGateway: TrampolineLaunchGateway,
         locationEngine: LocationEngine,
         telemetryPort: DirectTelemetryPort,
         trackingServicePort: DirectTrackingServicePort,
@@ -273,6 +292,7 @@ class DirectSafetyEffectGateway internal constructor(
         trackingServicePort = trackingServicePort,
         wallClockMs = System::currentTimeMillis,
         elapsedClockMs = SystemClock::elapsedRealtime,
+        trampolineLaunchGateway = trampolineLaunchGateway,
     )
 
     private val countdownLock = Any()
@@ -374,14 +394,60 @@ class DirectSafetyEffectGateway internal constructor(
 
     private fun handleStartSosActive(effect: SafetyEffect.StartSosActive) {
         val coordinator = safetyCoordinatorProvider()
-        val endsAtEpochMs = coordinator.snapshot.value.telemetry.sosTrackingSession?.endsAtEpochMs
-            ?: (wallClockMs() + SafetyCoordinator.MAX_TRACKING_DURATION_MS)
-        val started = trackingServicePort.startSosTracking(
+        if (!isSosSessionStillActive(effect.sessionId)) return
+        val endsAtEpochMs = coordinator.snapshot.value.telemetry.sosTrackingSession?.endsAtEpochMs ?: return
+        val directStarted = trackingServicePort.startSosTracking(
             intervalMinutes = effect.trackingIntervalMinutes,
             endsAtEpochMs = endsAtEpochMs,
             sendImmediately = true,
         )
-        if (!started) {
+        if (directStarted) {
+            if (effect.autoCallEnabled) {
+                effectScope.launch(ioDispatcher) {
+                    telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+                        if (effect.audioSettleDelayMs > 0L) {
+                            delayFn(effect.audioSettleDelayMs)
+                        }
+                        val config = readConfigFailSafe()
+                        val primaryContact = config.emergencyContacts().firstOrNull() ?: return@withTelemetryWakeLock
+                        if (!isSosSessionStillActive(effect.sessionId)) return@withTelemetryWakeLock
+                        placeCallRespectingSim(
+                            effectSimulated = effect.safeSimulationEnabled,
+                            phoneNumber = primaryContact.phone,
+                        )
+                    }
+                }
+            }
+            return
+        }
+
+        // Run trampoline handoff asynchronously so effectDispatcher is never stalled.
+        effectScope.launch(ioDispatcher) {
+            val trampolineResult = trampolineLaunchGateway.launchSosTrackingFromLockScreen(
+                intervalMinutes = effect.trackingIntervalMinutes,
+                endsAtEpochMs = endsAtEpochMs,
+                sendImmediately = true,
+            )
+            val startedViaTrampoline = trampolineResult == TrampolineLaunchResult.Launched ||
+                trampolineResult == TrampolineLaunchResult.AcceptedUnconfirmed
+            if (startedViaTrampoline) {
+                if (effect.autoCallEnabled) {
+                    telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+                        if (effect.audioSettleDelayMs > 0L) {
+                            delayFn(effect.audioSettleDelayMs)
+                        }
+                        val config = readConfigFailSafe()
+                        val primaryContact = config.emergencyContacts().firstOrNull() ?: return@withTelemetryWakeLock
+                        if (!isSosSessionStillActive(effect.sessionId)) return@withTelemetryWakeLock
+                        placeCallRespectingSim(
+                            effectSimulated = effect.safeSimulationEnabled,
+                            phoneNumber = primaryContact.phone,
+                        )
+                    }
+                }
+                return@launch
+            }
+            if (!isSosSessionStillActive(effect.sessionId)) return@launch
             coordinator.dispatch(
                 SafetyEvent.FgsStartNotAllowed(
                     targetService = SosTrackingService.SERVICE_NAME,
@@ -390,54 +456,37 @@ class DirectSafetyEffectGateway internal constructor(
                 ),
             )
             // Fallback: never drop emergency SOS SMS/call when background location FGS is blocked.
-            effectScope.launch(ioDispatcher) {
-                telemetryPort.withTelemetryWakeLock(SOS_FALLBACK_WAKE_LOCK_TIMEOUT_MS) {
-                    val config = readConfigFailSafe()
-                    val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
-                    if (contacts.isEmpty()) return@withTelemetryWakeLock
-                    runCatching { remoteGpsGateway.ensureLocationEnabled() }
-                    val location = acquireLocationSafely()
+            telemetryPort.withTelemetryWakeLock(SOS_FALLBACK_WAKE_LOCK_TIMEOUT_MS) {
+                val config = readConfigFailSafe()
+                val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
+                if (contacts.isEmpty()) return@withTelemetryWakeLock
+                runCatching { remoteGpsGateway.ensureLocationEnabled() }
+                val location = acquireLocationSafely()
+                if (!isSosSessionStillActive(effect.sessionId)) return@withTelemetryWakeLock
+                val pair = smsMessageFormatter.formatLocationAlert(
+                    kind = AlertKind.SOS,
+                    location = location,
+                    batteryPct = readBatterySafe(),
+                    arabic = config.smsArabicTemplateEnabled,
+                )
+                for (contact in contacts) {
                     if (!isSosSessionStillActive(effect.sessionId)) return@withTelemetryWakeLock
-                    val pair = smsMessageFormatter.formatLocationAlert(
-                        kind = AlertKind.SOS,
-                        location = location,
-                        batteryPct = readBatterySafe(),
-                        arabic = config.smsArabicTemplateEnabled,
+                    sendAlertPairRespectingSim(
+                        effectSimulated = effect.safeSimulationEnabled,
+                        recipient = contact.phone,
+                        alertBody = pair.alertBody,
+                        coordinateBody = pair.locationBody,
+                        preferredSubscriptionId = null,
                     )
-                    for (contact in contacts) {
-                        if (!isSosSessionStillActive(effect.sessionId)) return@withTelemetryWakeLock
-                        sendAlertPairRespectingSim(
-                            effectSimulated = effect.safeSimulationEnabled,
-                            recipient = contact.phone,
-                            alertBody = pair.alertBody,
-                            coordinateBody = pair.locationBody,
-                            preferredSubscriptionId = null,
-                        )
-                    }
-                    if (effect.autoCallEnabled) {
-                        if (effect.audioSettleDelayMs > 0L) {
-                            delayFn(effect.audioSettleDelayMs)
-                        }
-                        if (!isSosSessionStillActive(effect.sessionId)) return@withTelemetryWakeLock
-                        placeCallRespectingSim(
-                            effectSimulated = effect.safeSimulationEnabled,
-                            phoneNumber = contacts.first().phone,
-                        )
-                    }
                 }
-            }
-        } else if (effect.autoCallEnabled) {
-            effectScope.launch(ioDispatcher) {
-                telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+                if (effect.autoCallEnabled) {
                     if (effect.audioSettleDelayMs > 0L) {
                         delayFn(effect.audioSettleDelayMs)
                     }
-                    val config = readConfigFailSafe()
-                    val primaryContact = config.emergencyContacts().firstOrNull() ?: return@withTelemetryWakeLock
                     if (!isSosSessionStillActive(effect.sessionId)) return@withTelemetryWakeLock
                     placeCallRespectingSim(
                         effectSimulated = effect.safeSimulationEnabled,
-                        phoneNumber = primaryContact.phone,
+                        phoneNumber = contacts.first().phone,
                     )
                 }
             }
@@ -802,14 +851,28 @@ class DirectSafetyEffectGateway internal constructor(
         val coordinator = safetyCoordinatorProvider()
         val endsAtEpochMs = coordinator.snapshot.value.telemetry.antiTheftTrackingSession?.endsAtEpochMs
             ?: (wallClockMs() + effect.maxDurationMs.coerceAtMost(SafetyCoordinator.MAX_TRACKING_DURATION_MS))
-        val started = trackingServicePort.startAntiTheftTracking(
+        val directStarted = trackingServicePort.startAntiTheftTracking(
             senderNumber = effect.senderNumber,
             subscriptionId = effect.subscriptionId,
             intervalMinutes = effect.intervalMinutes,
             endsAtEpochMs = endsAtEpochMs,
             sendImmediately = true,
         )
-        if (!started) {
+        if (directStarted) return
+
+        effectScope.launch(ioDispatcher) {
+            val trampolineResult = trampolineLaunchGateway.launchAntiTheftTrackingFromLockScreen(
+                senderNumber = effect.senderNumber,
+                subscriptionId = effect.subscriptionId,
+                intervalMinutes = effect.intervalMinutes,
+                endsAtEpochMs = endsAtEpochMs,
+                sendImmediately = true,
+            )
+            if (trampolineResult == TrampolineLaunchResult.Launched ||
+                trampolineResult == TrampolineLaunchResult.AcceptedUnconfirmed
+            ) {
+                return@launch
+            }
             coordinator.dispatch(
                 SafetyEvent.FgsStartNotAllowed(
                     targetService = SosTrackingService.SERVICE_NAME,
@@ -817,25 +880,23 @@ class DirectSafetyEffectGateway internal constructor(
                     elapsedMs = elapsedClockMs(),
                 ),
             )
-            effectScope.launch(ioDispatcher) {
-                telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
-                    val config = readConfigFailSafe()
-                    runCatching { remoteGpsGateway.ensureLocationEnabled() }
-                    val location = acquireLocationSafely()
-                    val pair = smsMessageFormatter.formatLocationAlert(
-                        kind = AlertKind.TRACK,
-                        location = location,
-                        batteryPct = readBatterySafe(),
-                        arabic = config.smsArabicTemplateEnabled,
-                    )
-                    sendAlertPairRespectingSim(
-                        effectSimulated = effect.safeSimulationEnabled,
-                        recipient = effect.senderNumber,
-                        alertBody = pair.alertBody,
-                        coordinateBody = pair.locationBody,
-                        preferredSubscriptionId = effect.subscriptionId.takeIf(SmsEngine::isConcreteSubscriptionId),
-                    )
-                }
+            telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+                val config = readConfigFailSafe()
+                runCatching { remoteGpsGateway.ensureLocationEnabled() }
+                val location = acquireLocationSafely()
+                val pair = smsMessageFormatter.formatLocationAlert(
+                    kind = AlertKind.TRACK,
+                    location = location,
+                    batteryPct = readBatterySafe(),
+                    arabic = config.smsArabicTemplateEnabled,
+                )
+                sendAlertPairRespectingSim(
+                    effectSimulated = effect.safeSimulationEnabled,
+                    recipient = effect.senderNumber,
+                    alertBody = pair.alertBody,
+                    coordinateBody = pair.locationBody,
+                    preferredSubscriptionId = effect.subscriptionId.takeIf(SmsEngine::isConcreteSubscriptionId),
+                )
             }
         }
     }

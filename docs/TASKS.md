@@ -151,7 +151,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 3.5), §2.1`, `docs/ARCHITECTURE.md §3.1, §4.1`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 
-- [ ] **T-23: Implement Android 14–16 `1x1` `LockScreenTrampolineActivity` & `ShizukuRemoteGpsGateway`**
+- [x] **T-23: Implement Android 14–16 `1x1` `LockScreenTrampolineActivity` & `ShizukuRemoteGpsGateway`**
   - **Target:** `src/direct` (`com.camnam.app.direct.trampoline.LockScreenTrampolineActivity`, `DirectTrampolineLaunchGateway`, `com.camnam.app.direct.shizuku.ShizukuRemoteGpsGateway`, `src/direct/AndroidManifest.xml` activity entry + trampoline theme)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 3.6 & Exit Gates)`, `docs/ARCHITECTURE.md §3.2, §6.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`

@@ -28,7 +28,7 @@ import com.camnam.app.engine.recording.RecordingConfig
 import com.camnam.app.engine.recording.RecordingEngine
 import com.camnam.app.ui.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -129,10 +129,15 @@ class RecordingService : Service() {
     }
 
     private fun handleStartAction(intent: Intent) {
+        val confirmId = intent.getStringExtra(EXTRA_CONFIRM_ID)
         val sessionId = intent.getStringExtra(EXTRA_SESSION_ID).orEmpty()
         if (sessionId.isBlank()) {
-            completeStartConfirmation(false)
+            completeStartConfirmation(confirmId, false)
             stopSelf()
+            return
+        }
+        if (recordingEngine.activeSessionId.value == sessionId) {
+            completeStartConfirmation(confirmId, true)
             return
         }
 
@@ -160,7 +165,7 @@ class RecordingService : Service() {
             customTitle = null,
         )
         if (!promoted) {
-            completeStartConfirmation(false)
+            completeStartConfirmation(confirmId, false)
             safetyCoordinator.dispatch(
                 SafetyEvent.FgsStartNotAllowed(
                     targetService = SERVICE_NAME,
@@ -172,7 +177,7 @@ class RecordingService : Service() {
             return
         }
 
-        completeStartConfirmation(true)
+        completeStartConfirmation(confirmId, true)
 
         serviceScope.launch {
             if (!isSessionActiveInCoordinator(sessionId)) {
@@ -368,8 +373,10 @@ class RecordingService : Service() {
         const val EXTRA_AUDIO_ENABLED = "extra_audio_enabled"
         const val EXTRA_TORCH_ENABLED = "extra_torch_enabled"
         const val EXTRA_DISCARD_STAGING = "extra_discard_staging"
+        const val EXTRA_CONFIRM_ID = "extra_confirm_id"
+        private const val MAX_PENDING_CONFIRMATIONS = 16
 
-        private val pendingStartConfirmation = AtomicReference<CompletableDeferred<Boolean>?>(null)
+        private val pendingStartConfirmations = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
 
         fun resolveFgsType(
             audioEnabled: Boolean,
@@ -380,14 +387,25 @@ class RecordingService : Service() {
             CamNamFgsType.CAMERA
         }
 
-        fun prepareStartConfirmation(): CompletableDeferred<Boolean> {
+        fun prepareStartConfirmation(confirmId: String): CompletableDeferred<Boolean> {
+            if (pendingStartConfirmations.size >= MAX_PENDING_CONFIRMATIONS) {
+                pendingStartConfirmations.keys.firstOrNull()?.let { oldestKey ->
+                    pendingStartConfirmations.remove(oldestKey)?.complete(false)
+                }
+            }
             val deferred = CompletableDeferred<Boolean>()
-            pendingStartConfirmation.getAndSet(deferred)?.complete(false)
+            pendingStartConfirmations.put(confirmId, deferred)?.complete(false)
             return deferred
         }
 
-        private fun completeStartConfirmation(started: Boolean) {
-            pendingStartConfirmation.getAndSet(null)?.complete(started)
+        fun cancelStartConfirmation(confirmId: String) {
+            pendingStartConfirmations.remove(confirmId)?.complete(false)
+        }
+
+        private fun completeStartConfirmation(confirmId: String?, started: Boolean) {
+            if (!confirmId.isNullOrBlank()) {
+                pendingStartConfirmations.remove(confirmId)?.complete(started)
+            }
         }
 
         fun start(
@@ -396,6 +414,7 @@ class RecordingService : Service() {
             lensFacing: CameraLens,
             audioEnabled: Boolean,
             torchEnabled: Boolean,
+            confirmId: String? = null,
         ): Boolean {
             val intent = Intent(context, RecordingService::class.java).apply {
                 action = ACTION_START
@@ -403,6 +422,9 @@ class RecordingService : Service() {
                 putExtra(EXTRA_LENS_FACING, lensFacing.name)
                 putExtra(EXTRA_AUDIO_ENABLED, audioEnabled)
                 putExtra(EXTRA_TORCH_ENABLED, torchEnabled)
+                if (!confirmId.isNullOrBlank()) {
+                    putExtra(EXTRA_CONFIRM_ID, confirmId)
+                }
             }
             return ServiceCompatExt.startForegroundServiceSafe(context, intent)
         }

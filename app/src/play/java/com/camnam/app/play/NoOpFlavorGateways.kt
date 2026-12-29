@@ -91,6 +91,27 @@ class NoOpSimMonitorGateway @Inject constructor() : SimMonitorGateway {
 class NoOpTrampolineLaunchGateway @Inject constructor() : TrampolineLaunchGateway {
     override suspend fun launchFromLockScreen(actionToken: String): TrampolineLaunchResult =
         TrampolineLaunchResult.FallbackNotificationPosted
+
+    override suspend fun launchRecordingFromLockScreen(
+        sessionId: String,
+        lensFacing: com.camnam.app.coordinator.CameraLens,
+        audioEnabled: Boolean,
+        torchEnabled: Boolean,
+    ): TrampolineLaunchResult = TrampolineLaunchResult.UnsupportedInFlavor
+
+    override suspend fun launchSosTrackingFromLockScreen(
+        intervalMinutes: Int,
+        endsAtEpochMs: Long,
+        sendImmediately: Boolean,
+    ): TrampolineLaunchResult = TrampolineLaunchResult.UnsupportedInFlavor
+
+    override suspend fun launchAntiTheftTrackingFromLockScreen(
+        senderNumber: String,
+        subscriptionId: Int,
+        intervalMinutes: Int,
+        endsAtEpochMs: Long,
+        sendImmediately: Boolean,
+    ): TrampolineLaunchResult = TrampolineLaunchResult.UnsupportedInFlavor
 }
 
 @Singleton

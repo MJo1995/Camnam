@@ -11,6 +11,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.camnam.app.R
 import com.camnam.app.compat.AndroidRecentsVisibilityController
+import com.camnam.app.compat.CompatLayer
 import com.camnam.app.compat.NotificationCompatExt
 import com.camnam.app.coordinator.CameraLens
 import com.camnam.app.coordinator.CooldownGuard
@@ -33,6 +34,8 @@ import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.FlavorCapabilities
 import com.camnam.app.gateway.FlavorSafetyEffectGateway
 import com.camnam.app.gateway.SimMonitorGateway
+import com.camnam.app.gateway.TrampolineLaunchGateway
+import com.camnam.app.gateway.TrampolineLaunchResult
 import com.camnam.app.receiver.AndroidChargingStateProvider
 import com.camnam.app.receiver.AndroidWatchdogLauncher
 import com.camnam.app.receiver.ChargingStateProvider
@@ -55,6 +58,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
@@ -100,11 +104,13 @@ object CoordinatorModule {
     ): SafetyConfigProvider {
         // Non-blocking in-memory mirror of encrypted ConfigPreferences so the reducer
         // reads current user settings synchronously without ever calling runBlocking.
-        val cachedPrefs = configPreferencesRepo.data.stateIn(
-            scope = applicationScope,
-            started = SharingStarted.Eagerly,
-            initialValue = ConfigPreferences(),
-        )
+        val cachedPrefs = configPreferencesRepo.data
+            .catch { emit(ConfigPreferences()) }
+            .stateIn(
+                scope = applicationScope,
+                started = SharingStarted.Eagerly,
+                initialValue = ConfigPreferences(),
+            )
         return SafetyConfigProvider {
             val prefs = cachedPrefs.value
             val powerAction = when (prefs.power4xAction.trim().uppercase(Locale.ROOT)) {
@@ -155,6 +161,7 @@ object CoordinatorModule {
         runtimeStateRepo: RuntimeStateRepo,
         vaultRepository: VaultRepository,
         simMonitorGateway: SimMonitorGateway,
+        trampolineLaunchGateway: TrampolineLaunchGateway,
         flavorSafetyEffectGateway: FlavorSafetyEffectGateway,
         watchdogLauncher: WatchdogLauncher,
         recordingEngine: RecordingEngine,
@@ -229,21 +236,60 @@ object CoordinatorModule {
 
         when (effect) {
             is SafetyEffect.StartRecording -> {
-                val started = RecordingService.start(
-                    context = context,
-                    sessionId = effect.sessionId,
-                    lensFacing = effect.lensFacing,
-                    audioEnabled = effect.audioEnabled,
-                    torchEnabled = effect.torchEnabled,
-                )
-                if (!started) {
-                    safetyCoordinatorProvider.get().dispatch(
-                        SafetyEvent.FgsStartNotAllowed(
-                            targetService = RecordingService.SERVICE_NAME,
-                            reason = "Background camera/microphone FGS start blocked",
-                            elapsedMs = SystemClock.elapsedRealtime(),
-                        ),
+                val needsTrampoline = capabilities.supportsTrampoline &&
+                    CompatLayer.isDeviceLockedOrScreenOff(context)
+                if (!needsTrampoline) {
+                    val directStarted = RecordingService.start(
+                        context = context,
+                        sessionId = effect.sessionId,
+                        lensFacing = effect.lensFacing,
+                        audioEnabled = effect.audioEnabled,
+                        torchEnabled = effect.torchEnabled,
                     )
+                    if (directStarted) return@SafetyEffectExecutor
+                }
+                applicationScope.launch(ioDispatcher) {
+                    val activeState = safetyCoordinatorProvider.get().snapshot.value.state
+                    if (activeState !is com.camnam.app.coordinator.SafetyState.StealthRecord ||
+                        activeState.sessionId != effect.sessionId
+                    ) {
+                        return@launch
+                    }
+                    var started = false
+                    if (capabilities.supportsTrampoline) {
+                        val trampolineResult = trampolineLaunchGateway.launchRecordingFromLockScreen(
+                            sessionId = effect.sessionId,
+                            lensFacing = effect.lensFacing,
+                            audioEnabled = effect.audioEnabled,
+                            torchEnabled = effect.torchEnabled,
+                        )
+                        started = trampolineResult == TrampolineLaunchResult.Launched ||
+                            trampolineResult == TrampolineLaunchResult.AcceptedUnconfirmed
+                    }
+                    if (!started && needsTrampoline) {
+                        val latestState = safetyCoordinatorProvider.get().snapshot.value.state
+                        if (latestState !is com.camnam.app.coordinator.SafetyState.StealthRecord ||
+                            latestState.sessionId != effect.sessionId
+                        ) {
+                            return@launch
+                        }
+                        started = RecordingService.start(
+                            context = context,
+                            sessionId = effect.sessionId,
+                            lensFacing = effect.lensFacing,
+                            audioEnabled = effect.audioEnabled,
+                            torchEnabled = effect.torchEnabled,
+                        )
+                    }
+                    if (!started) {
+                        safetyCoordinatorProvider.get().dispatch(
+                            SafetyEvent.FgsStartNotAllowed(
+                                targetService = RecordingService.SERVICE_NAME,
+                                reason = "Background camera/microphone FGS start blocked",
+                                elapsedMs = SystemClock.elapsedRealtime(),
+                            ),
+                        )
+                    }
                 }
             }
 

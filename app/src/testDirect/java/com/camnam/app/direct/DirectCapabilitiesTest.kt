@@ -1,8 +1,5 @@
 package com.camnam.app.direct
 
-import com.camnam.app.gateway.RemoteGpsResult
-import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -22,11 +19,5 @@ class DirectCapabilitiesTest {
         assertTrue(caps.supportsBatteryAlerts)
         assertTrue(caps.supportsShizuku)
         assertTrue(caps.runsPersistentWatchdog)
-    }
-
-    @Test
-    fun temporaryDirectStubsAreSafeNonThrowing() = runTest {
-        val gpsStub = StubDirectRemoteGpsGateway()
-        assertEquals(RemoteGpsResult.PermissionUnavailable, gpsStub.ensureLocationEnabled())
     }
 }

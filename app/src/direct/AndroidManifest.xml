@@ -22,6 +22,18 @@
     <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <application>
+        <!-- Isolated 1x1 Transparent Lock-Screen Trampoline (Android 14–16 FGS Handoff) -->
+        <activity
+            android:name=".direct.trampoline.LockScreenTrampolineActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:turnScreenOn="false"
+            android:taskAffinity=""
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|locale|layoutDirection|fontScale|keyboard|keyboardHidden"
+            android:theme="@style/Theme.CamNam.Trampoline" />
+
         <!-- SOS & Anti-Theft Periodic Location Tracking Service -->
         <service
             android:name=".direct.sos.SosTrackingService"
