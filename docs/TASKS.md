@@ -48,7 +48,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.2), §2.2, §2.3`, `docs/ARCHITECTURE.md §1.5`
   - **Done Gate:** `scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play` passes with exit `0`, AR/EN `<string>` + `<plurals>` parity script passes, and dependency allowlist guard finds zero forbidden libraries
 
-- [ ] **T-04: Implement Hardware `KeystoreManager`, `CNV001` Streaming `VaultCryptoEngine` & `VideoThumbnailGenerator`**
+- [x] **T-04: Implement Hardware `KeystoreManager`, `CNV001` Streaming `VaultCryptoEngine` & `VideoThumbnailGenerator`**
   - **Target:** `src/main` (`com.camnam.app.crypto.KeystoreManager`, `VaultCryptoEngine`, `VaultStreamFormat`, `VideoThumbnailGenerator`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.3), §2.1`, `docs/ARCHITECTURE.md §2.3, §2.4, §5.1, §5.3`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.crypto.VaultCryptoEngineTest" && ./gradlew assembleDirectDebug assemblePlayDebug && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
