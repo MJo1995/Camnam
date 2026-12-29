@@ -73,7 +73,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.4), §5.1`, `docs/ARCHITECTURE.md §4.1, §4.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 
-- [ ] **T-09: Implement Pure-Kotlin `SafetyCoordinator` FSM Contracts & `CooldownGuard`**
+- [x] **T-09: Implement Pure-Kotlin `SafetyCoordinator` FSM Contracts & `CooldownGuard`**
   - **Target:** `src/main` (`com.camnam.app.coordinator.ModePriority`, `HardwareLease`, `TriggerSource`, `SafetyState` incl. `FlushingMedia` & `SafetyTimerAlarm`, `SafetyEvent`, `TelemetryState`, `SafetySnapshot`, `PersistedRuntimeState`, `CooldownGuard`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.4), §2.1`, `docs/STATE_AND_INTERACTIONS.md §1, §5.2`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.coordinator.CooldownGuardTest" && ./gradlew assembleDirectDebug assemblePlayDebug`
