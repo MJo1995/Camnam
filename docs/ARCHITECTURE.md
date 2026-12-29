@@ -69,6 +69,8 @@ camnam/
         │       │   ├── KeystoreManager.kt
         │       │   ├── VaultCryptoEngine.kt
         │       │   ├── VaultStreamFormat.kt
+        │       │   ├── VaultDataSource.kt # Media3 BaseDataSource for zero-temp-file RAM playback
+        │       │   ├── VideoThumbnailGenerator.kt
         │       │   ├── VaultAuthGate.kt
         │       │   ├── PinHasher.kt
         │       │   ├── EncryptedDataStoreFactory.kt
@@ -99,7 +101,7 @@ camnam/
         │       │   │   └── PowerTriggerEngine.kt
         │       │   ├── alarm/             # Siren audio (USAGE_ALARM) + standalone torch strobe
         │       │   │   └── SirenStrobeEngine.kt
-        │       │   └── timer/             # Safety timer scheduler interface & Play-safe local logic
+        │       │   └── timer/             # Exact Safety Timer scheduler (shared play + direct)
         │       │       └── SafetyTimerEngine.kt
         │       ├── gateway/               # Flavor-agnostic contracts implemented in direct vs play
         │       │   ├── FlavorCapabilities.kt
@@ -115,32 +117,43 @@ camnam/
         │       │   ├── RecordingService.kt
         │       │   ├── AlarmService.kt
         │       │   └── CamNamTileService.kt
-        │       ├── receiver/              # Shared dynamic/static receivers (charger unplug)
+        │       ├── receiver/              # Shared dynamic/static receivers (boot, timer, charger)
+        │       │   ├── BootCompletedReceiver.kt
+        │       │   ├── SafetyTimerAlarmReceiver.kt
         │       │   └── ChargerConnectionReceiver.kt
+        │       ├── widget/                # Shared AppWidgetProvider + RemoteViews
+        │       │   └── QuickRecordWidgetProvider.kt
         │       └── ui/                    # Jetpack Compose screens, navigation, Readiness Shield
         │           ├── MainActivity.kt
         │           ├── theme/
         │           ├── navigation/
-        │           ├── vault/
-        │           ├── record/
-        │           ├── sos/
-        │           ├── timer/
-        │           ├── readiness/
-        │           ├── simulation/
-        │           └── settings/
+        │           ├── onboarding/        # S01, S02, S03
+        │           ├── record/            # S04
+        │           ├── vault/             # S05 + VaultPlayer
+        │           ├── timer/             # S07
+        │           ├── antitheft/         # S08 (shared Charger/Siren + flavor-gated direct sections)
+        │           ├── alarm/             # ChargerAlarmActivity (shared lock-screen dismiss)
+        │           ├── readiness/         # S10
+        │           ├── simulation/        # S11
+        │           └── settings/          # S12
         │
-        ├── direct/                        # PRIMARY FLAVOR: FULL ANTI-THEFT, SMS, CALL, ADMIN
-        │   ├── AndroidManifest.xml        # Adds SMS, Call, Admin, SAW, FSI, Boot, Exact Alarm
+        ├── direct/                        # PRIMARY FLAVOR: FULL ANTI-THEFT, SMS, CALL, LOCATION, ADMIN
+        │   ├── AndroidManifest.xml        # Adds SMS, Call, Location, Admin, SAW, FSI, Shizuku
         │   ├── res/xml/
-        │   │   └── device_admin_policies.xml
+        │   │   ├── device_admin_policies.xml
+        │   │   └── widget_sos_3tap_info.xml
         │   └── java/com/camnam/app/
         │       ├── di/
         │       │   └── FlavorBindingsModule.kt
+        │       ├── ui/
+        │       │   ├── sos/               # S06, SosCountdownScreen, SosActiveScreen (direct only)
+        │       │   └── antitheft/         # S09 BatteryAlertsScreen (direct only)
         │       ├── direct/
         │       │   ├── DirectCapabilities.kt
         │       │   ├── sms/
         │       │   │   ├── SmsEngine.kt
         │       │   │   ├── SmsCommandParser.kt
+        │       │   │   ├── SmsMessageFormatter.kt     # Zero-URL 2-SMS single-segment formatter
         │       │   │   ├── SmsRateLimiter.kt
         │       │   │   ├── SimulationSmsDecorator.kt
         │       │   │   └── SmsCommandReceiver.kt
@@ -149,27 +162,25 @@ camnam/
         │       │   ├── admin/
         │       │   │   ├── CamNamDeviceAdminReceiver.kt
         │       │   │   ├── DirectDeviceAdminGateway.kt
+        │       │   │   ├── IntruderPhotoCapture.kt   # Single-shot silent front Camera2 JPEG
         │       │   │   └── RecoveryLockActivity.kt
         │       │   ├── sim/
-        │       │   │   ├── SimStateReceiver.kt
-        │       │   │   └── DirectSimMonitorGateway.kt
+        │       │   │   └── DirectSimMonitorGateway.kt # SubscriptionManager.OnSubscriptionsChangedListener
         │       │   ├── battery/
-        │       │   │   ├── BatteryAlertReceiver.kt
+        │       │   │   ├── BatteryAlertReceiver.kt    # Two-stage ACTION_BATTERY_LOW gate
         │       │   │   └── DirectBatteryAlertGateway.kt
         │       │   ├── trampoline/
         │       │   │   ├── LockScreenTrampolineActivity.kt
         │       │   │   └── DirectTrampolineLaunchGateway.kt
-        │       │   ├── boot/
-        │       │   │   └── BootCompletedReceiver.kt
-        │       │   ├── timer/
-        │       │   │   └── SafetyTimerAlarmReceiver.kt
         │       │   ├── sos/
         │       │   │   └── SosTrackingService.kt
+        │       │   ├── widget/
+        │       │   │   └── Sos3TapWidgetProvider.kt
         │       │   └── shizuku/
         │       │       └── ShizukuRemoteGpsGateway.kt
         │
         ├── play/                          # CLEAN GOOGLE PLAY FLAVOR (ZERO RESTRICTED PERMS)
-        │   ├── AndroidManifest.xml        # Zero SMS, Call, DeviceAdmin, SAW, or FSI permissions
+        │   ├── AndroidManifest.xml        # Zero SMS, Call, Location, DeviceAdmin, SAW, or FSI perms
         │   └── java/com/camnam/app/
         │       ├── di/
         │       │   └── FlavorBindingsModule.kt
@@ -183,26 +194,27 @@ camnam/
 
 ### 1.2 Clean Flavor Dependency Wiring
 
-`src/main` never imports any class from `com.camnam.app.direct.*` or `com.camnam.app.play.*`. Instead, `src/main` depends exclusively on interfaces in `com.camnam.app.gateway.*`. Both `src/direct` and `src/play` provide a Hilt `@Module` with the identical class name `com.camnam.app.di.FlavorBindingsModule`:
+`src/main` never imports any class from `com.camnam.app.direct.*` or `com.camnam.app.play.*`. Instead, `src/main` depends exclusively on interfaces in `com.camnam.app.gateway.*`. Both `src/direct` and `src/play` provide a Hilt `@Module` with the identical class name `com.camnam.app.di.FlavorBindingsModule` (in Phase 1 `T-02`, `src/direct` temporarily binds clean no-op stubs until Phase 3 engines replace them one-by-one):
 
 | Gateway Interface (`src/main`) | `src/direct` Implementation | `src/play` Implementation |
 | :--- | :--- | :--- |
-| `FlavorCapabilities` | `DirectCapabilities` (all flags `true`) | `PlayCapabilities` (SMS/Call/Admin/SIM/Trampoline/Shizuku = `false`) |
+| `FlavorCapabilities` | `DirectCapabilities` (all flags `true`) | `PlayCapabilities` (SMS/Call/Location/Admin/SIM/Trampoline/PowerTrigger/Shizuku = `false`) |
 | `SmsDispatchGateway` | `SimulationSmsDecorator(SmsEngine)` | `NoOpSmsDispatchGateway` (returns `Result.UnsupportedInFlavor`) |
 | `CallDispatchGateway` | `DirectCallDispatchGateway` (with simulation guard) | `NoOpCallDispatchGateway` (opens `ACTION_DIAL` only if user taps) |
-| `DeviceAdminGateway` | `DirectDeviceAdminGateway` (`DevicePolicyManager`) | `NoOpDeviceAdminGateway` (`isActive = false`, no-op lock) |
-| `SimMonitorGateway` | `DirectSimMonitorGateway` (`SubscriptionManager`) | `NoOpSimMonitorGateway` |
-| `TrampolineLaunchGateway` | `DirectTrampolineLaunchGateway` (`1x1` Activity) | `NoOpTrampolineLaunchGateway` (falls back to high-priority notification) |
-| `BatteryAlertGateway` | `DirectBatteryAlertGateway` (low-battery + safe-charge SMS) | `NoOpBatteryAlertGateway` (local notification only) |
+| `DeviceAdminGateway` | `DirectDeviceAdminGateway` (`DevicePolicyManager`, `launchRecoveryOverlay()`, `captureIntruderPhoto()`) | `NoOpDeviceAdminGateway` (`isActive = false`, no-op lock/overlay/capture) |
+| `SimMonitorGateway` | `DirectSimMonitorGateway` (`startMonitoring(context)` / `stopMonitoring()` via `OnSubscriptionsChangedListener`, `verifyActiveSims()`) | `NoOpSimMonitorGateway` |
+| `TrampolineLaunchGateway` | `DirectTrampolineLaunchGateway` (`1x1` Activity / transient API 35+ overlay) | `NoOpTrampolineLaunchGateway` (falls back to high-priority notification) |
+| `BatteryAlertGateway` | `DirectBatteryAlertGateway` (`register(context)` / `unregister(context)` two-stage `ACTION_BATTERY_LOW` gate + safe-charge SMS) | `NoOpBatteryAlertGateway` (no-op) |
 | `RemoteGpsGateway` | `ShizukuRemoteGpsGateway` (`WRITE_SECURE_SETTINGS`) | `NoOpRemoteGpsGateway` |
 
-UI screens query `FlavorCapabilities` to hide or omit restricted cards (SMS Anti-Theft, SIM Change, Device Admin) completely in `play` builds without dead buttons or broken intents.
+UI screens query `FlavorCapabilities` to hide or omit restricted cards (SMS Anti-Theft, SIM Change, Device Admin, Location checks) completely in `play` builds without dead buttons or broken intents.
 
 ### 1.3 Approved Dependency Stack (Strict Allowlist)
 
-- **UI & Architecture:** `androidx.compose.*` (Material 3), `androidx.navigation:navigation-compose`, `androidx.lifecycle:lifecycle-runtime-compose`, `com.google.dagger:hilt-android`.
+- **UI & Architecture:** `androidx.compose.*` (Material 3), `androidx.navigation:navigation-compose` (Type-Safe `@Serializable` routes), `androidx.lifecycle:lifecycle-runtime-compose`, `androidx.lifecycle:lifecycle-process`, `com.google.dagger:hilt-android` + KSP (`com.google.devtools.ksp`), `org.jetbrains.kotlinx:kotlinx-serialization-json` (for Navigation Compose routes, `vault_index.cnv`, and SIM fingerprint JSON).
 - **Storage & Cryptography:** `androidx.datastore:datastore-preferences`, `com.google.crypto.tink:tink-android` (AEAD for DataStore + `Ed25519Verify` for offline license verification), `androidx.biometric:biometric`.
-- **Media & Playback:** Platform `android.hardware.camera2`, `android.media.MediaRecorder`, `androidx.media3:media3-exoplayer` (offline local `DataSource` only — zero `media3-datasource-okhttp` or `media3-datasource-cronet`).
+- **Media & Playback:** Platform `android.hardware.camera2`, `android.media.MediaRecorder`, `androidx.media3:media3-exoplayer` + `androidx.media3:media3-ui` (offline local `DataSource` only — zero `media3-datasource-okhttp` or `media3-datasource-cronet`).
+- **Widgets & Contacts (Zero Extra Permissions):** Standard `AppWidgetProvider` + `RemoteViews` (zero Glance overhead). Emergency contact selection in `S06` uses a custom `ActivityResultContract` launching `Intent(Intent.ACTION_PICK).apply { type = ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE }` (temporary URI read grant — never `ActivityResultContracts.PickContact()` and never `READ_CONTACTS`).
 - **Direct-Flavor Only:** `dev.rikka.shizuku:api` and `dev.rikka.shizuku:provider` (scoped strictly to `directImplementation`).
 - **Explicitly Forbidden Dependencies:** `com.google.android.gms:play-services-location`, `androidx.security:security-crypto`, `okhttp`, `retrofit`, `ktor-client`, Firebase, Crashlytics, or any analytics SDK.
 
@@ -220,6 +232,11 @@ android {
         applicationId = "com.camnam.app"
         minSdk = 29
         targetSdk = 36
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
     }
 
     flavorDimensions += "distribution"
@@ -293,7 +310,7 @@ android {
 
 ### 1.5 Automated CI `aapt2` Verification Gate
 
-Every PR and release build executes `scripts/verify_apk_invariants.sh` against both `directRelease` and `playRelease` APKs. Any violation fails the CI job with a non-zero exit code:
+Every PR and release build executes `scripts/verify_apk_invariants.sh` against both `direct` and `play` APKs. Note that component-level `android:permission` attributes (`BIND_ACCESSIBILITY_SERVICE`, `BIND_DEVICE_ADMIN`) do **not** appear in `aapt2 dump permissions`, so the script inspects **both** `aapt2 dump permissions` AND `aapt2 dump xmltree`:
 
 ```bash
 #!/usr/bin/env bash
@@ -311,6 +328,7 @@ UNIVERSAL_FORBIDDEN=(
   "android.permission.ACCESS_NETWORK_STATE"
   "android.permission.ACCESS_WIFI_STATE"
   "android.permission.BIND_ACCESSIBILITY_SERVICE"
+  "android.permission.READ_CONTACTS"
 )
 
 for perm in "${UNIVERSAL_FORBIDDEN[@]}"; do
@@ -320,13 +338,19 @@ for perm in "${UNIVERSAL_FORBIDDEN[@]}"; do
   fi
 done
 
+# 1b. Component-level Accessibility check in xmltree (Both Flavors)
+if echo "$MANIFEST" | grep -Eq 'BIND_ACCESSIBILITY_SERVICE|AccessibilityService'; then
+  echo "FAIL: Forbidden Accessibility component/permission detected in $FLAVOR APK manifest"
+  exit 1
+fi
+
 # 2. Verify android:allowBackup="false"
 if ! echo "$MANIFEST" | grep -q 'allowBackup(0x01010280)=(type 0x12)0x0'; then
   echo "FAIL: android:allowBackup must be explicitly false in $FLAVOR APK"
   exit 1
 fi
 
-# 3. Play-Flavor Restricted Permission Gate
+# 3. Play-Flavor Restricted Permission & Component Gate (14 permissions + xmltree Device Admin)
 if [[ "$FLAVOR" == "play" ]]; then
   PLAY_FORBIDDEN=(
     "android.permission.SEND_SMS"
@@ -337,6 +361,12 @@ if [[ "$FLAVOR" == "play" ]]; then
     "android.permission.BIND_DEVICE_ADMIN"
     "android.permission.SYSTEM_ALERT_WINDOW"
     "android.permission.USE_FULL_SCREEN_INTENT"
+    "android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"
+    "android.permission.WRITE_SECURE_SETTINGS"
+    "android.permission.ACCESS_BACKGROUND_LOCATION"
+    "android.permission.ACCESS_FINE_LOCATION"
+    "android.permission.ACCESS_COARSE_LOCATION"
+    "moe.shizuku.manager.permission.API_V23"
   )
   for perm in "${PLAY_FORBIDDEN[@]}"; do
     if echo "$PERMS" | grep -q "$perm"; then
@@ -344,6 +374,10 @@ if [[ "$FLAVOR" == "play" ]]; then
       exit 1
     fi
   done
+  if echo "$MANIFEST" | grep -q 'BIND_DEVICE_ADMIN'; then
+    echo "FAIL: DeviceAdmin component/permission leaked into play APK manifest"
+    exit 1
+  fi
 fi
 
 echo "PASS: All aapt2 security and flavor invariants verified for $FLAVOR ($APK_PATH)"
@@ -357,41 +391,81 @@ echo "PASS: All aapt2 security and flavor invariants verified for $FLAVOR ($APK_
 
 `SafetyCoordinator` is a `@Singleton` state machine injected across all services, receivers, and ViewModels. It serializes all state transitions through a single `Mutex` on a dedicated single-threaded dispatcher (`Dispatchers.Default.limitedParallelism(1)`) to eliminate hardware races across Camera, Microphone, Torch, and Audio output.
 
-#### State & Event Contracts
+#### State & Event Contracts (Canonical Source: `docs/STATE_AND_INTERACTIONS.md §1`)
 
 ```kotlin
 enum class ModePriority(val rank: Int) {
     P1_WIPE_OR_SAFE_STOP(1),
-    P2_SOS_ACTIVE(2),
-    P3_ANTI_THEFT_ACTIVE(3),
+    P2_SOS(2),
+    P3_ANTI_THEFT(3),
     P4_STEALTH_RECORD(4),
-    P5_STANDALONE_PROTECTION(5),
+    P5_STANDALONE(5),
     IDLE(99)
 }
 
 sealed interface SafetyState {
     val priority: ModePriority
+    val requiredLeases: Set<HardwareLease>
 
-    data object Idle : SafetyState { override val priority = ModePriority.IDLE }
-    data class StealthRecording(val sessionId: String, val startedAtElapsedMs: Long, val audioEnabled: Boolean) : SafetyState {
-        override val priority = ModePriority.P4_STEALTH_RECORD
-    }
-    data class SosActive(val sessionId: String, val startedAtElapsedMs: Long, val trackingActive: Boolean) : SafetyState {
-        override val priority = ModePriority.P2_SOS_ACTIVE
-    }
-    data class AntiTheftAlarmFlash(val senderNumber: String?, val subId: Int?) : SafetyState {
-        override val priority = ModePriority.P3_ANTI_THEFT_ACTIVE
-    }
-    data class AntiTheftLockMessage(val recoveryContact: String) : SafetyState {
-        override val priority = ModePriority.P3_ANTI_THEFT_ACTIVE
-    }
-    data class AntiTheftCallbackCall(val senderNumber: String) : SafetyState {
-        override val priority = ModePriority.P3_ANTI_THEFT_ACTIVE
-    }
-    data class StandaloneProtection(val kind: StandaloneKind) : SafetyState {
-        override val priority = ModePriority.P5_STANDALONE_PROTECTION
-    }
-    data object WipingVault : SafetyState { override val priority = ModePriority.P1_WIPE_OR_SAFE_STOP }
+    data object Idle : SafetyState
+    data class FlushingMedia(
+        val sessionId: String,
+        val reason: FlushReason,
+        val discardStaging: Boolean,
+        val postFlushAction: PostFlushAction,
+        val previousLeases: Set<HardwareLease>
+    ) : SafetyState
+    data class StealthRecord(
+        val sessionId: String,
+        val startedAtElapsedMs: Long,
+        val lensFacing: CameraLens,
+        val audioEnabled: Boolean,
+        val torchEnabled: Boolean,
+        val source: TriggerSource
+    ) : SafetyState
+    data class SosCountdown(
+        val sessionId: String,
+        val remainingSeconds: Int,
+        val totalSeconds: Int,
+        val source: TriggerSource
+    ) : SafetyState
+    data class SosActive(
+        val sessionId: String,
+        val startedAtElapsedMs: Long,
+        val source: TriggerSource,
+        val autoCallPlaced: Boolean,
+        val notifiedContactsCount: Int
+    ) : SafetyState
+    data class SafetyTimerAlarm(
+        val startedAtElapsedMs: Long,
+        val dndOverridden: Boolean
+    ) : SafetyState // P2 Play-flavor local escalation (max-volume alarm + manual share prompt)
+    data class AntiTheftAlarmFlash(
+        val senderNumber: String,
+        val subscriptionId: Int,
+        val startedAtElapsedMs: Long,
+        val dndOverridden: Boolean
+    ) : SafetyState
+    data class AntiTheftLockMessage(
+        val senderNumber: String,
+        val subscriptionId: Int,
+        val recoveryContact: String,
+        val screenLocked: Boolean
+    ) : SafetyState
+    data class AntiTheftCallbackCall(
+        val senderNumber: String,
+        val subscriptionId: Int,
+        val startedAtElapsedMs: Long
+    ) : SafetyState
+    data class ChargerAlarm(val triggeredAtElapsedMs: Long, val dndOverridden: Boolean) : SafetyState
+    data class ManualSiren(val startedAtElapsedMs: Long, val torchEnabled: Boolean, val dndOverridden: Boolean) : SafetyState
+    data class IntruderCapture(val failedAttemptCount: Int, val startedAtElapsedMs: Long) : SafetyState
+    data class RemoteWipe(
+        val senderNumber: String,
+        val subscriptionId: Int,
+        val simulatedOnly: Boolean,
+        val startedAtElapsedMs: Long
+    ) : SafetyState
 }
 ```
 
@@ -399,23 +473,23 @@ sealed interface SafetyState {
 
 | Priority | Active Mode | Hardware Leased | Preemption Behavior |
 | :--- | :--- | :--- | :--- |
-| **P1** | `REMOTE_WIPE` / `SAFE_STOP` | None (Teardown all) | Immediately preempts P2–P5. Awaits `RecordingEngine.stopAndFinalizeAtomic()` if P4 was active, stops siren/torch/tracking, executes wipe or sends reassurance SMS, transitions to `Idle`, restores Recents visibility. |
-| **P2** | `SOS_ACTIVE` / Timer Escalation | Audio Output / Call Mic (after flush) | Preempts P3, P4, P5. First flushes & closes `RecordingEngine` (`NonCancellable + Dispatchers.IO`) so microphone is released cleanly, hides all tasks from Recents, dispatches SOS SMS + `LocationEngine` tracking, then places automated call to Contact #1. |
-| **P3** | `ALARM_FLASH`, `LOCK_MESSAGE`, `CALLBACK_CALL` | Alarm Stream + `setTorchMode` OR Call Mic | Preempts P4, P5, and sibling P3 modes. Flushes `RecordingEngine` first so `CameraManager.setTorchMode()` never collides with an open Camera2 session. `CALLBACK_CALL` immediately silences `ALARM_FLASH` so surroundings are audible. |
-| **P4** | `STEALTH_RECORD` | Camera2, Microphone (if enabled), Camera2 Torch | Preempts P5. Hides all app tasks from Recents (`appTasks.forEach { it.setExcludeFromRecents(true) }`). Releases all leases via atomic flush on preemption, battery `<= 3%`, or low storage. |
-| **P5** | Charger Alarm, Manual Siren/Flash, Intruder Photo | Alarm Stream / Torch / Front Camera | Runs **only** when state is `Idle`. If 3rd failed unlock occurs during `STEALTH_RECORD`, skips front-camera capture and dispatches location SMS via parallel telemetry. |
+| **P1** | `RemoteWipe` / `SAFE_STOP` | None (Teardown all) | Immediately preempts P2–P5. Routes active P4 through `FlushingMedia` (`discardStaging = true` for wipe, `false` for safe stop), stops siren/torch/tracking, executes wipe or sends reassurance SMS, transitions to `Idle`, restores Recents visibility. |
+| **P2** | `SosCountdown` / `SosActive` (`direct`) or `SafetyTimerAlarm` (`play`) | Call Mic (`direct`) / Alarm Stream (`play`) after flush | Preempts P3, P4, P5. First flushes & closes `RecordingEngine` via `FlushingMedia` (`NonCancellable + Dispatchers.IO`) so microphone is released cleanly, hides all tasks from Recents (`SosActive`), dispatches SOS SMS + `LocationEngine` tracking, then places automated call to Contact #1 (or sounds local alarm + manual share prompt in `play`). |
+| **P3** | `AntiTheftAlarmFlash`, `AntiTheftLockMessage`, `AntiTheftCallbackCall` | Alarm Stream + `setTorchMode` OR Call Mic | Preempts P4, P5, and sibling P3 modes. Flushes `RecordingEngine` first so `CameraManager.setTorchMode()` never collides with an open Camera2 session. `AntiTheftCallbackCall` immediately silences `AntiTheftAlarmFlash` (+ 200ms audio settle) so surroundings are audible. |
+| **P4** | `StealthRecord` | Camera2, Microphone (if enabled), Camera2 Torch | Preempts P5. Hides all app tasks from Recents (`appTasks.forEach { it.setExcludeFromRecents(true) }`). Releases all leases via atomic `FlushingMedia` on preemption, battery `<= 3%`, or low storage. |
+| **P5** | `ChargerAlarm`, `ManualSiren`, `IntruderCapture` | Alarm Stream / Torch / Front Camera | Runs **only** when state is `Idle`. If 3rd failed unlock occurs during `StealthRecord`, skips front-camera capture and dispatches location SMS via parallel telemetry. |
 
-**Allowed Parallel Telemetry:** `LocationEngine.acquireFix()` and `SmsDispatchGateway.sendSms()` do **not** require a `HardwareLease` and may run concurrently alongside `STEALTH_RECORD`, `ALARM_FLASH`, or `LOCK_MESSAGE`.
+**Allowed Parallel Telemetry:** `LocationEngine.acquireBestFix()` and `SmsDispatchGateway.sendSms()` do **not** require a `HardwareLease` and may run concurrently alongside `StealthRecord`, `AntiTheftAlarmFlash`, or `AntiTheftLockMessage`.
 
 **Dynamic Recents Visibility (`RecentsVisibilityController`):** Triggered inside `SafetyCoordinator` on every state transition:
-- Entering `StealthRecording` or `SosActive`: `activityManager.appTasks.forEach { it.setExcludeFromRecents(true) }`.
-- Returning to `Idle`: `activityManager.appTasks.forEach { it.setExcludeFromRecents(false) }`.
+- Entering `StealthRecord` or `SosActive` (preserved across `StealthRecord -> FlushingMedia -> Sos*`): `activityManager.appTasks.forEach { it.setExcludeFromRecents(true) }`.
+- Returning to `Idle` and on cold process start: `activityManager.appTasks.forEach { it.setExcludeFromRecents(false) }`.
 
 ---
 
 ### 2.2 `LocationEngine` — Unified High-Accuracy Offline Location
 
-`LocationEngine` is the sole location provider for SOS, SMS locate/track, intruder alert, SIM change, and low-battery alerts. It uses **only** platform `android.location.LocationManager` and `android.telephony.TelephonyManager` (zero `play-services-location`, zero `INTERNET`).
+`LocationEngine` is the sole location provider for SOS, SMS locate/track, intruder alert, SIM change, and low-battery alerts (`direct` flavor; in `play`, location permissions are stripped and `LocationEngine` returns `Unavailable` cleanly if ever queried). It uses **only** platform `android.location.LocationManager` and `android.telephony.TelephonyManager` (zero `play-services-location`, zero `INTERNET`).
 
 #### Acquisition Pipeline & Quality Scoring
 
@@ -444,7 +518,7 @@ sealed interface LocationOutcome {
 ```
 
 1. **Parallel Provider Race (`LocationCompat`):**
-   - **API 31–36:** Concurrently registers listeners on `LocationManager.FUSED_PROVIDER` and `LocationManager.GPS_PROVIDER` (whichever are enabled).
+   - **API 31–36:** Concurrently registers listeners on `LocationManager.FUSED_PROVIDER` and `LocationManager.GPS_PROVIDER` (whichever are enabled; degrades cleanly to `GPS_PROVIDER` on non-GMS AOSP devices).
    - **API 29–30:** Concurrently registers listeners on `LocationManager.GPS_PROVIDER` and `LocationManager.NETWORK_PROVIDER` (whichever are enabled).
    - Listeners execute on a dedicated `HandlerThread` (`camnam-loc`) bridged into a `callbackFlow` with guaranteed `removeUpdates()` in `awaitClose`.
 2. **Bounded 12–15s Best-Fix Window:**
@@ -459,7 +533,7 @@ sealed interface LocationOutcome {
    - **Fallback 3 (Raw Cell Tower Snapshot):** Call `TelephonyManager.requestCellInfoUpdate()` (API 29+) with a `2_000ms` timeout (falling back to `getAllCellInfo()`) and extract the registered serving cell (`isRegistered == true`) across `CellInfoNr`, `CellInfoLte`, `CellInfoWcdma`, and `CellInfoGsm` (`MCC`, `MNC`, `LAC/TAC`, `CellID`).
 5. **Battery Invariant Enforcement:**
    - Single-shot calls (`acquireBestFix()`) always unregister listeners in `finally`.
-   - Active tracking sessions (`SosTrackingService` / SMS Track, max 2 hours) schedule spaced single-shot acquisitions (e.g., every 2–5 minutes) rather than holding a continuous high-frequency GPS stream.
+   - Active tracking sessions (`SosTrackingService` / SMS Track, max 2 hours) schedule spaced single-shot acquisitions (configurable `5 / 10 / 15` minutes) rather than holding a continuous high-frequency GPS stream.
 
 ---
 
@@ -472,16 +546,17 @@ sealed interface LocationOutcome {
   - Queries `StreamConfigurationMap` + `EncoderProfiles` (API 31+) / `CamcorderProfile` (API 29–30) to clamp the user's requested resolution (720p / 1080p / 4K) to a hardware-supported size and frame rate.
   - Configures `MediaRecorder` (`MediaRecorder(context)` on API 31+, `MediaRecorder()` on API 29–30) with `H264` / `HEVC` video encoder, optional `AAC` audio encoder, and binds `mediaRecorder.surface` to a `TEMPLATE_RECORD` `CaptureRequest.Builder`.
   - **In-Session Torch:** Toggles flashlight exclusively via `CaptureRequest.FLASH_MODE_TORCH` on the active `CameraCaptureSession` (never `CameraManager.setTorchMode`, which fails while the camera is open).
-- **Chunked Segmentation (2–5 Minute Chunks):**
+- **Chunked Segmentation (2–5 Minute Chunks) & Encrypted Thumbnails:**
   - Each chunk writes to a private staging file `filesDir/vault/staging/<sessionId>_<seq>.mp4.tmp`.
-  - At the configured chunk duration (`maxDurationMs = 120_000..300_000ms`), `MediaRecorder.setNextOutputFile()` rolls seamlessly into the next staging file. The completed staging chunk is immediately handed to `VaultCryptoEngine.encryptStagingChunk()` on `Dispatchers.IO`, generating `<uuid>.cnv` in `filesDir/vault/media/` and deleting the staging file.
-- **Atomic `moov` Finalization:**
-  - On stop, preemption, battery `<= 3%`, or low storage (`< 250 MB` free via `StatFs` checked at chunk boundaries and every 30s), `stopAndFinalizeAtomic()` runs inside `withContext(NonCancellable + Dispatchers.IO)`:
+  - At the configured chunk duration (`maxDurationMs = 120_000..300_000ms`), `MediaRecorder.setNextOutputFile()` rolls seamlessly into the next staging file. Before deleting the staging chunk, `VideoThumbnailGenerator` extracts a single JPEG frame via `MediaMetadataRetriever` and encrypts it to `filesDir/vault/thumbs/<uuid>.thumb.cnv`, while `VaultCryptoEngine.encryptStagingChunk()` streams the MP4 into `filesDir/vault/media/<uuid>.cnv` and updates `vault_index.cnv`.
+- **Atomic `moov` Finalization & Recording-Scoped Battery Guard:**
+  - `StorageBatteryGuard` dynamically registers `ACTION_BATTERY_CHANGED` **strictly while `StealthRecord` is active** (unregistered in `finally`) to catch the `<= 3%` emergency cutoff, and checks `< 250 MB` free storage via `StatFs` at chunk boundaries and every 30s.
+  - On stop, preemption, battery `<= 3%`, or low storage, `stopAndFinalizeAtomic()` runs inside `withContext(NonCancellable + Dispatchers.IO)`:
     1. Holds the active recording `PARTIAL_WAKE_LOCK` (`camnam:recording_flush`, capped timeout `60_000ms`).
     2. Stops `CameraCaptureSession.stopRepeating()` and `abortCaptures()`.
     3. Calls `mediaRecorder.stop()` (flushing the MP4 `moov` atom) and `mediaRecorder.release()`.
-    4. Closes `CameraDevice`.
-    5. Streams-encrypts the final staging chunk into `filesDir/vault/media/` and deletes the staging file.
+    4. Closes `CameraDevice` and waits up to `1_000ms` for `onClosed()`.
+    5. Generates encrypted thumbnail + streams-encrypts the final staging chunk into `filesDir/vault/media/` (unless `discardStaging == true`) and deletes the staging file.
     6. Releases the `PARTIAL_WAKE_LOCK` in `finally`.
 - **Zero-Polling Notification:**
   - `RecordingService` builds a single ongoing notification with `.setUsesChronometer(true).setWhen(System.currentTimeMillis()).setOnlyAlertOnce(true)` and neutral user-configured title/icon. Zero 1-second `notify()` or `file.length()` polling loops exist anywhere in the codebase.
@@ -511,8 +586,8 @@ To support multi-gigabyte 4K videos in `O(1)` heap memory **and** seekable local
 - **Vault Access Gate (`VaultAuthGate`):**
   - Guards vault gallery listing, video playback, authenticated SAF export, and manual deletion.
   - Primary factor: `BiometricPrompt` with `Authenticators.BIOMETRIC_STRONG or Authenticators.BIOMETRIC_WEAK`.
-  - Fallback factor: In-app PIN (6–8 digits) hashed via `PBKDF2WithHmacSHA256` (`210_000` iterations, 16-byte random salt) stored in encrypted DataStore and compared in constant time (`MessageDigest.isEqual`).
-  - Session unlock expires automatically when the app moves to background (`ProcessLifecycleOwner` `ON_STOP`) or after 2 minutes of inactivity.
+  - Fallback factor: In-app **6-digit PIN** hashed via `PBKDF2WithHmacSHA256` (`210_000` iterations, 16-byte random salt) stored in encrypted DataStore and compared in constant time (`MessageDigest.isEqual`).
+  - Session unlock expires automatically when the app moves to background (`ProcessLifecycleOwner` `ON_STOP`) **or** after 2 minutes of inactivity.
 
 ---
 
@@ -530,12 +605,18 @@ To support multi-gigabyte 4K videos in `O(1)` heap memory **and** seekable local
     - API 31–36: `context.getSystemService(SmsManager::class.java).createForSubscriptionId(subId)`
     - API 29–30: `SmsManager.getSmsManagerForSubscriptionId(subId)`
   - Falls back to default SMS subscription if `subId == INVALID_SUBSCRIPTION_ID`.
+- **Zero-URL 2-SMS Single-Segment Protocol (`SmsMessageFormatter`):**
+  - Pure-Kotlin formatter ensuring outbound location-bearing alerts (SOS, Low-Battery, Intruder, SIM Change, `LOCATE`/`TRACK`) NEVER include `http://` or `https://` links (which carrier anti-smishing firewalls and Google Messages' offline spam filter routinely block or quarantine, especially from an unrecognized SIM during SIM Change).
+  - Splits every location-bearing dispatch into **2 single-segment SMS** spaced by `1_500ms` per recipient:
+    - **SMS #1 (Alert Body):** Strictly `<= 150` pure GSM-7 characters in English (sanitizing any non-GSM characters such as `±` or curly quotes that silently force 70-char UCS-2 multipart encoding) OR `<= 70` UCS-2 characters in Arabic. Contains event type, battery %, and status — zero URLs.
+    - **SMS #2 (Location Payload):** Single-segment copy-pasteable raw coordinates `30.044420, 31.235712 (Acc 12m)` (GPS/Fused/Last-Known) or Cell Tower fallback `CELL LTE MCC:602 MNC:01 LAC:1234 CID:56789` — zero URLs.
+  - Non-location replies (`STATUS`, `LOCK`, `WIPE`, `STOP`, Safe-Charging Reassurance) send a single zero-URL segment (`<= 150` GSM-7 EN / `<= 70` UCS-2 AR).
 - **Outbound Burst Rate-Limiter (`SmsRateLimiter`):**
-  - Token-bucket guard: maximum `6` outbound SMS segments per `60_000ms` rolling window across all triggers, plus `1_500ms` minimum spacing between consecutive sends to the same recipient. Multipart messages are split via `smsManager.divideMessage()`.
+  - Token-bucket guard: maximum `6` outbound SMS segments per `60_000ms` rolling window across all triggers, plus `1_500ms` minimum spacing between consecutive sends to the same recipient. Because every SMS #1 and SMS #2 is strictly single-segment, dispatching to all 3 emergency contacts consumes exactly `3 × 2 = 6` segments (matching the `6/60s` cap and remaining well below Android's 30 SMS / 30 min OS throttle). `smsManager.divideMessage()` remains a defensive safety net only.
 - **Safe Simulation Mode (`SimulationSmsDecorator`):**
   - Wraps both `SmsEngine` and `DirectCallDispatchGateway`.
   - Before any `SmsManager.sendTextMessage` or `TelecomManager.placeCall` / `ACTION_CALL` executes, checks `configRepo.isSafeSimulationModeEnabled()`.
-  - When enabled, strictly short-circuits the platform telephony call, appends a timestamped entry (`[SIMULATED SMS -> +201... (SIM 1)]: <body >` or `[SIMULATED CALL -> Contact #1]`) to `SimulationLogStore`, and returns `DispatchResult.Simulated`.
+  - When enabled, strictly short-circuits the platform telephony call, appends a timestamped entry (`[SIMULATED SMS -> +201... (SIM 1)]: <body>` or `[SIMULATED CALL -> Contact #1]`) to `SimulationLogStore`, and returns `DispatchResult.Simulated`.
 
 ---
 
@@ -578,12 +659,12 @@ class PowerTriggerEngine(
 - **Deterministic Device Code:**
   - `rawId = Settings.Secure.getString(contentResolver, Settings.Secure.ANDROID_ID)`
   - `digest = SHA-256("CAMNAM_DEV_V1:" + packageName + ":" + rawId)`
-  - First 10 bytes encoded in Crockford Base32 (`XXXX-XXXX-XXXX-XXXX`), displayed to the user for offline activation.
+  - First 10 bytes (80 bits) encoded in Crockford Base32 (`XXXX-XXXX-XXXX-XXXX`, 16 chars, no prefix), displayed to the user for offline activation.
 - **Activation Payload Format:**
   - `payload = "CAMNAM_LIC_V1|" + deviceCode + "|" + tierCode` (UTF-8 bytes).
   - Publisher signs `payload` offline with an Ed25519 private key producing a 64-byte signature, Base32/Base64Url-encoded into the activation code.
 - **Local Verification:**
-  - Embedded 32-byte Ed25519 public key constant inside `LicenseEngine`.
+  - Embedded 32-byte Ed25519 public key constant inside `LicenseEngine` (initialized with a replaceable development public key for testing, swapped with the production public key prior to release signing).
   - `Ed25519Verify(PUBLIC_KEY_BYTES).verify(signatureBytes, payloadBytes)` validates the signature locally. On success, the verified license token is stored in Tink-encrypted DataStore.
 
 ---
@@ -595,24 +676,29 @@ class PowerTriggerEngine(
 | Component | Flavor | Type / `foregroundServiceType` | `exported` | Permission Guard / Launch Mechanism | Lifecycle & Role |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | `MainActivity` | `main` | Activity (`singleTask`) | `true` | `MAIN` / `LAUNCHER` + Pinned Shortcuts | Compose UI host; excluded from Recents dynamically only during Recording/SOS. |
-| `WatchdogService` | `main` | Service (`specialUse`) | `false` | `FOREGROUND_SERVICE_SPECIAL_USE`; started by `MainActivity` or `BootCompletedReceiver` | `START_STICKY`, `stopWithTask="false"`. Dynamically registers `ACTION_SCREEN_ON/OFF` and `ACTION_POWER_DISCONNECTED`. Zero polling, zero idle WakeLock. |
-| `RecordingService` | `main` | Service (`camera\|microphone`) | `false` | Started by `SafetyCoordinator` (direct from UI/Tile or via `LockScreenTrampolineActivity`) | Calls `ServiceCompat.startForeground` with `CAMERA \| MICROPHONE` (or `CAMERA` only if audio disabled). Owns `RecordingEngine` + chronometer notification. |
-| `AlarmService` | `main` | Service (`mediaPlayback`) | `false` | Started by `SafetyCoordinator` on Charger Unplug, Manual Siren, or SMS `ALARM` | Plays `USAGE_ALARM` siren (DND override if granted) + `CameraManager.setTorchMode` strobe. |
-| `SosTrackingService` | `direct` | Service (`location`) | `false` | Started by `SafetyCoordinator` (via Trampoline if screen locked) | Runs spaced `LocationEngine` fixes up to 2 hours, dispatches periodic SOS/Track SMS, stops on `SAFE_STOP` or `STOP`. |
+| `WatchdogService` | `main` | Service (`specialUse`) | `false` | `FOREGROUND_SERVICE_SPECIAL_USE`; started by `MainActivity` or `BootCompletedReceiver` | `START_STICKY`, `stopWithTask="false"`. Dynamically registers `ChargerConnectionReceiver`; when `FlavorCapabilities` permits (`direct`), registers `ACTION_SCREEN_ON/OFF`, `BatteryAlertGateway` (two-stage `ACTION_BATTERY_LOW`), and `SimMonitorGateway` (`OnSubscriptionsChangedListener`). Also hosts `SirenStrobeEngine` fallback if `AlarmService` hits API 31+ BG FGS restrictions. Zero polling, zero idle WakeLock. |
+| `RecordingService` | `main` | Service (`camera\|microphone`) | `false` | Started by `SafetyCoordinator` (direct from UI/Tile/Widget or via `LockScreenTrampolineActivity`) | Calls `ServiceCompat.startForeground` with `CAMERA \| MICROPHONE` (or `CAMERA` only if audio disabled). Owns `RecordingEngine` + chronometer notification. |
+| `AlarmService` | `main` | Service (`mediaPlayback`) | `false` | Started by `SafetyCoordinator` on Manual Siren, Safety Timer (`play`), Charger Unplug, or SMS `ALARM` | Plays `USAGE_ALARM` siren (DND override if granted) + `CameraManager.setTorchMode` strobe. If background start throws `ForegroundServiceStartNotAllowedException` (e.g., `play` on `ACTION_POWER_DISCONNECTED`), `SafetyCoordinator` falls back cleanly to playing `SirenStrobeEngine` inside already-running `WatchdogService`. |
+| `ChargerAlarmActivity` | `main` | Activity (Lock-Screen Dismiss) | `false` | `direct`: Full-Screen Intent (`USE_FULL_SCREEN_INTENT`); `play`: High-Priority Notification tap | `showWhenLocked="true"`, `turnScreenOn="true"`, `FLAG_SECURE`, `excludeFromRecents="true"`. Requires Biometric/PIN (`UiDismissChargerAlarmAuthenticated`) to silence `ChargerAlarm`. |
+| `SosTrackingService` | `direct` | Service (`location`) | `false` | Started by `SafetyCoordinator` (via Trampoline/overlay if screen locked; holds `ACCESS_BACKGROUND_LOCATION`) | Runs spaced `LocationEngine` fixes (`5/10/15 min`) up to 2 hours, dispatches periodic SOS/Track SMS, stops on `SAFE_STOP` or `STOP`. |
 | `CamNamTileService` | `main` | `TileService` | `true` | `android.permission.BIND_QUICK_SETTINGS_TILE` | Toggles Quick Stealth Recording; uses `TileCompat.startActivityAndCollapse()` (`PendingIntent` on API 34+). |
-| `LockScreenTrampolineActivity` | `direct` | Activity (`1x1` transparent) | `false` | Launched internally from `WatchdogService` / `SmsCommandReceiver` when `SYSTEM_ALERT_WINDOW` is granted | Isolated invisible trampoline promoting `RecordingService` (`camera`) or `SosTrackingService` (`location`) legally on Android 14–16 from locked screen. |
-| `RecoveryLockActivity` | `direct` | Activity (Full-Screen Intent) | `false` | Launched via `USE_FULL_SCREEN_INTENT` notification on SMS `LOCK` command | `showWhenLocked="true"`, `turnScreenOn="true"`, displays owner's recovery contact number over lock screen. |
+| `QuickRecordWidgetProvider` | `main` | `AppWidgetProvider` | `true` | `APPWIDGET_UPDATE` (`RemoteViews`) | Neutral 1x1/2x1 home widget toggling `WidgetQuickRecordToggle`. |
+| `Sos3TapWidgetProvider` | `direct` | `AppWidgetProvider` | `true` | `APPWIDGET_UPDATE` (`RemoteViews`) | 2x1 3-tap progress-dot widget (`2000ms` reset window) dispatching `WidgetSos3TapTriggered`. |
+| `BootCompletedReceiver` | `main` | BroadcastReceiver | `true` | `BOOT_COMPLETED`, `MY_PACKAGE_REPLACED` (`directBootAware="false"`) | Starts `WatchdogService` (`specialUse` only, catching `ForegroundServiceStartNotAllowedException`), triggers `ProcessRestartReconcile` (re-arming `SafetyTimer`, recovering `vault/staging/`), and invokes `SimMonitorGateway.verifyActiveSims()` (`direct` only). |
+| `SafetyTimerAlarmReceiver` | `main` | BroadcastReceiver | `false` | Fired by `AlarmManager` exact alarm `PendingIntent` | Alerts user on main timer expiry; escalates on grace expiry to P2 `SosActive` (`direct`) or P2 `SafetyTimerAlarm` (`play`). |
+| `LockScreenTrampolineActivity` | `direct` | Activity (`1x1` transparent) | `false` | Launched internally from `WatchdogService` / `SmsCommandReceiver` when `SYSTEM_ALERT_WINDOW` is granted | Isolated invisible trampoline promoting `RecordingService` (`camera\|microphone`) or `SosTrackingService` (`location`) legally on Android 14–16 from locked screen. |
+| `RecoveryLockActivity` | `direct` | Activity (Full-Screen Intent) | `false` | Launched via `USE_FULL_SCREEN_INTENT` notification on SMS `LOCK` command | `showWhenLocked="true"`, `turnScreenOn="true"`, `FLAG_SECURE`, displays owner's recovery contact number over lock screen. |
 | `SmsCommandReceiver` | `direct` | BroadcastReceiver | `true` | `android.permission.BROADCAST_SMS` (`SMS_RECEIVED`) | Uses `goAsync()`, parses/authenticates SMS via `SmsCommandParser`, forwards command + `subscriptionId` to `SafetyCoordinator`. |
 | `CamNamDeviceAdminReceiver` | `direct` | `DeviceAdminReceiver` | `true` | `android.permission.BIND_DEVICE_ADMIN` | Counts `onPasswordFailed` (triggers Intruder Alert on 3rd consecutive failure; resets on `onPasswordSucceeded`); backs `lockNow()` and uninstall hardening. |
-| `SimStateReceiver` | `direct` | BroadcastReceiver | `true` | System `ACTION_SIM_STATE_CHANGED` | Compares active SIM fingerprints (`SubscriptionManager`) against stored known SIMs; dispatches location SMS on unrecognized SIM. |
-| `BootCompletedReceiver` | `direct` | BroadcastReceiver | `true` | `BOOT_COMPLETED`, `LOCKED_BOOT_COMPLETED`, `MY_PACKAGE_REPLACED` | Restarts `WatchdogService` (`specialUse` only), re-arms pending `SafetyTimer` alarms, triggers post-boot SIM check. Catches `ForegroundServiceStartNotAllowedException`. |
-| `SafetyTimerAlarmReceiver` | `direct` | BroadcastReceiver | `false` | Fired by `AlarmManager` exact alarm `PendingIntent` | Alerts user on main timer expiry; escalates to P2 `SOS_ACTIVE` when grace period expires without `SAFE_STOP`. |
-| `BatteryAlertReceiver` | `direct` | BroadcastReceiver | `false` | Dynamically registered in `WatchdogService` (`ACTION_BATTERY_LOW` / `ACTION_BATTERY_CHANGED` / `ACTION_POWER_CONNECTED`) | Triggers single low-battery distress SMS at threshold (5–10%) and single safe-charging reassurance SMS on subsequent power connect. |
-| `ChargerConnectionReceiver` | `main` | BroadcastReceiver | `false` | Dynamically registered in `WatchdogService` (`ACTION_POWER_DISCONNECTED`) | Triggers P5 Charger Unplug Alarm when user has armed Charger Protection mode. |
+| `DirectSimMonitorGateway` | `direct` | Runtime Listener (No static receiver) | N/A | `SubscriptionManager.addOnSubscriptionsChangedListener` inside `WatchdogService` (`READ_PHONE_STATE`) + post-boot check | Avoids blocked Android 8+ static `SIM_STATE_CHANGED` broadcast; compares active SIM fingerprints against stored known SIMs and dispatches location SMS on unrecognized SIM. |
+| `BatteryAlertReceiver` | `direct` | BroadcastReceiver (Dynamic, Two-Stage) | `false` | Dynamically registered in `WatchdogService` via `BatteryAlertGateway`: `ACTION_BATTERY_LOW`, `ACTION_BATTERY_OKAY`, `ACTION_POWER_CONNECTED` in `IDLE`; if threshold is `15%`, fires immediately on `ACTION_BATTERY_LOW`; for `5–14%`, attaches `ACTION_BATTERY_CHANGED` **only** while battery `<= 15%` until user threshold or recharge | Zero idle CPU wakeups from 100%–16%; triggers Zero-URL 2-SMS low-battery distress alert at user threshold (`5–15%`) and single safe-charging reassurance SMS on subsequent power connect. |
+| `ChargerConnectionReceiver` | `main` | BroadcastReceiver (Dynamic) | `false` | Dynamically registered in `WatchdogService` (`ACTION_POWER_DISCONNECTED`) | Triggers P5 Charger Unplug Alarm when user has armed Charger Protection mode. |
 
 ### 3.2 Android 14–16 Isolated `1x1` Lock-Screen Trampoline Flow
 
-On Android 14–16 (API 34–36), starting a `camera`, `microphone`, or `location` Foreground Service from a background service or BroadcastReceiver while the screen is locked throws `ForegroundServiceStartNotAllowedException` or `SecurityException` (and on Android 15+, holding `SYSTEM_ALERT_WINDOW` alone no longer exempts background FGS starts without a visible foreground Activity or overlay).
+On Android 14–16 (API 34–36), two distinct OS restrictions apply to background Foreground Service starts:
+1. **Background Start Exemption (API 35+):** Holding `SYSTEM_ALERT_WINDOW` alone no longer exempts background FGS starts unless the app either displays a **visible `TYPE_APPLICATION_OVERLAY` window** OR launches a **visible Activity** (which `SYSTEM_ALERT_WINDOW` still legally allows from the background).
+2. **`while-in-use` Permission Check (API 34–36):** Starting a `camera` or `microphone` FGS from the background throws `SecurityException` unless the app has a **visible Activity** (or widget/notification tap exemption). A `location` FGS (`SosTrackingService`) may start from the background when `ACCESS_BACKGROUND_LOCATION` is granted and a background-start exemption is satisfied (e.g., visible Activity, visible `TYPE_APPLICATION_OVERLAY`, exact alarm, or battery optimization exemption).
 
 CamNam solves this cleanly in `src/direct` when `Settings.canDrawOverlays(context)` (`SYSTEM_ALERT_WINDOW`) is granted:
 
@@ -637,19 +723,20 @@ CamNam solves this cleanly in `src/direct` when `Settings.canDrawOverlays(contex
      }
      ```
 4. **Foreground Handoff & Immediate Teardown:**
-   - Inside `onResume()`, while the app process is legally in `TOP` / `FOREGROUND_SERVICE` eligible state, the trampoline calls `ContextCompat.startForegroundService()` for `RecordingService` (`camera|microphone`) or `SosTrackingService` (`location`).
+   - Inside `onResume()` (with an `onStart()` guard if the display is physically dark on an OEM that pauses immediately when `turnScreenOn == false`), the trampoline invokes `ContextCompat.startForegroundService()` for `RecordingService` (`camera|microphone`) or `SosTrackingService` (`location`), wrapped in `try/catch(IllegalStateException, SecurityException)`. For `location`/`mediaPlayback` FGS on API 35–36 when display is dark, `DirectTrampolineLaunchGateway` may additionally attach a transient `1x1` `TYPE_APPLICATION_OVERLAY` view (removed in `finally`) to satisfy the API 35 visible-overlay rule.
    - Waits up to `250ms` for the service's `CompletableDeferred` confirmation that `ServiceCompat.startForeground()` completed, then immediately calls `finishAndRemoveTask()` with zero transition animation (`overrideActivityTransition` on API 34+, `overridePendingTransition(0, 0)` on API 29–33).
-5. **Graceful Degradation (No `SYSTEM_ALERT_WINDOW` or `play` Flavor):**
-   - If `SYSTEM_ALERT_WINDOW` is not granted, `SafetyCoordinator` does not crash; it posts a high-priority actionable notification (or executes SMS/Alarm directly if no `camera`/`location` FGS promotion is required) and flags the missing switch in Readiness Shield.
+5. **Graceful Degradation (No `SYSTEM_ALERT_WINDOW`, Dark-Screen `SecurityException`, or `play` Flavor):**
+   - Any `ForegroundServiceStartNotAllowedException` or `SecurityException` is caught cleanly and dispatched as `SafetyEvent.FgsStartNotAllowed` (zero crash): for `StealthRecord`, posts a high-priority actionable notification and flags Readiness Shield; for `SosActive`/`SmsTrackStart`, immediately sends single-shot `LocationEngine` + SMS inside a `20_000ms` WakeLock and posts an actionable notification to promote `SosTrackingService`.
 
 ### 3.3 Exact Alarms & `BOOT_COMPLETED` Compliance
 
-- **Safety Timer (`SafetyTimerEngine`):**
-  - Primary scheduling uses `AlarmManager.setAlarmClock(AlarmClockInfo(triggerAtMs, showIntent), operationPendingIntent)` for guaranteed Doze-exempt firing on Android 10–16.
-  - Secondary fallback (if user disables exact alarms on API 31+ where `canScheduleExactAlarms() == false`) prompts the user in Readiness Shield via `Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM` and falls back to `setAndAllowWhileIdle()` with a clear UI warning.
+- **Safety Timer (`SafetyTimerEngine` + `SafetyTimerAlarmReceiver` in `src/main`):**
+  - On Android 14+ (API 34–36), `SCHEDULE_EXACT_ALARM` is **denied by default** on new installs (permitted by Google Play without special alarm-app category approval, unlike `USE_EXACT_ALARM`).
+  - Always check `alarmManager.canScheduleExactAlarms()` on API 31+ before calling `AlarmManager.setAlarmClock(AlarmClockInfo(triggerAtMs, showIntent), operationPendingIntent)`.
+  - If `canScheduleExactAlarms() == false`, prompt the user in `S07`/`S10` via `Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM` and fall back to `setAndAllowWhileIdle()` with a clear UI warning (never throwing `SecurityException`).
 - **`BOOT_COMPLETED` Safety (Android 15–16):**
-  - `BootCompletedReceiver` **only** starts `WatchdogService` (`foregroundServiceType="specialUse"`), which is permitted from `BOOT_COMPLETED` on Android 15–16. It **never** launches `camera`, `microphone`, `mediaPlayback`, or `phoneCall` FGS from boot.
-  - The start call is wrapped in `try { ContextCompat.startForegroundService(...) } catch (e: IllegalStateException) { ... }` (covering `ForegroundServiceStartNotAllowedException` and `SecurityException`) so OEM boot policies can never cause a crash loop.
+  - `BootCompletedReceiver` (`directBootAware="false"`, `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` only) **only** starts `WatchdogService` (`foregroundServiceType="specialUse"`), which is permitted from `BOOT_COMPLETED` on Android 15–16. It **never** launches `camera`, `microphone`, `mediaPlayback`, `dataSync`, `mediaProjection`, or `phoneCall` FGS from boot.
+  - The start call is wrapped in `try { ContextCompat.startForegroundService(...) } catch (e: RuntimeException) { ... }` (covering `ForegroundServiceStartNotAllowedException` and `SecurityException`) so OEM boot policies can never cause a crash loop.
 
 ---
 
@@ -668,9 +755,9 @@ All OS version checks (`Build.VERSION.SDK_INT`) are strictly encapsulated inside
 | **Dynamic Receivers** | `context.registerReceiver(r, filter)` | `ContextCompat.registerReceiver(..., RECEIVER_NOT_EXPORTED / RECEIVER_EXPORTED)` (API 33+) | Mandatory explicit export flag (`RECEIVER_EXPORTED` only for system broadcasts like `SCREEN_ON/OFF`, `RECEIVER_NOT_EXPORTED` for internal) |
 | **Foreground Services** | `startForeground(id, notif)` | `ServiceCompat.startForeground(...)` + `MediaRecorder(context)` | Mandatory FGS type flags (`FOREGROUND_SERVICE_TYPE_SPECIAL_USE`, `CAMERA`, `MICROPHONE`, `LOCATION`, `MEDIA_PLAYBACK`) + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE` |
 | **Quick Settings Tile** | `startActivityAndCollapse(Intent)` | `startActivityAndCollapse(Intent)` | `startActivityAndCollapse(PendingIntent)` (API 34+ throws on `Intent` overload) |
-| **PendingIntent BAL** | Default allowed | Default allowed | Explicit `ActivityOptions.setPendingIntentBackgroundActivityStartMode(...)` (API 34+) & creator opt-in (API 35+); `ALLOW_IF_VISIBLE` (API 36) for UI intents |
-| **Restricted Settings (Sideloaded APK)** | N/A | Restricted Settings introduced (API 33) | Sideloaded `direct` APKs have SMS/Admin/Notification ops locked until user unlocks via App Info -> 3-dot menu -> *Allow restricted settings*; Readiness Shield detects denial and opens `ACTION_APPLICATION_DETAILS_SETTINGS` |
-| **SIM Fingerprinting** | `SubscriptionManager.activeSubscriptionInfoList`: `subscriptionId`, `carrierId`, `simSlotIndex`, `mccString`, `mncString` (never `getIccId()`) | Same | Same |
+| **PendingIntent BAL** | Default allowed | Default allowed | Explicit `ActivityOptions.setPendingIntentBackgroundActivityStartMode(...)` (API 34+) & creator opt-in (API 35+); `ALLOW_IF_VISIBLE` (API 36) for UI intents; `StrictMode.VmPolicy.Builder().detectBlockedBackgroundActivityLaunch()` in debug builds (API 36) |
+| **Restricted Settings (Sideloaded APK)** | N/A | Restricted Settings introduced (API 33 — Device Admin / Accessibility) | Sideloaded `direct` APKs also lock SMS (`SEND_SMS`/`RECEIVE_SMS`) on API 35–36 until unlocked via App Info -> 3-dot menu -> *Allow restricted settings*; Readiness Shield covers API 33–36 and opens `ACTION_APPLICATION_DETAILS_SETTINGS` |
+| **SIM Fingerprinting** | `SubscriptionManager.activeSubscriptionInfoList`: `subscriptionId`, `carrierId`, `simSlotIndex`, `mccString`, `mncString` (never `getIccId()`), monitored via `OnSubscriptionsChangedListener` + post-boot check | Same | Same |
 | **Intent Redirection (API 36)** | Standard explicit intents | Standard explicit intents | Zero nested `Intent` extras anywhere; all internal components `exported="false"`; immutable `PendingIntent.FLAG_IMMUTABLE` everywhere |
 
 ### 4.2 OEM Persistence & Conflict Profiles (`OemReadinessRegistry`)
@@ -692,19 +779,19 @@ All OS version checks (`Build.VERSION.SDK_INT`) are strictly encapsulated inside
 
 ### 5.1 App-Private Directory Structure (`context.filesDir`)
 
-All CamNam data resides strictly inside `context.filesDir` (`0700` app-private sandbox) with `android:allowBackup="false"`, zero `WRITE_EXTERNAL_STORAGE` usage, and a `.nomedia` sentinel file so no media scanner indexes any subdirectory:
+All CamNam data resides strictly inside `context.filesDir` (`0700` app-private sandbox) with `android:allowBackup="false"`, `android:dataExtractionRules="@xml/data_extraction_rules"` (API 31+), zero `WRITE_EXTERNAL_STORAGE` usage, and a `.nomedia` sentinel file so no media scanner indexes any subdirectory:
 
 ```text
 /data/user/0/com.camnam.app/files/
 ├── .nomedia
 ├── datastore/
 │   ├── camnam_security_prefs.pb           # Tink AEAD encrypted: Vault PIN hash/salt, SMS secret PIN, License token
-│   ├── camnam_config_prefs.pb             # Tink AEAD encrypted: Emergency contacts (1–3), recording/timer/trigger settings
-│   └── camnam_runtime_state.pb            # Tink AEAD encrypted: Known SIM fingerprints, low-battery alert latch, active timer deadline
+│   ├── camnam_config_prefs.pb             # Tink AEAD encrypted: Onboarding, contacts (1–3), recording/timer/trigger settings
+│   └── camnam_runtime_state.pb            # Tink AEAD encrypted: Known SIM fingerprints, latches, active timer/tracking deadlines
 └── vault/
     ├── .nomedia
     ├── index/
-    │   └── vault_index.cnv                # Tink AEAD encrypted JSON index (id, timestamp, durationMs, sizeBytes, mediaType)
+    │   └── vault_index.cnv                # Tink AEAD encrypted kotlinx.serialization JSON index (id, createdAtEpochMs, durationMs, sizeBytes, mediaType, lensFacing, recovered)
     ├── media/
     │   ├── <uuid>.cnv                     # AES-256-GCM framed encrypted video chunks
     │   └── <uuid>_intruder.cnv            # AES-256-GCM encrypted intruder front-camera JPEG
@@ -719,8 +806,8 @@ All CamNam data resides strictly inside `context.filesDir` (`0700` app-private s
 All three DataStore files use a custom `EncryptedPreferencesSerializer` (or Tink `Aead` wrapping serialized byte payloads) backed by `AndroidKeysetManager` (`AES256_GCM` key template, master key URI `android-keystore://camnam_datastore_kek_v1`):
 
 - **`camnam_security_prefs.pb`:** `vault_pin_hash_b64`, `vault_pin_salt_b64`, `vault_pin_iterations` (`210000`), `sms_secret_pin`, `biometric_enabled`, `license_device_code`, `license_signature_b64`, `license_verified_tier`.
-- **`camnam_config_prefs.pb`:** `emergency_contact_1_name`, `emergency_contact_1_phone`, `emergency_contact_2_phone`, `emergency_contact_3_phone`, `sos_countdown_sec` (`3..10`), `sos_bypass_countdown`, `sos_auto_call_enabled`, `sos_speakerphone_enabled`, `sos_tracking_interval_min`, `rec_lens`, `rec_resolution`, `rec_audio_enabled`, `rec_torch_enabled`, `rec_chunk_minutes` (`2..5`), `power_4x_action` (`STEALTH_RECORD` / `SOS`), `low_battery_threshold_pct` (`5..10`), `safe_simulation_mode_enabled`, `neutral_notification_title`.
-- **`camnam_runtime_state.pb`:** `known_sim_fingerprints_json`, `low_battery_alert_sent_latch`, `safety_timer_deadline_epoch_ms`, `safety_timer_grace_end_epoch_ms`, `charger_alarm_armed`, `failed_unlock_count`.
+- **`camnam_config_prefs.pb`:** `onboarding_completed`, `emergency_contact_1_name`, `emergency_contact_1_phone`, `emergency_contact_2_name`, `emergency_contact_2_phone`, `emergency_contact_3_name`, `emergency_contact_3_phone`, `sos_countdown_sec` (`3..10`), `sos_bypass_countdown`, `sos_auto_call_enabled`, `sos_speakerphone_enabled`, `sos_tracking_interval_min` (`5`/`10`/`15`), `rec_lens`, `rec_resolution`, `rec_audio_enabled`, `rec_torch_enabled`, `rec_chunk_minutes` (`2..5`), `power_4x_action` (`STEALTH_RECORD` / `SOS` / `OFF`), `intruder_alert_enabled`, `sim_change_alert_enabled`, `low_battery_alert_enabled`, `low_battery_threshold_pct` (`5..15`), `safe_charging_reassurance_enabled`, `sms_arabic_template_enabled`, `safe_simulation_mode_enabled`, `neutral_notification_title`, `neutral_notification_icon_id`, `power_conflict_guide_confirmed`, `oem_steps_confirmed_mask`.
+- **`camnam_runtime_state.pb`:** `known_sim_fingerprints_json`, `low_battery_alert_sent_latch`, `safety_timer_main_deadline_epoch_ms`, `safety_timer_grace_deadline_epoch_ms`, `charger_alarm_armed`, `failed_unlock_count`, `active_sos_tracking_end_epoch_ms`, `active_sos_tracking_interval_min`, `active_anti_theft_tracking_end_epoch_ms`, `active_anti_theft_sender`, `active_anti_theft_sub_id`.
 
 ### 5.3 Android Keystore Key Lifecycle
 
@@ -743,9 +830,9 @@ When an authenticated SMS `WIPE` command arrives (P1 highest priority):
 
 ## 6. Manifest Merging Strategy
 
-Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidManifest.xml` or `src/play/AndroidManifest.xml`. All three manifests declare `xmlns:tools="http://schemas.android.com/tools"` and explicitly strip network permissions.
+Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidManifest.xml` or `src/play/AndroidManifest.xml`. All three manifests declare `xmlns:tools="http://schemas.android.com/tools"` and explicitly strip network permissions. *(During incremental build in `docs/TASKS.md`, `T-02` registers base permissions, `<application>`, and `MainActivity`, while each subsequent task registers its own Service/Receiver/Activity/Widget as it is implemented so every commit builds cleanly.)*
 
-### 6.1 `app/src/main/AndroidManifest.xml` (Shared Core)
+### 6.1 `app/src/main/AndroidManifest.xml` (Shared Core — Final Target State)
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
@@ -757,12 +844,9 @@ Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidMani
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" tools:node="remove" />
 
-    <!-- Shared Core & Play-Safe Permissions -->
+    <!-- Shared Core & Play-Safe Permissions (Zero SMS/Call/Location/Admin/Overlay/FSI) -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
@@ -773,6 +857,8 @@ Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidMani
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
     <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
@@ -781,6 +867,7 @@ Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidMani
         android:name=".CamNamApplication"
         android:allowBackup="false"
         android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -796,6 +883,16 @@ Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidMani
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <!-- Shared Lock-Screen Charger Alarm Dismiss Activity -->
+        <activity
+            android:name=".ui.alarm.ChargerAlarmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@style/Theme.CamNam" />
 
         <!-- Lightweight Event-Driven Passive Watchdog (Zero Polling, No 6h Timeout) -->
         <service
@@ -832,27 +929,57 @@ Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidMani
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>
         </service>
+
+        <!-- Boot & App Update Recovery (Launches specialUse WatchdogService ONLY) -->
+        <receiver
+            android:name=".receiver.BootCompletedReceiver"
+            android:exported="true"
+            android:directBootAware="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Shared Exact Safety Timer Alarm Receiver -->
+        <receiver
+            android:name=".receiver.SafetyTimerAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Shared Quick Stealth Record Home Screen Widget -->
+        <receiver
+            android:name=".widget.QuickRecordWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quick_record_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_record_info" />
+        </receiver>
     </application>
 </manifest>
 ```
 
-### 6.2 `app/src/direct/AndroidManifest.xml` (Primary Full-Feature Flavor)
+### 6.2 `app/src/direct/AndroidManifest.xml` (Primary Full-Feature Flavor — Final Target State)
 
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Direct-Flavor Telephony, Anti-Theft, Exact Alarm & Trampoline Permissions -->
+    <!-- Direct-Flavor Telephony, Location, Anti-Theft & Trampoline Permissions -->
     <uses-permission android:name="android.permission.SEND_SMS" />
     <uses-permission android:name="android.permission.RECEIVE_SMS" />
     <uses-permission android:name="android.permission.CALL_PHONE" />
     <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
@@ -915,30 +1042,21 @@ Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidMani
             </intent-filter>
         </receiver>
 
-        <!-- SIM Hot-Swap / Change Detector -->
+        <!-- Direct-Only 3-Tap SOS Home Screen Widget -->
         <receiver
-            android:name=".direct.sim.SimStateReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.SIM_STATE_CHANGED" />
-            </intent-filter>
-        </receiver>
-
-        <!-- Boot & App Update Recovery (Launches specialUse WatchdogService ONLY) -->
-        <receiver
-            android:name=".direct.boot.BootCompletedReceiver"
+            android:name=".direct.widget.Sos3TapWidgetProvider"
             android:exported="true"
-            android:directBootAware="false">
+            android:label="@string/widget_sos_3tap_label">
             <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_sos_3tap_info" />
         </receiver>
 
-        <!-- Exact Safety Timer Alarm Receiver -->
-        <receiver
-            android:name=".direct.timer.SafetyTimerAlarmReceiver"
-            android:exported="false" />
+        <!-- Note: SIM hot-swap detection uses SubscriptionManager.OnSubscriptionsChangedListener
+             inside WatchdogService + post-boot verifyActiveSims() (no static SIM_STATE_CHANGED). -->
     </application>
 </manifest>
 ```
@@ -961,6 +1079,8 @@ Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidMani
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" tools:node="remove" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" tools:node="remove" />
     <uses-permission android:name="moe.shizuku.manager.permission.API_V23" tools:node="remove" />
 
     <application />

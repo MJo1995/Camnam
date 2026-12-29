@@ -25,7 +25,7 @@ Because SMS, Call, Device Admin, and Full-Screen Intent permissions face strict 
 | :--- | :--- | :--- |
 | `src/main` (Shared Core) | Shared by both flavors | Shared core engines (`SafetyCoordinator`, `LocationEngine`, `VaultCryptoEngine`, `WatchdogService`) + Play-safe features (stealth vault recording, manual siren/flash, charger unplug alarm, local safety timer, readiness shield, safe simulation mode) |
 | `direct` (`src/direct` — Primary) | Direct APK / GitHub Releases / F-Droid | Complete feature set adding SMS anti-theft, SOS SMS/Call, Device Admin intruder alert & remote lock, SIM change detection, battery SMS alerts, 4x Power trigger with `1x1` trampoline, and optional ADB/Shizuku remote GPS |
-| `play` (`src/play` — Optional) | Google Play Store | Clean store-compliant build whose merged manifest contains zero SMS, Call, or Device Admin permissions |
+| `play` (`src/play` — Optional) | Google Play Store | Clean store-compliant build whose merged manifest contains zero SMS, Call, Location, Device Admin, Overlay, or Full-Screen Intent permissions |
 
 ## 3. Exclusive Active Modes & Priority Hierarchy
 
@@ -57,8 +57,8 @@ CamNam separates lightweight persistent monitoring from heavy hardware execution
 
 ### FR-02: Instant Offline Emergency SOS
 
-- **FR-02.1 Multi-Contact SMS Dispatch:** Send an immediate offline SMS distress message to up to **3 user-configured emergency contacts**.
-- **FR-02.2 Location & Live Tracking:** Attach precise GPS coordinates via the unified high-accuracy `LocationEngine` to the initial alert and send periodic location-update SMS messages for up to **2 hours** (configurable interval).
+- **FR-02.1 Multi-Contact SMS Dispatch (Zero-URL 2-SMS Protocol):** Send an immediate offline SMS distress alert to up to **3 user-configured emergency contacts** using a carrier-safe **2-SMS single-segment format with zero `http://`/`https://` URLs** (avoiding carrier anti-smishing firewalls and Google Messages spam filtering): **SMS #1** contains the concise alert text (`<= 70` chars Arabic UCS-2 or `<= 150` chars pure GSM-7 English), and **SMS #2** (spaced `1.5s` later) contains pure raw GPS coordinates (`LAT, LNG (Acc Xm)`) or raw Cell Tower identifiers (`MCC/MNC/LAC/CID`).
+- **FR-02.2 Location & Live Tracking:** Acquire precise GPS coordinates via the unified high-accuracy `LocationEngine` for the initial 2-SMS alert and send periodic single-segment coordinate-update SMS messages for up to **2 hours** (configurable `5 / 10 / 15` min interval).
 - **FR-02.3 Automated Call & WhatsApp Option:** Automatically place a voice call (`CALL_PHONE`) to Emergency Contact #1 with an optional speakerphone toggle. Provide a secondary WhatsApp share action (explicitly noted in UI as requiring device internet connectivity and user confirmation tap).
 - **FR-02.4 Accidental Trigger Protection:** Display a configurable cancellation countdown (e.g., 3–10 seconds) before executing SOS, with an option to bypass for instant triggers, plus a shared cooldown and burst-protection guard (60-second global SOS cooldown + 3-second local trigger debounce) to prevent accidental SMS spam.
 - **FR-02.5 "I'm Safe" Cancellation:** Provide a prominent **"I'm Safe" (`SAFE_STOP`)** control that stops tracking immediately and sends a single reassurance SMS to all notified contacts.
@@ -67,14 +67,14 @@ CamNam separates lightweight persistent monitoring from heavy hardware execution
 
 - **FR-03.1 Timer Configuration:** Allow users to set a trip/meeting duration plus a short check-in grace period before departure.
 - **FR-03.2 Exact Background Escalation:** Schedule expiration using `AlarmManager` (`setAlarmClock()` / `setExactAndAllowWhileIdle()` with `SCHEDULE_EXACT_ALARM`) so it fires reliably even in Deep Doze or with the screen locked.
-- **FR-03.3 Escalation Flow:** Alert the user when the main timer expires; if "I'm Safe" is not confirmed within the grace period, automatically escalate to **FR-02 (Full SOS)**.
+- **FR-03.3 Escalation Flow:** Alert the user when the main timer expires; if "I'm Safe" is not confirmed within the grace period, automatically escalate to **FR-02 (Full SOS)** (`direct`) or local max-volume alarm + manual share prompt (`play`).
 
 ### FR-04: Offline SMS Anti-Theft Remote Control
 
 - **FR-04.1 Authentication & Parsing:** Listen for incoming SMS (`RECEIVE_SMS`) from any phone number containing the user's configured secret keyword/PIN + command token. Ignore malformed or unauthenticated messages silently.
 - **FR-04.2 Multi-SIM Reply Affinity:** Reply automatically via the **same SIM subscription (`subscriptionId`)** that received the incoming command.
 - **FR-04.3 Remote Command Set:**
-  - **Locate / Track:** Reply with precise GPS coordinates via the unified `LocationEngine`; if GPS fix fails within timeout, fall back to raw Cell Tower data (`MCC`, `MNC`, `LAC/TAC`, `CellID`) from `TelephonyManager.getAllCellInfo()` so the owner can resolve the approximate tower externally without requiring internet on the stolen phone. Support continuous periodic tracking mode.
+  - **Locate / Track:** Reply via the Zero-URL 2-SMS single-segment format (status text + pure raw GPS coordinates `LAT, LNG` via the unified `LocationEngine`, zero web links); if GPS fix fails within timeout, fall back to raw Cell Tower data (`MCC`, `MNC`, `LAC/TAC`, `CellID`) from `TelephonyManager.getAllCellInfo()` so the owner can resolve the approximate tower externally without requiring internet on the stolen phone. Support continuous periodic tracking mode.
   - **Alarm & Flash:** Trigger maximum-volume alarm (`AudioAttributes.USAGE_ALARM`, overriding Silent/DND via `ACCESS_NOTIFICATION_POLICY`) paired with flashlight strobe.
   - **Lock & Recovery Message:** Immediately lock the screen (`DevicePolicyManager.lockNow()`) and display a full-screen recovery overlay/intent showing the owner's chosen contact number.
   - **Callback Call:** Automatically dial the command sender's number (preempting any active alarm) so the owner can listen to surroundings.
@@ -84,16 +84,16 @@ CamNam separates lightweight persistent monitoring from heavy hardware execution
 
 ### FR-05: Autonomous Anti-Theft Protections
 
-- **FR-05.1 Intruder Alert:** Using `DeviceAdminReceiver.onPasswordFailed`, track consecutive failed screen-unlock attempts. On the **3rd failed attempt**, immediately send the device's location via SMS to emergency contacts, plus capture an optional local front-camera photo (skipped if `STEALTH_RECORD` is active).
-- **FR-05.2 SIM Change Detection:** Persist known SIM fingerprints using `SubscriptionManager` (`subscriptionId`, `carrierId`, `simSlotIndex` — avoiding Android 10+ restricted `getIccId()`). Upon detecting an unrecognized SIM after boot or hot-swap, automatically send a location SMS to emergency contacts from the new SIM so the thief's number is exposed.
+- **FR-05.1 Intruder Alert:** Using `DeviceAdminReceiver.onPasswordFailed`, track consecutive failed screen-unlock attempts. On the **3rd failed attempt**, immediately send the device's location via Zero-URL 2-SMS to emergency contacts, plus capture an optional local front-camera photo (skipped if `STEALTH_RECORD` is active).
+- **FR-05.2 SIM Change Detection:** Persist known SIM fingerprints using `SubscriptionManager` (`subscriptionId`, `carrierId`, `simSlotIndex` — avoiding Android 10+ restricted `getIccId()`). Upon detecting an unrecognized SIM after boot or hot-swap, automatically send a Zero-URL 2-SMS location alert to emergency contacts from the new SIM so the thief's number is exposed without triggering unknown-sender URL spam blocks.
 - **FR-05.3 Charger Unplug Alarm:** User-armed mode for public charging (cafes, airports). On `ACTION_POWER_DISCONNECTED`, trigger a maximum-volume alarm over the lock screen that can only be dismissed via Biometric or PIN.
 - **FR-05.4 Uninstall Hardening:** Utilize active Device Admin status to require explicit deactivation before uninstallation.
 - **FR-05.5 Advanced Remote GPS (Optional):** Support remote GPS enablement for power users who grant `WRITE_SECURE_SETTINGS` once via ADB or Shizuku; fail gracefully with a clear status note if not granted.
 
 ### FR-06: Battery & Safe-Charging Alerts
 
-- **FR-06.1 Low-Battery Distress:** When battery drops to a user-configured critical threshold (e.g., 5%–10%), send a single SMS with battery percentage and last known location to emergency contacts.
-- **FR-06.2 Safe-Charging Reassurance:** When the device is subsequently connected to power (`ACTION_POWER_CONNECTED`) after a low-battery alert, automatically send **one** reassurance SMS to confirm the phone is charging safely.
+- **FR-06.1 Low-Battery Distress:** When battery drops to a user-configured critical threshold (**5%–15%**), send a Zero-URL 2-SMS distress alert (SMS #1: battery percentage alert `<= 70` AR / `<= 150` GSM-7 EN; SMS #2: pure raw coordinates or Cell Tower fallback) to emergency contacts.
+- **FR-06.2 Safe-Charging Reassurance:** When the device is subsequently connected to power (`ACTION_POWER_CONNECTED`) after a low-battery alert, automatically send **one** single-segment reassurance SMS to confirm the phone is charging safely.
 
 ### FR-07: Core 4x Power Trigger, Quick Shortcuts, Siren & Background Persistence
 
@@ -106,7 +106,7 @@ CamNam separates lightweight persistent monitoring from heavy hardware execution
 
 ### FR-08: Readiness Shield, Safe Simulation Mode & Offline Activation
 
-- **FR-08.1 Readiness Shield Dashboard:** Real-time pre-flight checklist verifying all required runtime permissions, Device Admin state, secure lock screen (`KeyguardManager.isDeviceSecure`), DND override, `SYSTEM_ALERT_WINDOW`, Full-Screen Intent permission (Android 14+), Restricted Settings unlock (Android 15–16 sideloaded APKs), **Power Button gesture conflict check**, and **OEM-specific persistence steps** tailored via `Build.MANUFACTURER` (Samsung, Xiaomi, OnePlus/Oppo, Pixel).
+- **FR-08.1 Readiness Shield Dashboard:** Real-time pre-flight checklist verifying all required runtime permissions, Device Admin state, secure lock screen (`KeyguardManager.isDeviceSecure`), DND override, `SYSTEM_ALERT_WINDOW`, Full-Screen Intent permission (Android 14+), Restricted Settings unlock (Android 13–16 sideloaded APKs: Device Admin on API 33+, SMS on API 35–36), **Power Button gesture conflict check**, and **OEM-specific persistence steps** tailored via `Build.MANUFACTURER` (Samsung, Xiaomi, OnePlus/Oppo, Pixel).
 - **FR-08.2 Safe Simulation Mode:** Global toggle allowing users to test every workflow (4x Power trigger, SOS countdown, simulated SMS commands, safety timer expiry, intruder alert, low-battery alert) with on-screen logs and local feedback while strictly suppressing all real outbound SMS and phone calls.
 - **FR-08.3 Offline License Activation:** Unlock full functionality using an offline activation code verified locally via asymmetric cryptography (**Ed25519** public key embedded in the app, signed against a deterministic device code).
 
@@ -117,8 +117,8 @@ CamNam separates lightweight persistent monitoring from heavy hardware execution
 | Android Version Tier | Key OS Constraints | Mandatory Implementation Pattern |
 | :--- | :--- | :--- |
 | **Android 10 – 11 (API 29–30)** | Scoped Storage, separate `ACCESS_BACKGROUND_LOCATION`, `getIccId()` restricted | Store vault in `filesDir`; two-step location permission flow; `SubscriptionManager` SIM fingerprinting |
-| **Android 12 – 13 (API 31–33)** | Mandatory green Camera/Mic privacy dot, `android:exported` required, `POST_NOTIFICATIONS` runtime permission (API 33), `LocationManager.FUSED_PROVIDER` introduced (API 31) | Explicit `exported` flags on all components; request notification permission in Readiness Shield; leverage system `FUSED_PROVIDER` without GMS library; never promise hiding OS privacy dot |
-| **Android 14 – 16 (API 34–36)** | Strict `foregroundServiceType` enforcement; no `camera`/`microphone`/`phoneCall` FGS launch from `BOOT_COMPLETED`; `PendingIntent` BAL blocked by default; `USE_FULL_SCREEN_INTENT` restricted; sideloaded SMS blocked behind `Restricted Settings`; Intent Redirection hardening (API 36) | Run `WatchdogService` as `specialUse` FGS; promote to `camera`/`location` via `1x1` transparent trampoline with `SYSTEM_ALERT_WINDOW`; guided `Restricted Settings`, `Full-Screen Intent`, and OEM persistence onboarding in Readiness Shield |
+| **Android 12 – 13 (API 31–33)** | Mandatory green Camera/Mic privacy dot, `android:exported` required, `POST_NOTIFICATIONS` runtime permission (API 33), `LocationManager.FUSED_PROVIDER` introduced (API 31), Restricted Settings introduced (API 33) | Explicit `exported` flags on all components; request notification permission in Readiness Shield; leverage system `FUSED_PROVIDER` without GMS library; never promise hiding OS privacy dot |
+| **Android 14 – 16 (API 34–36)** | Strict `foregroundServiceType` enforcement; no `camera`/`microphone`/`mediaPlayback`/`phoneCall` FGS launch from `BOOT_COMPLETED`; `PendingIntent` BAL blocked by default; `USE_FULL_SCREEN_INTENT` restricted; sideloaded SMS/Admin blocked behind `Restricted Settings`; `SCHEDULE_EXACT_ALARM` denied by default; Intent Redirection hardening (API 36) | Run `WatchdogService` as `specialUse` FGS; promote to `camera`/`location` via `1x1` transparent trampoline with `SYSTEM_ALERT_WINDOW`; guided `Restricted Settings`, `Full-Screen Intent`, `Exact Alarm`, and OEM persistence onboarding in Readiness Shield |
 
 ### 5.2 Security & Storage Architecture
 
@@ -136,7 +136,7 @@ CamNam separates lightweight persistent monitoring from heavy hardware execution
 
 1. **Zero Idle WakeLocks:** `PARTIAL_WAKE_LOCK` is strictly forbidden during standby (`IDLE`). It may only be acquired during active video recording or brief critical bursts (MP4 `moov` flush, SOS SMS dispatch) and must be released immediately on completion.
 2. **Zero Continuous Idle GPS:** Never call `requestLocationUpdates()` in standby. Use on-demand single-shot location fixes for alerts, and use spaced intervals only during active SOS or anti-theft tracking sessions.
-3. **Event-Driven Watchdog:** `WatchdogService` must execute zero polling loops or timers while idle; it only reacts to OS broadcasts (`ACTION_SCREEN_ON/OFF`, power events).
+3. **Event-Driven Watchdog:** `WatchdogService` must execute zero polling loops or timers while idle; it only reacts to OS broadcasts (`ACTION_SCREEN_ON/OFF`, power events, two-stage `ACTION_BATTERY_LOW`).
 4. **Low-Overhead Recording UI:** Use Android's native `setUsesChronometer(true)` in the recording notification instead of 1-second notification updates and disk-size polling.
 
 ## 6. Explicit Limitations & Out-of-Scope Boundaries
@@ -168,13 +168,14 @@ To maintain engineering honesty and clear user expectations, the following OS-le
 4. **Incomplete Offline Manifest Stripping:** Strip all three permissions (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`) via `tools:node="remove"` rather than only `ACCESS_NETWORK_STATE`.
 5. **Fragmented Feature Coordination:** Replace ad-hoc trigger helpers with the single deterministic P1–P5 `SafetyCoordinator`.
 
-## 8. Complete AI-Ready Engineering Blueprint (6 Core Files)
+## 8. Complete AI-Ready Engineering Blueprint (7 Core Files)
 
-To enable an AI coding agent to build CamNam consistently from scratch without hallucinating architecture, UI layouts, or breaking invariants, the repository spec suite consists of **6 focused files** authored in order before production coding:
+To enable an AI coding agent to build CamNam consistently from scratch without hallucinating architecture, UI layouts, or breaking invariants, the repository spec suite consists of **`AGENTS.md`** in the repository root plus **6 focused specification files in `docs/`**:
 
-1. **`PRD.md`** *(Complete — v1.5 Locked)* — Product requirements, P1–P5 mutual exclusion, Android 10–16 & battery invariants, and clean-room field-proven behavioral rules.
-2. **`ARCHITECTURE.md`** *(Next)* — Package/module structure (`src/main` / `src/direct` / `src/play`), shared core engines (`SafetyCoordinator`, `LocationEngine`, `SmsEngine`, `VaultCryptoEngine`, `RecordingEngine`), services/trampolines, `CompatLayer`, and CI checks.
-3. **`STATE_AND_INTERACTIONS.md`** — Formal `SafetyCoordinator` finite state machine (`SafetyState`, `SafetyEvent`, preemption transitions, and edge-case matrix).
-4. **`UI_UX_SPEC.md`** — Complete Jetpack Compose design system (dark-first palette, typography, spacing, Arabic RTL + English LTR rules), navigation graph, every screen wireframe/component spec (Record, Encrypted Vault, SOS, Safety Timer, SMS Anti-Theft, Readiness Shield, Safe Simulation, Settings), and Home Widget / QS Tile states.
-5. **`AGENTS.md`** — Strict execution constitution for AI coding agents (clean-room rule, forbidden libraries/permissions, coding conventions, mandatory unit tests, no-regression checklist before every commit).
-6. **`BUILD_AND_TEST_PLAN.md`** — 5-phase incremental build order paired with the Android 10–16 & OEM test matrix, hardware preemption tests, `dumpsys batterystats` battery checks, and `aapt2` CI verification.
+1. **`docs/PRD.md`** *(Locked — v1.5)* — Product requirements, P1–P5 mutual exclusion, Android 10–16 & battery invariants, and clean-room field-proven behavioral rules.
+2. **`docs/ARCHITECTURE.md`** *(Aligned)* — Package/module structure (`src/main` / `src/direct` / `src/play`), shared core engines (`SafetyCoordinator`, `LocationEngine`, `SmsEngine`, `VaultCryptoEngine`, `RecordingEngine`), services/trampolines, `CompatLayer`, and CI checks.
+3. **`docs/STATE_AND_INTERACTIONS.md`** *(Aligned)* — Formal `SafetyCoordinator` finite state machine (`SafetyState`, `SafetyEvent`, preemption transitions, and edge-case matrix).
+4. **`docs/UI_UX_SPEC.md`** *(Aligned)* — Complete Jetpack Compose design system (dark-first palette, typography, spacing, Arabic RTL + English LTR rules), navigation graph, every screen wireframe/component spec (`S01`–`S12`), and external overlays / Widgets / QS Tile states.
+5. **`docs/BUILD_AND_TEST_PLAN.md`** *(Aligned)* — 5-phase incremental build order paired with the Android 10–16 & OEM test matrix, hardware preemption tests, `dumpsys batterystats` battery checks, and `aapt2` CI verification.
+6. **`docs/TASKS.md`** *(Aligned)* — Granular, dependency-ordered sequential execution tracker (`T-01` → final sign-off) with strict Done Gates per commit.
+7. **`AGENTS.md`** *(Repository Root)* — Strict execution constitution for AI coding agents (clean-room rule, forbidden libraries/permissions, coding conventions, mandatory unit tests, no-regression verification gate before every commit).

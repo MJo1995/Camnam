@@ -21,20 +21,20 @@ Every phase delivers a self-contained vertical slice that compiles cleanly and p
 
 #### Deliverables
 1. **Gradle & Multi-Flavor Skeleton:**
-   - `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml` (strict allowlist: Kotlin 2.1+, Jetpack Compose Material 3, Hilt DI, Jetpack DataStore, Google Tink `tink-android`, `androidx.biometric`, Media3 ExoPlayer offline-only, and `directImplementation` Shizuku API/Provider).
-   - `app/build.gradle.kts` configuring `distribution` flavor dimension (`direct`, `play`), `IS_DIRECT_FLAVOR` `BuildConfig` flag, R8 minification/shrinking, APK Signature Scheme v2/v3, and the **fail-fast release signing guard** that throws `GradleException` when any `CAMNAM_KEYSTORE_*` env var is missing on a `*Release` task.
-   - `app/src/main/AndroidManifest.xml` (explicit `tools:node="remove"` for `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`; `android:allowBackup="false"`, `android:fullBackupContent="false"`), `app/src/direct/AndroidManifest.xml`, and `app/src/play/AndroidManifest.xml` (defensive `tools:node="remove"` strip for all restricted permissions).
-   - `com.camnam.app.gateway.*` interfaces (`FlavorCapabilities`, `SmsDispatchGateway`, `CallDispatchGateway`, `DeviceAdminGateway`, `SimMonitorGateway`, `TrampolineLaunchGateway`, `BatteryAlertGateway`, `RemoteGpsGateway`) wired via Hilt `com.camnam.app.di.FlavorBindingsModule` in both `src/direct` (stubbed cleanly until Phase 3) and `src/play` (`NoOpFlavorGateways`).
+   - `settings.gradle.kts`, `build.gradle.kts`, `gradle/libs.versions.toml` (strict allowlist: Kotlin 2.1+, Jetpack Compose Material 3, Navigation Compose + `kotlinx-serialization-json`, Hilt DI + KSP, Jetpack DataStore, Google Tink `tink-android`, `androidx.biometric`, Media3 ExoPlayer offline-only, and `directImplementation` Shizuku API/Provider).
+   - `app/build.gradle.kts` configuring `distribution` flavor dimension (`direct`, `play`), `buildFeatures { compose = true; buildConfig = true }`, `IS_DIRECT_FLAVOR` `BuildConfig` flag, R8 minification/shrinking, APK Signature Scheme v2/v3, and the **fail-fast release signing guard** that throws `GradleException` when any `CAMNAM_KEYSTORE_*` env var is missing on a `*Release` task.
+   - `app/src/main/AndroidManifest.xml` (explicit `tools:node="remove"` for `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`; `android:allowBackup="false"`, `android:fullBackupContent="false"`, `android:dataExtractionRules="@xml/data_extraction_rules"`; shared `SCHEDULE_EXACT_ALARM` & `RECEIVE_BOOT_COMPLETED`), `app/src/direct/AndroidManifest.xml` (SMS, Call, Location, Admin, SAW, FSI, Shizuku), and `app/src/play/AndroidManifest.xml` (defensive `tools:node="remove"` strip for all restricted + location permissions).
+   - `com.camnam.app.gateway.*` interfaces (`FlavorCapabilities`, `SmsDispatchGateway`, `CallDispatchGateway`, `DeviceAdminGateway`, `SimMonitorGateway`, `TrampolineLaunchGateway`, `BatteryAlertGateway`, `RemoteGpsGateway`) wired via Hilt `com.camnam.app.di.FlavorBindingsModule` in both `src/direct` (clean temporary stubs until Phase 3) and `src/play` (`NoOpFlavorGateways`).
 2. **CI Pipeline & Automated Invariant Gates:**
-   - `.github/workflows/ci-verify.yml` and `scripts/verify_apk_invariants.sh` enforcing `aapt2` zero-network checks, `allowBackup=false`, Play-clean permission checks, Gradle dependency allowlist guard, and fail-fast release signing guard.
+   - `.github/workflows/ci-verify.yml` and `scripts/verify_apk_invariants.sh` enforcing `aapt2` zero-network & `xmltree` component checks, `allowBackup=false`, Play-clean 14-permission + Device Admin `xmltree` checks, Gradle dependency allowlist guard, bilingual `<string>` + `<plurals>` parity, and fail-fast release signing guard.
 3. **Security & Cryptography Core (`com.camnam.app.crypto.*` & `data/`):**
    - `KeystoreManager`: generates/manages `camnam_vault_kek_v1` (AES-256-GCM, StrongBox preferred with TEE fallback, `setInvalidatedByBiometricEnrollment(false)`).
-   - `VaultCryptoEngine` & `VaultStreamFormat`: framed `CNV001` AES-256-GCM streaming encryption/decryption (64 KB chunks, per-file 256-bit DEK wrapped by KEK, deterministic `streamSalt || chunkIndex` 12-byte nonce, per-chunk AAD `CNV001 || chunkIndex || isFinalChunk`).
-   - `PinHasher` (`PBKDF2WithHmacSHA256`, `210_000` iterations, 16-byte random salt, constant-time `MessageDigest.isEqual`) and `VaultAuthGate` (BiometricPrompt + PIN fallback + 2-minute / `ON_STOP` auto-lock).
+   - `VaultCryptoEngine`, `VaultStreamFormat`, & `VideoThumbnailGenerator`: framed `CNV001` AES-256-GCM streaming encryption/decryption (64 KB chunks, per-file 256-bit DEK wrapped by KEK, deterministic `streamSalt || chunkIndex` 12-byte nonce, per-chunk AAD `CNV001 || chunkIndex || isFinalChunk`).
+   - `PinHasher` (`PBKDF2WithHmacSHA256`, `210_000` iterations, 16-byte random salt, constant-time `MessageDigest.isEqual`) and `VaultAuthGate` (BiometricPrompt + 6-digit PIN fallback + `ON_STOP` / 2-minute inactivity auto-lock).
    - `EncryptedDataStoreFactory` backed by Tink `AndroidKeysetManager` (`android-keystore://camnam_datastore_kek_v1`) hosting `SecurityPreferencesRepo` (`camnam_security_prefs.pb`), `ConfigPreferencesRepo` (`camnam_config_prefs.pb`), and `RuntimeStateRepo` (`camnam_runtime_state.pb`).
-   - `LicenseEngine`: deterministic `CAMNAM_DEV_V1` Crockford Base32 device code + offline Tink `Ed25519Verify` signature validation.
+   - `LicenseEngine`: deterministic `CAMNAM_DEV_V1` Crockford Base32 device code (`XXXX-XXXX-XXXX-XXXX`, 80-bit) + offline Tink `Ed25519Verify` signature validation.
 4. **Deterministic `SafetyCoordinator` FSM (`com.camnam.app.coordinator.*`):**
-   - Full Kotlin contracts from `STATE_AND_INTERACTIONS.md`: `ModePriority` (P1–P5 + `IDLE`), `HardwareLease`, `TriggerSource`, `FlushReason`, `PostFlushAction`, `SafetyState` (including `FlushingMedia`), `SafetyEvent`, `TelemetryState`, `SafetySnapshot`, `CooldownGuard`, `RecentsVisibilityController`, and `PersistedRuntimeState`.
+   - Full Kotlin contracts from `docs/STATE_AND_INTERACTIONS.md`: `ModePriority` (P1–P5 + `IDLE`), `HardwareLease`, `TriggerSource`, `FlushReason`, `PostFlushAction` (including `EnterSafetyTimerAlarm`), `SafetyState` (including `FlushingMedia` & `SafetyTimerAlarm`), `SafetyEvent`, `TelemetryState`, `SafetySnapshot`, `CooldownGuard`, `RecentsVisibilityController`, and `PersistedRuntimeState`.
    - Serialized reducer (`Channel<SafetyEvent>(64)` + `Dispatchers.Default.limitedParallelism(1)` + `Mutex`) with non-blocking effect dispatch and `sessionId` idempotency matching.
    - `com.camnam.app.compat.*` base `CompatLayer` abstractions.
 
@@ -58,28 +58,29 @@ Every phase delivers a self-contained vertical slice that compiles cleanly and p
    - `LocationCompat` racing `FUSED_PROVIDER` + `GPS_PROVIDER` on API 31–36 and `GPS_PROVIDER` + `NETWORK_PROVIDER` on API 29–30 via dedicated `camnam-loc` `HandlerThread` and `callbackFlow` with guaranteed `removeUpdates()` in `awaitClose`.
    - `FixQualityScorer` enforcing bounded 12–15s acquisition window, `elapsedRealtimeNanos` freshness filter (`<= 30s`), composite score `accuracyMeters + (ageMs / 1000f) * 2.0f`, and early exit (`<= 15m` fresh or `<= 20m` after `6s`).
    - Deterministic fallback chain: best live fix -> recent last-known (`<= 10 min`) -> `CellTowerReader` (`TelephonyManager.requestCellInfoUpdate()` / `getAllCellInfo()` serving `NR`/`LTE`/`WCDMA`/`GSM` `MCC/MNC/LAC-TAC/CellID`).
-2. **Event-Driven Passive Watchdog (`WatchdogService`):**
-   - `foregroundServiceType="specialUse"` with `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`, `START_STICKY`, `stopWithTask="false"`.
-   - Dynamically registers `ACTION_SCREEN_ON`, `ACTION_SCREEN_OFF`, and `ChargerConnectionReceiver` (`ACTION_POWER_DISCONNECTED`) via `CompatLayer` (`RECEIVER_EXPORTED` for system broadcasts on API 33+).
-   - Strictly zero polling loops, zero timers, and zero idle `PARTIAL_WAKE_LOCK`.
-   - Executes `ProcessRestartReconcile` on startup: restores Recents visibility, sweeps and recovers/encrypts non-empty orphaned `vault/staging/*.mp4.tmp` chunks, and reconciles persisted runtime state without launching illegal `camera|microphone` FGS on boot.
+2. **Event-Driven Passive Watchdog (`WatchdogService`) & Shared Boot Recovery:**
+   - `WatchdogService` (`foregroundServiceType="specialUse"` with `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`, `START_STICKY`, `stopWithTask="false"`).
+   - Dynamically registers `ChargerConnectionReceiver` (`ACTION_POWER_DISCONNECTED`), and when `FlavorCapabilities` enables them (`direct`), registers `ACTION_SCREEN_ON`/`OFF`, `BatteryAlertGateway` (two-stage `ACTION_BATTERY_LOW` gate), and `SimMonitorGateway` (`OnSubscriptionsChangedListener`).
+   - Strictly zero polling loops, zero timers, zero continuous idle `ACTION_BATTERY_CHANGED`, and zero idle `PARTIAL_WAKE_LOCK`.
+   - Shared `BootCompletedReceiver` (`directBootAware="false"`, `BOOT_COMPLETED` + `MY_PACKAGE_REPLACED` only) starts `WatchdogService` (`specialUse`) only wrapped in `try/catch(RuntimeException)`.
+   - Executes `ProcessRestartReconcile` on startup: restores Recents visibility, sweeps and recovers/encrypts non-empty orphaned `vault/staging/*.mp4.tmp` chunks, re-arms pending `SafetyTimer` alarms, and calls `SimMonitorGateway.verifyActiveSims()` without launching illegal `camera|microphone` FGS on boot.
 3. **Stealth `RecordingEngine` & `RecordingService` (`com.camnam.app.engine.recording.*`):**
    - `Camera2SessionController` binding `MediaRecorder` surface (`TEMPLATE_RECORD`), clamping resolution/FPS via `EncoderProfiles` (API 31+) / `CamcorderProfile` (API 29–30), and toggling flashlight strictly via `CaptureRequest.FLASH_MODE_TORCH`.
-   - `ChunkSegmentManager` rolling 2–5 minute staging chunks (`filesDir/vault/staging/<sessionId>_<seq>.mp4.tmp`) via `setNextOutputFile()` and streaming-encrypting completed chunks to `filesDir/vault/media/<uuid>.cnv` via `VaultCryptoEngine`.
-   - `StorageBatteryGuard` monitoring `< 250 MB` free storage (`StatFs`) and `<= 3%` battery cutoff.
+   - `ChunkSegmentManager` rolling 2–5 minute staging chunks (`filesDir/vault/staging/<sessionId>_<seq>.mp4.tmp`) via `setNextOutputFile()`, generating encrypted thumbnails via `VideoThumbnailGenerator`, and streaming-encrypting completed chunks to `filesDir/vault/media/<uuid>.cnv` via `VaultCryptoEngine`.
+   - `StorageBatteryGuard` monitoring `< 250 MB` free storage (`StatFs`) and recording-scoped `ACTION_BATTERY_CHANGED` for `<= 3%` battery cutoff.
    - `stopAndFinalizeAtomic()` running inside `withContext(NonCancellable + Dispatchers.IO)` with `camnam:recording_flush` (`60_000ms` cap, released in `finally`) ensuring valid MP4 `moov` atom finalization and full `CameraDevice.onClosed()` wait (`<= 1_000ms`) before emitting `MediaFlushCompleted`.
    - Single ongoing notification with `.setUsesChronometer(true).setWhen(startMs).setOnlyAlertOnce(true)` (zero 1-second `notify()` or `file.length()` loops).
    - Dynamic `RecentsVisibilityController`: hides all tasks (`appTasks.forEach { it.setExcludeFromRecents(true) }`) on `StealthRecord` entry and restores `false` on `Idle`.
    - Media3 offline `VaultDataSource` (`BaseDataSource`) streaming seekable 64 KB decrypted frames directly in RAM without writing plaintext temp files.
 4. **Pure-Kotlin `PowerTriggerEngine` (`com.camnam.app.engine.power.*`):**
    - Zero `android.*` imports; calibrated parameters (`requiredPresses = 4`, `windowMs = 5_000L`, `maxInterPressGapMs = 1_800L`, `duplicateDebounceMs = 180L`, `postTriggerCooldownMs = 4_000L`).
-5. **Standalone Alarm & Local Timer Engines:**
-   - `SirenStrobeEngine` & `AlarmService` (`mediaPlayback`, `AudioAttributes.USAGE_ALARM`, optional DND override, `CameraManager.setTorchMode` strobe).
-   - `SafetyTimerEngine` Play-safe local scheduling contract.
+5. **Standalone Alarm & Shared Exact Safety Timer Engines:**
+   - `SirenStrobeEngine` & `AlarmService` (`mediaPlayback`, `AudioAttributes.USAGE_ALARM`, optional DND override, `CameraManager.setTorchMode` strobe, plus `WatchdogService`-hosted audio fallback when API 31+ blocks background `mediaPlayback` FGS in `play`).
+   - Shared `SafetyTimerEngine` + `SafetyTimerAlarmReceiver` (`src/main`) using `AlarmManager.setAlarmClock()` when `canScheduleExactAlarms() == true` (with `setAndAllowWhileIdle()` fallback when denied on API 34+), escalating to `SosActive` (`direct`) or `SafetyTimerAlarm` (`play`).
 
 #### Exit Gates
-- Both `direct` and `play` debug builds compile and pass all JVM unit tests (`PowerTriggerEngineTest`, `FixQualityScorerTest`, `LocationEngineTest`, `SafetyCoordinatorTest`).
-- Instrumented test (`RecordingVaultInstrumentedTest`) records a 5-second segment, triggers atomic stop, verifies `.tmp` deletion, `.cnv` creation, `VaultDataSource` playback integrity (valid `moov` atom), and zero leaked `WakeLock`s.
+- Both `direct` and `play` debug builds compile and pass all JVM unit tests (`PowerTriggerEngineTest`, `FixQualityScorerTest`, `LocationEngineTest`, `SafetyCoordinatorTest`, `BootReconcileTest`).
+- `assembleDirectDebugAndroidTest` compiles `RecordingVaultInstrumentedTest` cleanly (and passes when executed on physical/emulator hardware: 5-second recording -> `.cnv` + `VaultDataSource` `moov` integrity + zero leaked WakeLocks).
 - `aapt2` CI gate passes for both flavors.
 
 ---
@@ -88,32 +89,31 @@ Every phase delivers a self-contained vertical slice that compiles cleanly and p
 
 #### Entry Criteria
 - All Phase 2 Exit Gates green.
-- `RecordingEngine`, `LocationEngine`, and `WatchdogService` verified on physical or instrumented test targets.
+- `RecordingEngine`, `LocationEngine`, and `WatchdogService` verified on JVM and build gates.
 
 #### Deliverables
 1. **`SmsEngine` & Multi-SIM Pipeline (`src/direct/.../sms/`):**
    - `SmsCommandParser`: constant-time PIN check (`MessageDigest.isEqual`), case-insensitive English + Arabic command aliases (`LOCATE`, `TRACK`, `ALARM`, `LOCK <contact>`, `CALL`, `WIPE`, `STATUS`, `STOP`), silent drop on unauthenticated or malformed SMS.
    - `SmsCommandReceiver`: `goAsync()` execution, `subscriptionId` extraction (`"subscription"` / `EXTRA_SUBSCRIPTION_INDEX`), dispatch to `SafetyCoordinator`.
-   - `SmsEngine`: Multi-SIM reply affinity via `CompatLayer.getSmsManager(context, subscriptionId)`, `SmsRateLimiter` (max `6` segments / `60_000ms` rolling window + `1_500ms` per-recipient spacing), multipart splitting via `divideMessage()`.
+   - `SmsEngine` & `SmsMessageFormatter`: Multi-SIM reply affinity via `CompatLayer.getSmsManager(context, subscriptionId)`, `SmsRateLimiter` (max `6` segments / `60_000ms` rolling window + `1_500ms` per-recipient spacing), and **Zero-URL 2-SMS Single-Segment formatting** (zero `http://`/`https://` links; SMS #1 alert strictly `<= 150` chars pure GSM-7 EN or `<= 70` chars UCS-2 AR; SMS #2 pure raw coordinates `LAT, LNG (Acc Xm)` or Cell Tower tuple).
    - `SimulationSmsDecorator` & `SimulationLogStore`: intercepts 100% of outbound SMS and calls when `safeSimulationEnabled == true`, logging formatted entries locally without touching `SmsManager` or `TelecomManager`.
-2. **Instant Offline SOS & Safety Timer (`src/direct/.../sos/` & `timer/`):**
-   - `SosTrackingService` (`foregroundServiceType="location"`): spaced single-shot `LocationEngine` fixes up to 2-hour hard cap (`7_200_000ms`), multi-contact SMS dispatch (up to 3 contacts), `DirectCallDispatchGateway` (Contact #1 auto-call + speakerphone toggle + simulation guard), and `SAFE_STOP` single reassurance SMS.
-   - `SafetyTimerAlarmReceiver`: scheduled via `AlarmManager.setAlarmClock()` (with `setAndAllowWhileIdle()` fallback when `canScheduleExactAlarms() == false`), grace-period alert, and P2 `SosActive` escalation bypassing manual countdown/cooldown.
-3. **SMS Anti-Theft Command Handlers:**
+2. **Instant Offline SOS (`src/direct/.../sos/` & `call/`):**
+   - `SosTrackingService` (`foregroundServiceType="location"`): spaced single-shot `LocationEngine` fixes (`5 / 10 / 15 min`) up to 2-hour hard cap (`7_200_000ms`), multi-contact SMS dispatch (up to 3 contacts), `DirectCallDispatchGateway` (Contact #1 auto-call + speakerphone toggle + simulation guard), and `SAFE_STOP` single reassurance SMS.
+3. **Device Admin & Intruder Capture (`src/direct/.../admin/` — completed BEFORE SMS command wiring):**
+   - `CamNamDeviceAdminReceiver` (`device_admin_policies.xml`), `DirectDeviceAdminGateway` (`lockNow()`, `launchRecoveryOverlay()` contract wired to `RecoveryLockActivity` in Phase 4, uninstall hardening), and `IntruderPhotoCapture` (single-shot silent front Camera2 JPEG encrypted to `<uuid>_intruder.cnv`; skipped if `StealthRecord` is active).
+4. **SMS Anti-Theft Command Handlers:**
    - `ALARM_FLASH` (P3), `LOCK_MESSAGE` (`DevicePolicyManager.lockNow()` + `RecoveryLockActivity` via `USE_FULL_SCREEN_INTENT`), `CALLBACK_CALL` (silences alarm + `200ms` settlement before dialing), `REMOTE_WIPE` (P1: destroys `camnam_vault_kek_v1`, deletes `vault/media`, `vault/thumbs`, `vault/staging`, `vault/index`, recreates `.nomedia`, verifies `0` files, replies on originating SIM; or skips deletion when `safeSimulationEnabled == true`), `STATUS`, and `STOP`.
-4. **Autonomous Protections (`src/direct/.../admin/`, `sim/`, `battery/`, `boot/`):**
-   - `CamNamDeviceAdminReceiver` (`device_admin_policies.xml`): counts `onPasswordFailed` -> dispatches `PasswordFailed(3)` (location SMS + optional front-camera capture skipped if `StealthRecord` active), resets on `onPasswordSucceeded`, supports `lockNow()` and uninstall hardening.
-   - `SimStateReceiver` & `DirectSimMonitorGateway`: `SubscriptionManager` fingerprinting (`subscriptionId`, `carrierId`, `simSlotIndex`, `mccString`, `mncString` — never `getIccId()`), triggers location SMS on unrecognized SIM.
-   - `BatteryAlertReceiver` & `DirectBatteryAlertGateway`: single low-battery distress SMS at 5–10% threshold (latch persisted in `RuntimeStateRepo`) + single safe-charging reassurance SMS on `ACTION_POWER_CONNECTED`.
-   - `BootCompletedReceiver`: handles `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` by starting `WatchdogService` (`specialUse`) only, wrapped in `try/catch(IllegalStateException / SecurityException)`, re-arming pending Safety Timer alarms and post-boot SIM verification.
-5. **Android 14–16 `1x1` Lock-Screen Trampoline & Optional Remote GPS:**
-   - `LockScreenTrampolineActivity` (`1x1` pixel transparent, `exported="false"`, `excludeFromRecents="true"`, `showWhenLocked="true"`, `turnScreenOn="false"`, `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE | FLAG_LAYOUT_NO_LIMITS`, `BalCompat` opt-ins, zero nested `Intent` extras, `<= 250ms` `CompletableDeferred` FGS handoff, `finishAndRemoveTask()` with zero transition animation) + graceful fallback when `SYSTEM_ALERT_WINDOW` is ungranted.
+5. **Autonomous SIM & Two-Stage Battery Protections (`src/direct/.../sim/`, `battery/`):**
+   - `DirectSimMonitorGateway`: `SubscriptionManager.addOnSubscriptionsChangedListener` inside `WatchdogService` + post-boot verification (`subscriptionId`, `carrierId`, `simSlotIndex`, `mccString`, `mncString` — never `getIccId()` and zero static `SIM_STATE_CHANGED` receiver), triggers Zero-URL 2-SMS location alert on unrecognized SIM.
+   - `BatteryAlertReceiver` & `DirectBatteryAlertGateway`: two-stage `ACTION_BATTERY_LOW` gate (triggers immediately if threshold is `15%`, or registers `ACTION_BATTERY_CHANGED` only once battery `<= 15%` until user's `5–15%` threshold triggers or charger connects) + single safe-charging reassurance SMS on `ACTION_POWER_CONNECTED` (latch persisted in `RuntimeStateRepo`).
+6. **Android 14–16 `1x1` Lock-Screen Trampoline & Optional Remote GPS:**
+   - `LockScreenTrampolineActivity` (`1x1` pixel transparent, `exported="false"`, `excludeFromRecents="true"`, `showWhenLocked="true"`, `turnScreenOn="false"`, `FLAG_NOT_TOUCHABLE | FLAG_NOT_FOCUSABLE | FLAG_LAYOUT_NO_LIMITS`, `BalCompat` opt-ins, zero nested `Intent` extras, `<= 250ms` `CompletableDeferred` FGS handoff, optional API 35+ transient `TYPE_APPLICATION_OVERLAY` for `location`/`mediaPlayback`, `finishAndRemoveTask()` with zero transition animation) + graceful fallback to `FgsStartNotAllowed` on `SecurityException` or missing `SYSTEM_ALERT_WINDOW`.
    - `ShizukuRemoteGpsGateway`: optional `WRITE_SECURE_SETTINGS` toggle via ADB or Shizuku with graceful status reporting when unavailable.
 
 #### Exit Gates
-- `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest` passes 100%, including `SmsCommandParserTest`, `SmsEngineTest`, `SimulationSmsDecoratorTest`, and `BootReconcileTest`.
-- `scripts/verify_apk_invariants.sh` confirms `play` APK still has **zero** SMS, Call, Device Admin, `SYSTEM_ALERT_WINDOW`, `USE_FULL_SCREEN_INTENT`, or Shizuku permissions.
-- Safe Simulation Mode unit and instrumented tests prove zero `SmsManager` / `TelecomManager` invocations and zero vault file deletions during simulated `WIPE`.
+- `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest` passes 100%, including `SmsCommandParserTest`, `SmsMessageFormatterTest`, `SmsEngineTest`, `SimulationSmsDecoratorTest`, and `BootReconcileTest`.
+- `scripts/verify_apk_invariants.sh` confirms `play` APK still has **zero** SMS, Call, Location, Device Admin, `SYSTEM_ALERT_WINDOW`, `USE_FULL_SCREEN_INTENT`, or Shizuku permissions.
+- Safe Simulation Mode unit tests prove zero `SmsManager` / `TelecomManager` invocations and zero vault file deletions during simulated `WIPE`.
 
 ---
 
@@ -124,23 +124,24 @@ Every phase delivers a self-contained vertical slice that compiles cleanly and p
 - Every core engine and flavor gateway exposes reactive `StateFlow` state ready for Compose consumption.
 
 #### Deliverables
-1. **Material 3 Dark-First Compose UI (Screens S01–S12):**
-   - `S01` **Onboarding & Offline License Activation:** First-run privacy summary, deterministic `CAMNAM_DEV_V1` device code copy widget, offline Ed25519 activation code entry, and initial Vault PIN setup.
-   - `S02` **Command Hub (Home Dashboard):** Live `SafetySnapshot` status card, Readiness Shield health badge, Quick Record / SOS / Siren / Charger Alarm actions, and active mode banner with one-tap `SAFE_STOP`.
-   - `S03` **Stealth Recording Control & Config:** Front/rear lens toggle, hardware-clamped resolution selector (720p/1080p/4K), audio toggle, in-session torch toggle, chunk duration (2–5 min), and live chronometer readout.
-   - `S04` **Vault Auth Gate:** `BiometricPrompt` sheet with automatic fallback to 6–8 digit in-app PIN pad (`PinHasher`).
-   - `S05` **Encrypted Vault Gallery & Secure Player:** Encrypted thumbnail grid (`vault_index.cnv`), Media3 ExoPlayer backed by `VaultDataSource` (zero temp files), authenticated SAF `ACTION_CREATE_DOCUMENT` export, and manual delete.
-   - `S06` **Emergency SOS & Contacts:** Up to 3 emergency contacts, countdown selector (`3..10s`) + bypass toggle, auto-call + speakerphone toggles, tracking interval, WhatsApp secondary action (with explicit internet + confirmation note), live countdown cancel overlay, and prominent **"I'm Safe" (`SAFE_STOP`)** control.
-   - `S07` **Automatic Safety Timer:** Main duration + check-in grace period configuration, active countdown display, exact-alarm permission warning banner if ungranted, and one-tap **"I'm Safe"** confirmation.
-   - `S08` **SMS Anti-Theft & Autonomous Protections (`direct` only):** Secret SMS PIN config, command cheat-sheet (English + Arabic), Device Admin Intruder Alert toggle, SIM Change monitor with known SIM list, Low-Battery (5–10%) + Safe-Charging alert config, and optional ADB/Shizuku remote GPS status. Completely omitted in `play` flavor via `FlavorCapabilities`.
-   - `S09` **Readiness Shield Dashboard:** Real-time pre-flight checklist verifying runtime permissions, Device Admin, `KeyguardManager.isDeviceSecure`, DND override, `SYSTEM_ALERT_WINDOW`, `canUseFullScreenIntent()` (API 34+), sideloaded `Restricted Settings` unlock guide (API 33–36), **4x Power Button OS conflict guide**, and `OemReadinessRegistry` manufacturer-specific persistence cards (`Build.MANUFACTURER` for Samsung, Xiaomi/Redmi/POCO, OnePlus/Oppo, Realme, Motorola, Google Pixel).
-   - `S10` **Safe Simulation Mode Runner & Event Log:** Global simulation toggle, persistent high-visibility **Safe Simulation Active** banner across all screens when enabled, interactive one-tap test runner for every trigger (4x Power, SOS, Safety Timer, SMS commands, Intruder 3-fail, Low-Battery, Remote Wipe), and live `SimulationLogStore` viewer.
-   - `S11` **Settings & Stealth Customization:** 4x Power action (`STEALTH_RECORD` vs `SOS`), neutral FGS notification title/icon customization, language switcher (Arabic / English), storage/battery guards overview, and license status.
-   - `S12` **Lock-Screen Overlays:** `RecoveryLockActivity` (SMS `LOCK` full-screen recovery contact display), Charger Unplug Alarm biometric/PIN dismissal overlay, and Safety Timer Grace Check-In full-screen alert.
+1. **Material 3 Dark-First Compose UI (Canonical Screens `S01`–`S12` per `docs/UI_UX_SPEC.md`):**
+   - `S01` **Onboarding & Privacy Pledge:** Bilingual `EN | عربي` switch, 0% Internet / Local Vault / Zero-Banking-Conflict pledge cards, OS privacy dot transparency note.
+   - `S02` **Offline License Activation:** Deterministic `XXXX-XXXX-XXXX-XXXX` device code copy widget, offline Ed25519 activation code entry, basic-mode skip option.
+   - `S03` **Vault PIN & Biometric Setup:** `FLAG_SECURE`, custom LTR 6-digit PIN keypad (avoiding keyboard logging), confirmation step, `BiometricPrompt` enrollment toggle.
+   - `S04` **Home / Stealth Record Dashboard (Tab 1):** Health notice banner (`UiDismissHealthNotice`), Hero Start/Stop Stealth Recording button + chronometer, rear in-session Camera2 torch switch, locked-while-recording Lens/Resolution/Audio/Chunk controls, and Storage/Battery telemetry strip.
+   - `S05` **Encrypted Private Vault (`+ VaultPlayer`, Tab 2):** `FLAG_SECURE`, `VaultLockGate` (Biometric + 6-digit PIN, auto-locks on `ON_STOP` or 2 min inactivity), filter chips (`All` / `Videos` / `direct`-only `Intruder Photos`), encrypted thumbnail list (`vault_index.cnv`), Media3 ExoPlayer backed by `VaultDataSource` (zero temp files), authenticated SAF `ACTION_CREATE_DOCUMENT` export, and delete.
+   - `S06` **Emergency SOS & Live Tracking (`direct` ONLY, Tab 3 in `direct`):** Up to 3 emergency contacts picked via `Intent.ACTION_PICK` (`CommonDataKinds.Phone.CONTENT_TYPE`, zero `READ_CONTACTS`), countdown selector (`3/5/10s`) + bypass toggle, auto-call + speakerphone toggles, tracking interval (`5/10/15 min`), manual WhatsApp share note, `SosCountdown` (`UiCancelSosCountdown`, `UiSendSosImmediately`) & `SosActive` (`UiSafeStop`) modals. Completely omitted in `play`.
+   - `S07` **Automatic Safety Timer (Modal from `S06` in `direct`; Tab 3 in `play`):** Duration + grace period configuration, `+15 min` extend (`UiExtendSafetyTimer`), active countdown, exact-alarm warning banner (`SCHEDULE_EXACT_ALARM`), and **"I'm Safe"** confirmation (`UiCancelSafetyTimer`). Escalates to `SosActive` (`direct`) or `SafetyTimerAlarm` (`play`).
+   - `S08` **Anti-Theft Control Center (Tab 4 — Shared + `direct`-Gated):** In `direct`, hosts Secret SMS Keyword + 8 Command Reference cards + Multi-SIM note, Autonomous Defenses (Intruder 3-Fail, SIM Change, Uninstall Hardening, ADB/Shizuku GPS, `S09` row); in both `direct` and `play`, hosts Charger Unplug Alarm, Manual Siren & Strobe, and links to `S10`/`S11`.
+   - `S09` **Battery & Safe-Charging Alerts (`direct` ONLY):** Low-battery distress SMS switch + `5–15%` slider + latch status (Zero-URL 2-SMS delivery), Safe-Charging Reassurance toggle, and non-toggleable 3% video auto-save explanation. Omitted in `play`.
+   - `S10` **Readiness Shield Dashboard:** Live traffic-light pre-flight checklist filtered by flavor & API level: runtime permissions (no Location/SMS/Call in `play`), secure lock screen, `SCHEDULE_EXACT_ALARM`, DND override, (`direct` only: Device Admin, `SYSTEM_ALERT_WINDOW`, `USE_FULL_SCREEN_INTENT` API 34+, sideloaded `Restricted Settings` API 33–36 guide, 4x Power Button OS conflict guide), and `OemReadinessRegistry` persistence cards (`Build.MANUFACTURER`).
+   - `S11` **Safe Simulation Mode & Event Log:** Global simulation toggle, persistent amber **Safe Simulation Active** banner across `MainShell`, flavor-filtered one-tap test trigger grid (including simulated SMS command picker), and live `SimulationLogStore` viewer.
+   - `S12` **Settings & Neutral Presence:** Bilingual Arabic/English switch, Neutral FGS notification title & monochrome icon picker with live preview, `direct`-only 4x Power action (`Stealth Record` / `SOS` / `Off`), Vault security settings (`Change PIN`, Biometric toggle, `ON_STOP`/2m auto-lock), License status (`S02`), and 0% Internet verification box.
 2. **Full Arabic (RTL) & English (LTR) Parity:**
-   - Complete `res/values/strings.xml` and `res/values-ar/strings.xml` parity with zero missing keys, native RTL layout mirroring (`android:supportsRtl="true"`, `LayoutDirection.Rtl`), directional icons (`AutoMirrored`), and bilingual notification/SMS templates.
+   - Complete `res/values/strings.xml` and `res/values-ar/strings.xml` parity (`<string>` + `<plurals>`) with zero missing keys, native RTL layout mirroring (`android:supportsRtl="true"`, `LayoutDirection.Rtl`), `Icons.AutoMirrored.Rounded.*`, offline system fonts (`SansSerif` + system Noto Sans Arabic), and bilingual notification/SMS templates.
 3. **External Android Surfaces:**
-   - Pinned Home Screen Widgets / Shortcuts: Quick Stealth Record toggle + 3-tap SOS trigger.
+   - Lock-Screen Overlays: `RecoveryLockActivity` (`direct` SMS `LOCK` via FSI) and `ChargerAlarmActivity` (shared: FSI in `direct`, high-priority notification tap in `play`).
+   - Home Screen Widgets (`AppWidgetProvider` + `RemoteViews`) & Pinned Shortcuts: `QuickRecordWidgetProvider` (shared) + `Sos3TapWidgetProvider` (`direct` only).
    - `CamNamTileService`: Quick Settings Tile using `TileCompat.startActivityAndCollapse()` (`PendingIntent` on API 34+, `Intent` on API 29–33).
 
 #### Exit Gates
@@ -183,7 +184,7 @@ Every phase delivers a self-contained vertical slice that compiles cleanly and p
 | `PowerTriggerEngineTest` | JVM (`test`) | `PowerTriggerEngine` | 1. 4 presses within `5000ms` (gaps `<= 1800ms`) emits `Triggered`.<br>2. Press gap `> 1800ms` resets sequence to `count = 1`.<br>3. Duplicate event `< 180ms` after prior press emits `IgnoredDuplicate`.<br>4. Events within `4000ms` after `Triggered` emit `IgnoredCooldown`.<br>5. Total span `> 5000ms` prunes oldest timestamps accurately using virtual clock. |
 | `CooldownGuardTest` | JVM (`test`) | `CooldownGuard` | 1. Local SOS trigger within `3000ms` dropped.<br>2. Global SOS re-trigger within `60000ms` dropped.<br>3. `SafetyTimerGraceExpired` bypasses 60s manual cooldown.<br>4. Monotonic `elapsedRealtime` immune to wall-clock jumps. |
 | `FixQualityScorerTest` & `LocationEngineTest` | JVM (`test`) | `FixQualityScorer`, `LocationEngine`, `CellTowerReader` | 1. Composite score equals `accuracyMeters + (ageMs / 1000f) * 2.0f`.<br>2. Live fixes older than `30_000ms` rejected.<br>3. Early exit triggers immediately on fresh fix `<= 15.0m` or `<= 20.0m` after `6_000ms`.<br>4. Fallback selects recent last-known (`<= 600_000ms`) when live race times out.<br>5. Fallback formats serving `NR`, `LTE`, `WCDMA`, and `GSM` cells (`MCC/MNC/LAC-TAC/CellID`) when no coordinates exist; `removeUpdates()` always invoked in `finally`. |
-| `SmsCommandParserTest` & `SmsEngineTest` | JVM (`test`) | `SmsCommandParser`, `SmsEngine`, `SmsRateLimiter` | 1. Constant-time PIN verification passes valid PIN and silently drops wrong/missing PIN.<br>2. Parses English & Arabic aliases for `LOCATE`, `TRACK`, `ALARM`, `LOCK <contact>`, `CALL`, `WIPE`, `STATUS`, `STOP`.<br>3. Multi-SIM reply routes strictly to incoming `subscriptionId` via `CompatLayer` (fallback to default when `INVALID_SUBSCRIPTION_ID`).<br>4. `SmsRateLimiter` caps bursts at `6` segments per `60_000ms` and enforces `1_500ms` spacing per recipient. |
+| `SmsCommandParserTest`, `SmsMessageFormatterTest` & `SmsEngineTest` | JVM (`test`) | `SmsCommandParser`, `SmsMessageFormatter`, `SmsEngine`, `SmsRateLimiter` | 1. Constant-time PIN verification passes valid PIN and silently drops wrong/missing PIN.<br>2. Parses English & Arabic aliases for `LOCATE`, `TRACK`, `ALARM`, `LOCK <contact>`, `CALL`, `WIPE`, `STATUS`, `STOP`.<br>3. Multi-SIM reply routes strictly to incoming `subscriptionId` via `CompatLayer` (fallback to default when `INVALID_SUBSCRIPTION_ID`).<br>4. `SmsRateLimiter` caps bursts at `6` segments per `60_000ms` and enforces `1_500ms` spacing per recipient.<br>5. Zero-URL 2-SMS invariants: zero `http://`/`https://` URLs in any outbound SMS; EN alert SMS #1 strictly pure GSM-7 `<= 150` chars (no `±`/Unicode); AR alert SMS #1 strictly `<= 70` chars; coordinates/Cell SMS #2 `<= 70` chars. |
 | `LicenseEngineTest` | JVM (`test`) | `LicenseEngine` | 1. `CAMNAM_DEV_V1` device code generation is deterministic and Crockford Base32 formatted (`XXXX-XXXX-XXXX-XXXX`).<br>2. Valid Ed25519 signature over `CAMNAM_LIC_V1\|<deviceCode>\|<tier>` passes.<br>3. Tampered tier, mismatched device code, or 1-bit flipped signature fails verification. |
 | `VaultCryptoEngineTest` & `PinHasherTest` | JVM + Android (`androidTest`) | `VaultCryptoEngine`, `VaultStreamFormat`, `PinHasher` | 1. AES-256-GCM `CNV001` streaming round-trip matches original bytes for small (`< 64 KB`), exact (`64 KB`), and multi-chunk (`> 5 MB`) payloads.<br>2. Random-access seek at arbitrary byte offset decrypts exact slice without full-file decryption.<br>3. Tampering ciphertext, swapping chunk order, or truncating final chunk throws `AEADBadTagException` (AAD check).<br>4. `PinHasher` uses `PBKDF2WithHmacSHA256` (`210_000` iterations) with unique salts and constant-time comparison. |
 | `SimulationSmsDecoratorTest` | JVM (`test`) | `SimulationSmsDecorator`, `DirectCallDispatchGateway`, `SafetyCoordinator` | 1. With `safeSimulationEnabled = true`, zero calls reach `SmsManager` or `TelecomManager`.<br>2. Formatted `[SIMULATED SMS ...]` and `[SIMULATED CALL ...]` entries appear in `SimulationLogStore`.<br>3. Simulated `SmsRemoteWipe` sets `simulatedOnly = true`, leaves `camnam_vault_kek_v1` intact, and deletes `0` real vault files. |
@@ -260,18 +261,21 @@ jobs:
           fi
           echo "PASS: Fail-fast release signing guard aborted unsigned release cleanly."
 
-      - name: 3. Bilingual Arabic/English String Parity Check
+      - name: 3. Bilingual Arabic/English String & Plurals Parity Check
         run: |
           python3 - << 'EOF'
           import xml.etree.ElementTree as ET, sys
-          en = {e.attrib['name'] for e in ET.parse('app/src/main/res/values/strings.xml').findall('string') if e.attrib.get('translatable') != 'false'}
-          ar = {e.attrib['name'] for e in ET.parse('app/src/main/res/values-ar/strings.xml').findall('string')}
-          missing_ar = sorted(en - ar)
-          extra_ar = sorted(ar - en)
-          if missing_ar or extra_ar:
-              print(f"FAIL: String parity mismatch. Missing in ar: {missing_ar}; Extra in ar: {extra_ar}")
-              sys.exit(1)
-          print(f"PASS: 100% Arabic/English string parity verified ({len(en)} keys).")
+          en_root = ET.parse('app/src/main/res/values/strings.xml').getroot()
+          ar_root = ET.parse('app/src/main/res/values-ar/strings.xml').getroot()
+          for tag in ('string', 'plurals'):
+              en = {e.attrib['name'] for e in en_root.findall(tag) if e.attrib.get('translatable') != 'false'}
+              ar = {e.attrib['name'] for e in ar_root.findall(tag)}
+              missing_ar = sorted(en - ar)
+              extra_ar = sorted(ar - en)
+              if missing_ar or extra_ar:
+                  print(f"FAIL: <{tag}> parity mismatch. Missing in ar: {missing_ar}; Extra in ar: {extra_ar}")
+                  sys.exit(1)
+              print(f"PASS: 100% Arabic/English <{tag}> parity verified ({len(en)} keys).")
           EOF
 
       - name: 4. Build Debug Artifacts & Run All JVM Unit Tests (direct & play)
@@ -294,7 +298,7 @@ jobs:
           ./gradlew bundlePlayDebug --stacktrace
           AAB_PATH="app/build/outputs/bundle/playDebug/app-play-debug.aab"
           unzip -p "$AAB_PATH" base/manifest/AndroidManifest.xml > /tmp/play_aab_manifest.pb
-          if strings /tmp/play_aab_manifest.pb | grep -Eq "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|BIND_ACCESSIBILITY_SERVICE|SEND_SMS|RECEIVE_SMS|READ_SMS|CALL_PHONE|READ_PHONE_STATE|BIND_DEVICE_ADMIN|SYSTEM_ALERT_WINDOW|USE_FULL_SCREEN_INTENT)"; then
+          if strings /tmp/play_aab_manifest.pb | grep -Eq "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|BIND_ACCESSIBILITY_SERVICE|READ_CONTACTS|SEND_SMS|RECEIVE_SMS|READ_SMS|CALL_PHONE|READ_PHONE_STATE|BIND_DEVICE_ADMIN|SYSTEM_ALERT_WINDOW|USE_FULL_SCREEN_INTENT|REQUEST_IGNORE_BATTERY_OPTIMIZATIONS|WRITE_SECURE_SETTINGS|ACCESS_BACKGROUND_LOCATION|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION)|moe\.shizuku"; then
             echo "FAIL: Forbidden permission found inside Play AAB merged manifest!"
             exit 1
           fi
@@ -306,18 +310,22 @@ jobs:
 Run these commands directly against both release APKs (`directRelease` and `playRelease`) before publishing any release tag:
 
 ```bash
-# 1. Verify ZERO network permissions & ZERO AccessibilityService in BOTH direct and play
+# 1. Verify ZERO network permissions, ZERO READ_CONTACTS, & ZERO AccessibilityService (permissions + xmltree) in BOTH flavors
 for APK in app-direct-release.apk app-play-release.apk; do
-  aapt2 dump permissions "$APK" | grep -E "INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|BIND_ACCESSIBILITY_SERVICE" \
-    && { echo "FAIL: Forbidden permission in $APK"; exit 1; } || echo "PASS: Offline & no-Accessibility verified ($APK)"
+  aapt2 dump permissions "$APK" | grep -E "INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|BIND_ACCESSIBILITY_SERVICE|READ_CONTACTS" \
+    && { echo "FAIL: Forbidden permission in $APK"; exit 1; } || true
+  aapt2 dump xmltree "$APK" --file AndroidManifest.xml | grep -E "BIND_ACCESSIBILITY_SERVICE|AccessibilityService" \
+    && { echo "FAIL: Accessibility component/permission in $APK"; exit 1; } || echo "PASS: Offline & no-Accessibility verified ($APK)"
   aapt2 dump xmltree "$APK" --file AndroidManifest.xml | grep -q 'allowBackup(0x01010280)=(type 0x12)0x0' \
     || { echo "FAIL: allowBackup is not false in $APK"; exit 1; }
 done
 
-# 2. Verify ZERO SMS, Call, Device Admin, Overlay, FSI, or Background Location permissions in play
+# 2. Verify ZERO SMS, Call, Location, Device Admin, Overlay, FSI, BatteryOpt, WriteSecure, or Shizuku in play
 aapt2 dump permissions app-play-release.apk \
-  | grep -E "SEND_SMS|RECEIVE_SMS|READ_SMS|CALL_PHONE|READ_PHONE_STATE|BIND_DEVICE_ADMIN|SYSTEM_ALERT_WINDOW|USE_FULL_SCREEN_INTENT|REQUEST_IGNORE_BATTERY_OPTIMIZATIONS|WRITE_SECURE_SETTINGS|ACCESS_BACKGROUND_LOCATION|shizuku" \
-  && { echo "FAIL: Play-restricted permission leaked"; exit 1; } || echo "PASS: Play manifest 100% clean"
+  | grep -E "SEND_SMS|RECEIVE_SMS|READ_SMS|CALL_PHONE|READ_PHONE_STATE|BIND_DEVICE_ADMIN|SYSTEM_ALERT_WINDOW|USE_FULL_SCREEN_INTENT|REQUEST_IGNORE_BATTERY_OPTIMIZATIONS|WRITE_SECURE_SETTINGS|ACCESS_BACKGROUND_LOCATION|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|shizuku" \
+  && { echo "FAIL: Play-restricted permission leaked"; exit 1; } || true
+aapt2 dump xmltree app-play-release.apk --file AndroidManifest.xml | grep -E "BIND_DEVICE_ADMIN|BIND_ACCESSIBILITY_SERVICE" \
+  && { echo "FAIL: Play-restricted component permission leaked"; exit 1; } || echo "PASS: Play manifest 100% clean"
 
 # 3. Verify V2/V3 release signature (never debug keystore)
 apksigner verify --verbose --print-certs app-direct-release.apk

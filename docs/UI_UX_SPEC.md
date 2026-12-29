@@ -56,8 +56,8 @@ All body text enforces a minimum **WCAG AA contrast ratio of 4.5:1** (`>= 3:1` f
 
 ### 1.2 Typography Scale & Offline Font Policy
 
-- **Zero Downloadable Fonts:** Because `INTERNET` permission is strictly stripped from the manifest, CamNam must **never** use Google Fonts downloadable-font providers. Bundle static `.ttf` subsets in `res/font/` or use platform system fonts (`FontFamily.SansSerif` / system Noto Sans Arabic).
-- **Recommended Bundled Pairing:** `Inter` (Latin/numerals) + `IBM Plex Sans Arabic` (Arabic), with `FontFamily.Monospace` for technical tokens.
+- **Zero Downloadable Fonts:** Because `INTERNET` permission is strictly stripped from the manifest, CamNam must **never** use Google Fonts downloadable-font providers.
+- **v1.0 Baseline Font Policy:** Use platform offline system fonts (`FontFamily.SansSerif` + system Noto Sans Arabic, with `FontFamily.Monospace` for technical tokens) to guarantee zero APK bloat and native Arabic shaping out of the box (optional static `.ttf` bundles in `res/font/` may replace these later without changing typography tokens).
 - **Tabular Numerals (`tnum`):** All timers, countdowns, durations, battery percentages, and coordinates must apply `fontFeatureSettings = "tnum"` to prevent horizontal jitter during ticks.
 - **Dynamic Type Scaling:** All screens must support Android font scaling up to `2.0x`. Buttons use `Modifier.heightIn(min = 48.dp)` (never fixed `height` that clips scaled text), and all screen bodies sit inside vertically scrollable containers.
 
@@ -109,13 +109,13 @@ All body text enforces a minimum **WCAG AA contrast ratio of 4.5:1** (`>= 3:1` f
      - Phone numbers (`+20 100 123 4567`)
      - GPS coordinates (`30.044420, 31.235712`) and Cell Tower tuples (`MCC:602 MNC:01 LAC:1234 CID:56789`)
      - SMS command syntax & tokens (`<PIN> LOCATE`, `<PIN> TRACK`, `<PIN> ALARM`, `<PIN> LOCK <PHONE>`, `<PIN> CALL`, `<PIN> WIPE`, `<PIN> STATUS`, `<PIN> STOP`)
-     - Deterministic device codes and Ed25519 activation codes (`CAM-XXXX-XXXX-XXXX`)
+     - Deterministic device codes and Ed25519 activation codes (`XXXX-XXXX-XXXX-XXXX`, 16-char Crockford Base32)
      - Numeric PIN keypads (`1 2 3` / `4 5 6` / `7 8 9` / `0`), durations (`00:04:12`), and ADB commands.
 5. **String-Resource Parity Rules:**
    - `res/values/strings.xml` (English) and `res/values-ar/strings.xml` (Arabic) must maintain **100% key parity**. Android Lint `MissingTranslation` and `ExtraTranslation` are configured as build-failing errors in CI.
    - Never concatenate translated fragments in Kotlin; use positional format specifiers (`%1$s`, `%2$d`).
    - Use `<plurals>` with full Arabic plural categories (`zero`, `one`, `two`, `few`, `many`, `other`) for counts (contacts, failed unlocks, recordings, minutes, readiness checks).
-   - Outgoing SMS templates (`direct` flavor) use concise GSM-7-safe English tokens by default for emergency reliability and lower segment count, with an optional localized Arabic SMS toggle clearly noting 70-character UCS-2 segmentation.
+   - Outgoing SMS templates (`direct` flavor) follow the **Zero-URL 2-SMS Single-Segment Protocol** (never embedding `http://`/`https://` links so carrier anti-smishing firewalls and Google Messages spam filters never block alerts, even from unknown SIMs): **SMS #1** is strictly single-segment alert text (`<= 150` chars pure GSM-7 English by default, or `<= 70` chars UCS-2 Arabic when the optional Arabic SMS toggle is enabled); **SMS #2** sends pure copy-pasteable coordinates (`30.044420, 31.235712 (Acc 12m)`) or raw Cell Tower tuple (`CELL LTE MCC:602 MNC:01 LAC:1234 CID:56789`).
 
 ---
 
@@ -213,16 +213,16 @@ Flavor differences are enforced at compile time via a `FlavorCapabilities` inter
 
 | Feature / UI Surface | `direct` Flavor (`src/direct`) | `play` Flavor (`src/play`) |
 | :--- | :--- | :--- |
-| **Bottom Nav Tab 3** | `S06` Emergency SOS & Live Tracking | `S07` Automatic Safety Timer (local alarm + manual share escalation) |
+| **Bottom Nav Tab 3** | `S06` Emergency SOS & Live Tracking | `S07` Automatic Safety Timer (`SafetyTimerAlarm` local alarm + manual share prompt) |
 | **`S04` 4x Power Lock-Screen Hint** | Visible (links to `S10` conflict guide & `S12`) | **Hidden** (zero trampoline / SAW references) |
 | **`S05` Intruder Photos Filter Chip** | Visible (`All` / `Videos` / `Intruder Photos`) | **Hidden** (shows `All` / `Videos` only; no Device Admin) |
-| **`S06` Emergency SOS & Live Tracking** | Full screen (3 contacts, SMS, GPS tracking, Auto-Call, WhatsApp manual share) | **Route omitted & hidden** |
-| **`S07` Automatic Safety Timer** | Accessible from `S06`; escalates to Full SOS (`P2`) | Promoted to Tab 3; escalates to local max-volume alarm + manual WhatsApp share prompt |
+| **`S06` Emergency SOS & Live Tracking** | Full screen (3 contacts via `ACTION_PICK` Phone URI, SMS, GPS tracking, Auto-Call, WhatsApp manual share) | **Route omitted & hidden** |
+| **`S07` Automatic Safety Timer** | Accessible from `S06`; escalates to Full SOS (`P2` `SosActive`) | Promoted to Tab 3; escalates to `P2` `SafetyTimerAlarm` (local max-volume alarm + manual share prompt) |
 | **`S08` SMS Anti-Theft (Keyword, 8 Command Cards, Multi-SIM note)** | Visible & active | **Completely hidden** |
 | **`S08` Autonomous Defenses (Intruder 3-Fail, SIM Change, Uninstall Hardening, ADB/Shizuku GPS)** | Visible & active | **Completely hidden** |
-| **`S08` Charger Unplug Alarm + Manual Siren & Strobe** | Visible & active | Visible & active (primary content of Tab 4) |
+| **`S08` Charger Unplug Alarm + Manual Siren & Strobe** | Visible & active | Visible & active (primary content of Tab 4; `ChargerAlarmActivity` opens via high-priority notification tap) |
 | **`S09` Battery & Safe-Charging Alerts** | Route & `S08` entry card visible | **Route omitted & hidden** (3% video auto-save stays active automatically in `RecordingEngine`, noted in `S04`) |
-| **`S10` Readiness Shield Checks** | All checks: Camera, Mic, Location, Notifications, Exact Alarm, DND, SMS, Call, Device Admin, SAW, FSI (API 34+), Restricted Settings (API 35–36), 4x Power Conflict, OEM Persistence | Play-safe checks only: Camera, Mic, Notifications, Exact Alarm, DND, Secure Lock Screen, OEM Persistence (SMS, Call, Device Admin, SAW, FSI, Restricted Settings, 4x Power Conflict **hidden**) |
+| **`S10` Readiness Shield Checks** | All checks: Camera, Mic, Location, Notifications, Exact Alarm, DND, SMS, Call, Device Admin, SAW, FSI (API 34+), Restricted Settings (API 33–36), 4x Power Conflict, OEM Persistence | Play-safe checks only: Camera, Mic, Notifications, Exact Alarm, DND, Secure Lock Screen, OEM Persistence (Location, SMS, Call, Device Admin, SAW, FSI, Restricted Settings, 4x Power Conflict **hidden**) |
 | **`S11` Safe Simulation Triggers** | All 7 triggers (4x Power, SOS, Simulated SMS, Safety Timer, Intruder, Low-Battery, Charger Unplug) | Play-safe triggers only (Safety Timer Expiry, Charger Unplug Alarm) |
 | **`S12` 4x Power Button Action Selector** | Visible (`Stealth Record` / `SOS` / `Off`) | **Hidden** |
 | **Home Widget: 3-Tap SOS** | Enabled in `src/direct/AndroidManifest.xml` | **Disabled / omitted** in `src/play` |
@@ -266,7 +266,7 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
     - **Verification Status Card:** Pill badge (`Unverified` Neutral, `Activated — Ed25519 Verified` Green `StatusReadyContainer`, or `Invalid Signature` Red `StatusErrorContainer`).
     - **Device Code Card (`SurfaceContainer`):**
       - Label: "Your Deterministic Device Code".
-      - LTR-isolated `MonoCode` box displaying `CAM-XXXX-XXXX-XXXX` with trailing `48dp` **Copy** `IconButton`.
+      - LTR-isolated `MonoCode` box displaying `XXXX-XXXX-XXXX-XXXX` (16-char Crockford Base32) with trailing `48dp` **Copy** `IconButton`.
       - Helper text explaining the code is computed locally and never transmitted.
     - **Activation Code Input Card:**
       - `OutlinedTextField` (LTR forced, `MonoCode`, multi-line max 3 lines, auto-uppercase/trim whitespace) + trailing **Paste** `IconButton`.
@@ -313,7 +313,7 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
 - **Layout Structure:**
   - `TopAppBar`: Neutral title ("CamNam" or user's neutral label), trailing **Readiness Shield Pill** (`S10`) and **Settings Icon** (`S12`).
   - `Column` (`verticalScroll`, `16dp` padding, `16dp` gaps):
-    - **Health Notice Card** (conditional on `telemetry.activeHealthNotice != null`): Amber/Red dismissible banner (e.g., *"Recording auto-saved at 3% battery"*, *"Storage below 250 MB"*, *"Overlay permission needed for lock-screen start"* with "Fix" CTA -> `S10`).
+    - **Health Notice Card** (conditional on `telemetry.activeHealthNotice != null`): Amber/Red dismissible banner (`UiDismissHealthNotice`) (e.g., *"Recording auto-saved at 3% battery"*, *"Storage below 250 MB"*, *"Overlay permission needed for lock-screen start"* with "Fix" CTA -> `S10`).
     - **Hero Stealth Record Card (`SurfaceContainer` when `Idle`, `StealthSurface` with `StealthBorder` when `StealthRecord`):**
       - Status row: Muted dot + `"Ready"` (`Idle`) OR muted `StealthAccent` dot + live LTR tabular chronometer `00:04:18` (`StealthRecord`) OR spinner + `"Finalizing & encrypting..."` (`FlushingMedia`).
       - Full-width `72dp` primary trigger button:
@@ -333,7 +333,7 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
 - **Validation / Empty / Error States:**
   - Missing Camera (or Mic when Audio is ON) permission -> Hero button changes to **"Grant Camera Permission"** -> deep-links to `S10`.
   - Free storage `< 250 MB` or battery `<= 3%` -> Hero Start button disabled with inline `StatusErrorContainer` reason.
-  - Higher-priority mode active (`P1–P3`: `SosCountdown`, `SosActive`, `AntiTheft*`, `RemoteWipe`) -> Hero Start button disabled with reason `"Paused while higher-priority safety mode is active"`.
+  - Higher-priority mode active (`P1–P3`: `SosCountdown`, `SosActive`, `SafetyTimerAlarm`, `AntiTheft*`, `RemoteWipe`) -> Hero Start button disabled with reason `"Paused while higher-priority safety mode is active"`.
   - `FgsStartNotAllowed` -> Shows high-visibility inline card explaining lock-screen start requires `SYSTEM_ALERT_WINDOW` (`direct`) or foreground tap.
 
 ### S05 — Encrypted Private Vault
@@ -342,7 +342,7 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
 - **Purpose:** Provide Biometric/PIN-gated access to AES-256-GCM encrypted videos and intruder photos with secure in-memory playback, deletion, and explicit user-confirmed export.
 - **Entry Points:** Bottom Nav / NavRail Tab 2.
 - **Layout Structure:**
-  - **Window Security:** `FLAG_SECURE` applied unconditionally whenever `S05` or `VaultPlayer` is composed. Auto-locks immediately when the app moves to background (`ON_STOP`).
+  - **Window Security:** `FLAG_SECURE` applied unconditionally whenever `S05` or `VaultPlayer` is composed. Auto-locks immediately when the app moves to background (`ON_STOP`) or after `2 minutes` of inactivity.
   - **Locked State (`VaultLockGate`):**
     - Centered lock emblem, `"Private Vault Locked"`, primary `52dp` button **"Unlock with Biometrics"** (if enrolled) + embedded LTR 6-digit PIN pad fallback.
   - **Unlocked State (`Scaffold`):**
@@ -353,7 +353,7 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
       - Center metadata column: Date & time (LTR), Duration (`00:02:14`, LTR) or `"Intruder Photo"`, File size (`42.8 MB`, LTR), Lens pill (`Rear`/`Front`), optional amber `"Recovered"` badge (for `vault/staging/` crash-recovered segments).
       - Trailing `48dp` overflow menu (`Play/View`, `Export Unencrypted...`, `Delete`).
   - **Secure In-App Player / Viewer (`Route.VaultPlayer`):**
-    - Full-screen dark canvas (`SurfaceBase`), ExoPlayer/MediaPlayer backed by in-memory decrypting `MediaDataSource` (zero plaintext temp files).
+    - Full-screen dark canvas (`SurfaceBase`), Media3 `ExoPlayer` backed by in-memory decrypting `VaultDataSource` (`BaseDataSource`, zero plaintext temp files).
     - Transport controls (LTR-forced scrubber and play/pause/mute), top bar with Back, Export, and Delete buttons.
 - **Key Interactive Components:**
   - `BiometricPrompt` / PIN gate, media filter chips, tap-to-play, long-press multi-select, Delete confirmation dialog, Export high-friction confirmation dialog -> Android SAF (`ACTION_CREATE_DOCUMENT`).
@@ -374,7 +374,7 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
     - **Hero SOS Trigger Button:** Full-width `68dp` `SosCrimson` (`#DC2626`) button — **"Trigger Emergency SOS"** (`UiTriggerSos`). Shows live `60s` cooldown timer if within global SOS cooldown.
     - **Emergency Contacts Card (Max 3):**
       - Up to 3 rows showing Contact Name + LTR phone number + **"Primary — Auto-Call"** badge on Contact #1 + remove/reorder buttons.
-      - **"Add Emergency Contact (N/3)"** tonal button (opens Android contact picker or manual phone entry dialog).
+      - **"Add Emergency Contact (N/3)"** tonal button (opens custom `Intent.ACTION_PICK` with `CommonDataKinds.Phone.CONTENT_TYPE` — zero `READ_CONTACTS` permission — or manual phone entry dialog).
     - **SOS Behavior Card:**
       - Countdown duration chips: `3s` / `5s` / `10s`.
       - `Switch`: **"Instant Trigger (Bypass Countdown)"**.
@@ -388,7 +388,7 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
   - Full-bleed `SosContainer` dark-crimson background.
   - Centered `displayLarge` (`56sp` `tnum`) countdown ring (`remainingSeconds`), subtitle `"Sending offline SOS SMS & calling Primary Contact"`.
   - Full-width `72dp` high-contrast `SurfaceContainerHighest` button: **"Cancel SOS"** (`UiCancelSosCountdown`).
-  - Secondary `TextButton`: **"Send Immediately"**.
+  - Secondary `TextButton`: **"Send Immediately"** (`UiSendSosImmediately`).
 - **Layout Structure (`SosActive` Full-Screen Modal):**
   - Full-bleed dark surface with `SosCrimson` top status bar (`"SOS ACTIVE — Hidden from Recents"`).
   - Status summary card: Elapsed duration (`tnum`), Contacts notified (`N/3`), Auto-Call status, Last GPS fix time & accuracy (or `"Cell Tower Fallback: MCC/MNC/LAC/CID"` in LTR `MonoCode`), Remaining 2-hour tracking cap.
@@ -414,7 +414,7 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
     - Full-width `56dp` primary button: **"Arm Safety Timer"** (`UiArmSafetyTimer`).
   - **State B — `SafetyTimerStatus.Armed`:**
     - Large centered `displayLarge` (`56sp` `tnum`) countdown to main deadline + exact check-in wall-clock time (LTR).
-    - Tonal button: **"+15 min"** (extends deadline cleanly).
+    - Tonal button: **"+15 min"** (`UiExtendSafetyTimer` — extends deadline cleanly).
     - Full-width `64dp` `StatusReady` button: **"I'm Safe — Disarm Timer"** (`UiCancelSafetyTimer`).
   - **State C — `SafetyTimerStatus.GracePeriod`:**
     - Pulsing `SimulationAmber` / `SosCrimson` urgency header: **"Check-In Required!"**
@@ -471,11 +471,11 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
   - `Column` (`verticalScroll`, `16dp` padding):
     - **Low-Battery Distress Card:**
       - `Switch`: `"Send Low-Battery Distress SMS"`.
-      - Discrete `Slider` (`5%` to `10%`, `5` steps, LTR value badge e.g. `7%`).
-      - Status footer: `"Sends 1 SMS with battery % and last location to N emergency contacts"` + live latch badge (`"Standby"` vs `"Alert sent — resets on recharge"`).
+      - Discrete `Slider` (`5%` to `15%`, `10` steps, LTR value badge e.g. `10%`).
+      - Status footer: `"Sends 2 short SMS (alert + raw coordinates, zero links) with battery % and last location to N emergency contacts"` + live latch badge (`"Standby"` vs `"Alert sent — resets on recharge"`).
     - **Safe-Charging Reassurance Card:**
       - `Switch` (enabled only when Low-Battery Distress is ON): `"Send Safe-Charging Reassurance SMS"`.
-      - Description: `"Automatically sends 1 reassurance SMS when plugged into power after a low-battery alert."`
+      - Description: `"Automatically sends 1 short reassurance SMS (zero links) when plugged into power after a low-battery alert."`
     - **Mandatory 3% Recording Protection Card (`SurfaceContainerLow`, Non-Toggleable):**
       - Shield/Battery icon + `"Emergency 3% Video Auto-Save (Always Active)"`.
       - Explains that if battery drops to `3%` during `StealthRecord`, CamNam immediately flushes the MP4 `moov` atom, encrypts the segment to the vault, and stops recording cleanly.
@@ -493,15 +493,15 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
   - `LazyColumn` (`16dp` padding, `12dp` gaps):
     - **Summary Header Card:** Large traffic-light shield badge (`Ready` Green / `N Warnings` Yellow / `N Critical Blockers` Red), linear progress bar (`X / Y Ready`), and detected device summary (`Build.MANUFACTURER` + Android API version, LTR).
     - **Group 1 — Runtime Permissions:**
-      - Rows for Camera, Microphone, Location (two-step Fine -> Background on API 29–30), Notifications (API 33+), and (`direct` only) SMS & Phone Call. Each row shows Green/Red dot + direct **"Fix"** `TextButton` (`48dp` target).
+      - Rows for Camera, Microphone, Notifications (API 33+), and (`direct` only) Location (two-step Fine -> Background on API 29–30), SMS & Phone Call. Each row shows Green/Red dot + direct **"Fix"** `TextButton` (`48dp` target).
     - **Group 2 — Security & Special OS Access:**
       - Secure Lock Screen (`KeyguardManager.isDeviceSecure`) — deep-links to Security settings if unset.
-      - Exact Alarms (`SCHEDULE_EXACT_ALARM`, API 31+) — deep-links to `ACTION_REQUEST_SCHEDULE_EXACT_ALARM`.
+      - Exact Alarms (`SCHEDULE_EXACT_ALARM`, API 31+; denied by default on API 34+) — deep-links to `ACTION_REQUEST_SCHEDULE_EXACT_ALARM`.
       - DND Override (`ACCESS_NOTIFICATION_POLICY`) — deep-links to `ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS`.
       - *`direct` only:* Device Admin Active -> `ACTION_ADD_DEVICE_ADMIN`.
       - *`direct` only:* Display Over Other Apps (`SYSTEM_ALERT_WINDOW`) -> `ACTION_MANAGE_OVERLAY_PERMISSION` (notes requirement for API 34–36 lock-screen trampoline).
       - *`direct` only, API 34+:* Full-Screen Intent (`USE_FULL_SCREEN_INTENT`) -> `ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT`.
-      - *`direct` only, API 35–36 sideloaded APK:* **Restricted Settings Unlock Guide** expandable card with 3 numbered steps (`Open App Info` -> `Tap 3-dot menu` -> `Allow restricted settings`) + direct **"Open App Info"** button.
+      - *`direct` only, API 33–36 sideloaded APK:* **Restricted Settings Unlock Guide** expandable card (Device Admin on API 33+, SMS on API 35–36) with 3 numbered steps (`Open App Info` -> `Tap 3-dot menu` -> `Allow restricted settings`) + direct **"Open App Info"** button.
     - **Group 3 — 4x Power Button OS Gesture Conflict Guide (`direct` only):**
       - Interactive card with manual **"I've Disabled Conflicting Gestures"** confirmation checkbox (transitions Yellow -> Green):
         - Instructs disabling *Double-press Power for Camera* and *Double-press Side Key for Wallet/Apps*.
@@ -561,7 +561,7 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
   - **Vault Security Card:**
     - Row: **"Change Vault PIN"** -> `S03(isChangeFlow = true)` (requires current PIN/Biometric verification first).
     - `Switch`: **"Biometric Vault Unlock"**.
-    - Read-only row: `"Auto-Lock Vault: Immediately on background"`.
+    - Read-only row: `"Auto-Lock Vault: Immediately on background or after 2 min inactivity"`.
   - **About & Offline Verification Card:**
     - Row: **"Offline License Status"** (`Verified` Green / `Basic Mode` Neutral) -> `S02(fromSettings = true)`.
     - **0% Internet Verification Box (`StatusReadyContainer`):** Lists `INTERNET`, `ACCESS_NETWORK_STATE`, and `ACCESS_WIFI_STATE` with `"Stripped from Manifest"` checkmarks.
@@ -589,6 +589,9 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
 ### 4.2 Charger Unplug Alarm Dismiss Screen (`ChargerAlarmActivity` — `ChargerAlarm`, Shared)
 
 - **Trigger:** `ChargerDisconnected` while `telemetry.chargerAlarmArmed == true` and P1–P4 are `Idle`.
+- **Flavor Launch Path:**
+  - **`direct` flavor:** Launches `ChargerAlarmActivity` directly over the lock screen via Full-Screen Intent (`USE_FULL_SCREEN_INTENT`) alongside `AlarmService`.
+  - **`play` flavor:** Plays max-volume `USAGE_ALARM` siren (using `WatchdogService`-hosted audio fallback if Android 12–16 blocks background `mediaPlayback` FGS) and posts a high-priority notification (*"Charger Unplugged — Tap to Verify & Silence"*) that opens `ChargerAlarmActivity` (`showWhenLocked="true"`) on tap without requiring `USE_FULL_SCREEN_INTENT`.
 - **Window Flags:** `setShowWhenLocked(true)`, `setTurnScreenOn(true)`, `FLAG_KEEP_SCREEN_ON`, `FLAG_SECURE`.
 - **UI Layout:**
   - Full-screen dark canvas with pulsing `SosCrimson` border/header (`"CHARGER UNPLUGGED"`).
@@ -602,7 +605,7 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
 | :--- | :--- | :--- |
 | **Quick Stealth Record Widget / Pinned Shortcut** (`1x1` or `2x1`) | `direct` & `play` | Neutral dark tile (`SurfaceContainer`, `OutlineVariant` border) with neutral icon (matches `S12` neutral style).<br>- **Idle:** Muted icon + `"Record"`. Tap dispatches `WidgetQuickRecordToggle` -> `StealthRecord`.<br>- **Active (`StealthRecord`):** Subtle `StealthAccent` border + `"Stop"`. Tap dispatches `WidgetQuickRecordToggle` -> `FlushingMedia` -> `Idle`.<br>- **Busy (`FlushingMedia` / P1–P3):** Muted state; tap shows brief neutral toast without interrupting higher-priority mode. |
 | **3-Tap SOS Widget / Pinned Shortcut** (`2x1`) | `direct` ONLY | Dark card with `SosCrimson` accent border and 3 small progress dots (`○ ○ ○`).<br>- **Tap 1 / Tap 2 (within `2000ms` window):** Fills dots (`● ○ ○` -> `● ● ○`) with light haptic tick; auto-resets after `2000ms` to prevent pocket triggers.<br>- **Tap 3:** Fills all dots (`● ● ●`) and dispatches `WidgetSos3TapTriggered` (subject to 3s local debounce & 60s SOS cooldown). |
-| **Quick Settings Tile (`CamNamRecordTileService`)** | `direct` & `play` | Monochrome neutral icon from `S12`.<br>- **`Tile.STATE_INACTIVE` (`Idle`):** Label `"Record"` (or neutral alias), Subtitle `"Ready"`. Tap starts `StealthRecord`.<br>- **`Tile.STATE_ACTIVE` (`StealthRecord`):** Label `"Recording"`, Subtitle `"Tap to stop"`. Tap stops & encrypts.<br>- **`Tile.STATE_UNAVAILABLE`:** Shown during `FlushingMedia` (`"Saving..."`), P1–P3 active (`"Emergency Active"`), or missing Camera permission (`"Setup Required"`). |
+| **Quick Settings Tile (`CamNamTileService`)** | `direct` & `play` | Monochrome neutral icon from `S12`.<br>- **`Tile.STATE_INACTIVE` (`Idle`):** Label `"Record"` (or neutral alias), Subtitle `"Ready"`. Tap starts `StealthRecord`.<br>- **`Tile.STATE_ACTIVE` (`StealthRecord`):** Label `"Recording"`, Subtitle `"Tap to stop"`. Tap stops & encrypts.<br>- **`Tile.STATE_UNAVAILABLE`:** Shown during `FlushingMedia` (`"Saving..."`), P1–P3 active (`"Emergency Active"`), or missing Camera permission (`"Setup Required"`). |
 
 ### 4.4 Neutral Foreground Service Notifications & Invisible Trampoline
 
@@ -629,12 +632,13 @@ Every `SafetyState` emitted by `SafetyCoordinator` (`StateFlow<SafetySnapshot>`)
 | **`Idle`** (`P99`) | Hidden (unless `TelemetryState` banner active) | Visible (`false`) — allows OEM Lock in Recents | All flavor-eligible controls across `S04`–`S12` | In-session Recording Torch (`S04`); Charger Alarm Arm if unplugged (`S08`) | Baseline resting state; entering `Idle` dismisses all active-mode modals and restores Recents. |
 | **`FlushingMedia`** (`Inherited P1–P4`) | `StealthSurface` banner: `"Finalizing & encrypting video..."` (with spinner, non-dismissible) | Preserved from prior state (`true`) until `Idle` | `"I'm Safe"` / `SmsRemoteWipe` (overrides `postFlushAction`) | `S04` Record Start/Stop, all capture settings, `S08` Manual Siren/Charger Arm, QS Tile (`UNAVAILABLE`) | Acts as visual bridge during `NonCancellable` MP4 `moov` flush. Transitions cleanly to `Idle` or preempting P1–P3 screen upon `MediaFlushCompleted`. |
 | **`StealthRecord`** (`P4`) | Discreet `StealthSurface` banner: muted dot + native chronometer + `"Stop"` action | **Hidden (`true`)** | `S04` Stop button, `S04` Rear Torch toggle (`FLASH_MODE_TORCH`), `S06` SOS trigger (P2 preempts), `S07` Safety Timer arm/disarm, `S05` Vault browse | `S04` Lens/Resolution/Audio/Segment pickers; `S08` Manual Siren & Charger Arm (P5 blocked by P4) | If preempted by P1–P3, switches immediately to `FlushingMedia` banner (keeping Recents hidden for P2) before opening target P2/P3 modal. |
-| **`SosCountdown`** (`P2`) | `SosCrimson` banner (if user navigates away): `"SOS in Ns — Tap to Cancel"` | Visible until `SosActive` (or stays `true` if escalated from `StealthRecord`) | `S06` **"Cancel SOS"** (`UiCancelSosCountdown`), **"Send Immediately"**, `UiSafeStop` | `S04` Record Start, `S08` Manual Siren/Charger Arm, `S06` contact editing, QS Tile (`UNAVAILABLE`) | Full-screen `SosCountdown` modal overlays active tab. Canceling returns to `Idle`; expiry transitions directly to `SosActive` modal. |
+| **`SosCountdown`** (`P2`) | `SosCrimson` banner (if user navigates away): `"SOS in Ns — Tap to Cancel"` | Visible until `SosActive` (or stays `true` if escalated from `StealthRecord`) | `S06` **"Cancel SOS"** (`UiCancelSosCountdown`), **"Send Immediately"** (`UiSendSosImmediately`), `UiSafeStop` | `S04` Record Start, `S08` Manual Siren/Charger Arm, `S06` contact editing, QS Tile (`UNAVAILABLE`) | Full-screen `SosCountdown` modal overlays active tab. Canceling returns to `Idle`; expiry transitions directly to `SosActive` modal. |
 | **`SosActive`** (`P2`) | `SosCrimson` banner: `"SOS ACTIVE • N contacts"` + `"I'm Safe"` action | **Hidden (`true`)** | **"I'm Safe" (`SAFE_STOP`)** across `S06` & global banner, `S05` Vault view | `S04` Record Start, `S06` contact/setting edits, `S08` all P3/P5 triggers, QS Tile (`UNAVAILABLE`) | Dominates P3–P5 (all lower triggers ignored silently). Preempted only by `UiSafeStop` / `SmsStopAll` (`Idle`) or `SmsRemoteWipe` (`RemoteWipe`). |
+| **`SafetyTimerAlarm`** (`P2`, `play`) | `SosCrimson` banner: `"SAFETY TIMER ALARM"` + `"I'm Safe"` & `"Share"` actions | Visible (`false`) | **"I'm Safe"** (`UiSafeStop` / `UiCancelSafetyTimer`), manual share sheet | `S04` Record Start, `S08` P5 triggers, QS Tile (`UNAVAILABLE`) | Play-flavor P2 escalation; preempts P4/P5 cleanly and stops local alarm upon `"I'm Safe"`. |
 | **`AntiTheftAlarmFlash`** (`P3`) | `SosContainer` / `SosCrimsonBright` banner: `"Anti-Theft Alarm Active"` + `"Stop"` | Visible (`false`) | `UiSafeStop`, `S06` SOS trigger (P2 preempts) | `S04` Record Start, `S08` Manual Siren & Charger Arm (P5), QS Tile (`UNAVAILABLE`) | If `SmsCallbackCall` arrives, alarm banner swaps seamlessly to `AntiTheftCallbackCall` after 200ms audio teardown. If P2 SOS triggers, opens `SosCountdown`/`SosActive`. |
 | **`AntiTheftLockMessage`** (`P3`) | `SosContainer` banner (when unlocked): `"Recovery Lock Active"` + `"Dismiss"` | Visible (`false`) | `RecoveryLockActivity` **"Call Owner"**; `UiSafeStop` once unlocked | `S04` Record Start, `S08` P5 triggers, QS Tile (`UNAVAILABLE`) | Renders `RecoveryLockActivity` over lock screen via FSI. Dismissed automatically on `SmsStopAll`, `SmsCallbackCall`, `SmsRemoteWipe`, or P2 SOS. |
 | **`AntiTheftCallbackCall`** (`P3`) | `SosContainer` banner: `"Anti-Theft Callback Active"` + `"Stop"` | Visible (`false`) | System call UI, `UiSafeStop`, P2 SOS | `S04` Record Start (Mic leased), `S08` P5 triggers, QS Tile (`UNAVAILABLE`) | Preempts `AntiTheftAlarmFlash` silently before dialing; preempted by P1 or P2. |
-| **`ChargerAlarm`** (`P5`) | `SosCrimson` banner + full-screen `ChargerAlarmActivity` over lock screen | Visible (`false`) | Biometric / Vault PIN dismissal (`UiDismissChargerAlarmAuthenticated`) | Back/swipe dismissal; P5 Manual Siren | Immediately dismissed and silenced if any P1–P4 mode (including `StealthRecord`, `SosActive`, or `AntiTheft*`) preempts it. |
+| **`ChargerAlarm`** (`P5`) | `SosCrimson` banner + `ChargerAlarmActivity` (FSI in `direct`; high-priority notification in `play`) | Visible (`false`) | Biometric / Vault PIN dismissal (`UiDismissChargerAlarmAuthenticated`) | Back/swipe dismissal; P5 Manual Siren | Immediately dismissed and silenced if any P1–P4 mode (including `StealthRecord`, `SosActive`, or `AntiTheft*`) preempts it. |
 | **`ManualSiren`** (`P5`) | `SosContainer` banner: `"Manual Siren Active"` + `"Stop"` | Visible (`false`) | `S08` **"Stop Siren"** (`UiStopManualSiren`), any P1–P4 trigger | Charger Unplug Alarm trigger (P5 mutual exclusion) | Immediately silenced and torch turned off if any P1–P4 mode preempts it. |
 | **`IntruderCapture`** (`P5`) | None (strictly silent, `< 1.5s` transient capture) | Visible (`false`) | All P1–P4 triggers (preempt immediately) | None (returns automatically to `Idle` on `IntruderCaptureCompleted`) | Aborted cleanly with zero UI disruption if P1–P4 triggers mid-shutter; skipped completely if `StealthRecord` is already active. |
 | **`RemoteWipe`** (`P1`) | `SosCrimson` blocking modal/banner: `"Wiping Encrypted Vault..."` (or `"Simulating Vault Wipe..."` in Safe Simulation) | Restored to `false` on completion | None (atomic P1 execution; `UiSafeStop` is a no-op until completion) | All controls across app locked during wipe; QS Tile (`UNAVAILABLE`) | Preempts all P2–P5 modes (aborts `StealthRecord` with `discardStaging = true`). On `RemoteWipeCompleted`, returns to `Idle` and resets `S05` Vault to Empty State. |
@@ -647,4 +651,4 @@ Because `TelemetryState` runs concurrently without holding Camera, Mic, Torch, o
 - **`safetyTimer == Armed`:** Displays a compact `PrimaryContainer` pill/sub-banner (`"Safety Timer: 24m left"` — tap opens `S07`).
 - **`safetyTimer == GracePeriod`:** Escalates to a high-priority pulsing `SimulationAmber` banner (`"Check-In Required: 00:45"` + `"I'm Safe"` button) without interrupting active `StealthRecord` or `ChargerAlarm` until `SafetyTimerGraceExpired`.
 - **`sosTrackingSession != null` or `antiTheftTrackingSession != null`:** Shows subtle GPS telemetry indicator inside active SOS/Anti-Theft cards (`"GPS Active • N updates sent"`).
-- **`activeHealthNotice != null`:** Renders a dismissible inline warning card on `S04` (and `S10` if permission-related) until acknowledged or resolved.
+- **`activeHealthNotice != null`:** Renders a dismissible inline warning card on `S04` (and `S10` if permission-related) until acknowledged (`UiDismissHealthNotice`) or resolved.
