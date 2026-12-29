@@ -1,6 +1,6 @@
 package com.camnam.app.direct
 
-import com.camnam.app.gateway.CallDispatchResult
+import com.camnam.app.gateway.DeviceAdminResult
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -26,7 +26,7 @@ class DirectCapabilitiesTest {
 
     @Test
     fun temporaryDirectStubsAreSafeNonThrowing() = runTest {
-        val callStub = StubDirectCallDispatchGateway()
-        assertEquals(CallDispatchResult.Simulated, callStub.placeEmergencyCall("+201000000000"))
+        val adminStub = StubDirectDeviceAdminGateway()
+        assertEquals(DeviceAdminResult.NotActive, adminStub.lockDeviceNow())
     }
 }

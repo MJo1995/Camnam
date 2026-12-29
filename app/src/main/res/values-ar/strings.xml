@@ -25,4 +25,8 @@
     <string name="notif_channel_fgs_blocked_desc">تنبيهات عند تقييد نظام أندرويد تشغيل خدمة الأمان في الخلفية</string>
     <string name="notif_fgs_blocked_title">مطلوب إجراء: اضغط لاستئناف الحماية</string>
     <string name="notif_fgs_blocked_text">قيّد أندرويد التشغيل في الخلفية لـ \u2066%1$s\u2069. اضغط لفتح كام نام.</string>
+    <string name="notif_channel_tracking_name">مزامنة الموقع</string>
+    <string name="notif_channel_tracking_desc">تحديثات دورية للموقع في الخلفية</string>
+    <string name="notif_tracking_title_default">مزامنة الموقع نشطة</string>
+    <string name="notif_tracking_text_default">التحديثات الدورية قيد التنفيذ</string>
 </resources>

@@ -2,8 +2,6 @@ package com.camnam.app.direct
 
 import android.content.Context
 import com.camnam.app.gateway.BatteryAlertGateway
-import com.camnam.app.gateway.CallDispatchGateway
-import com.camnam.app.gateway.CallDispatchResult
 import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.DeviceAdminResult
 import com.camnam.app.gateway.RemoteGpsGateway
@@ -18,14 +16,6 @@ import javax.inject.Singleton
  * Clean temporary direct-flavor gateway stubs bound during Phase 1–2.
  * Each binding is replaced one-by-one by its real Phase 3 implementation (T-18 through T-23).
  */
-@Singleton
-class StubDirectCallDispatchGateway @Inject constructor() : CallDispatchGateway {
-    override suspend fun placeEmergencyCall(
-        phoneNumber: String,
-        isUserInitiatedTap: Boolean,
-    ): CallDispatchResult = CallDispatchResult.Simulated
-}
-
 @Singleton
 class StubDirectDeviceAdminGateway @Inject constructor() : DeviceAdminGateway {
     override fun isAdminActive(): Boolean = false

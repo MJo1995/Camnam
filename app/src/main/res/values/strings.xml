@@ -25,4 +25,8 @@
     <string name="notif_channel_fgs_blocked_desc">Alerts when Android blocks a background safety service start</string>
     <string name="notif_fgs_blocked_title">Action Required: Tap to Resume Protection</string>
     <string name="notif_fgs_blocked_text">Android restricted background start for %1$s. Tap to open CamNam.</string>
+    <string name="notif_channel_tracking_name">Location Sync</string>
+    <string name="notif_channel_tracking_desc">Periodic background location updates</string>
+    <string name="notif_tracking_title_default">Location Sync Active</string>
+    <string name="notif_tracking_text_default">Periodic updates in progress</string>
 </resources>

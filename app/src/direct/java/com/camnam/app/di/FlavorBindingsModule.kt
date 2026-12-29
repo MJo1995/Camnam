@@ -6,16 +6,20 @@ import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.data.SimulationLogStore
 import com.camnam.app.direct.DirectCapabilities
 import com.camnam.app.direct.StubDirectBatteryAlertGateway
-import com.camnam.app.direct.StubDirectCallDispatchGateway
 import com.camnam.app.direct.StubDirectDeviceAdminGateway
 import com.camnam.app.direct.StubDirectRemoteGpsGateway
 import com.camnam.app.direct.StubDirectSimMonitorGateway
 import com.camnam.app.direct.StubDirectTrampolineLaunchGateway
+import com.camnam.app.direct.call.AndroidPlatformCallPlacer
+import com.camnam.app.direct.call.DirectCallDispatchGateway
+import com.camnam.app.direct.call.PlatformCallPlacer
 import com.camnam.app.direct.sms.AndroidPlatformSmsSender
 import com.camnam.app.direct.sms.PlatformSmsSender
 import com.camnam.app.direct.sms.SimulationSmsDecorator
 import com.camnam.app.direct.sms.SmsEngine
 import com.camnam.app.direct.sms.SmsRateLimiter
+import com.camnam.app.direct.sos.AndroidTrackingWakeLockPort
+import com.camnam.app.direct.sos.TrackingWakeLockPort
 import com.camnam.app.gateway.BatteryAlertGateway
 import com.camnam.app.gateway.CallDispatchGateway
 import com.camnam.app.gateway.DeviceAdminGateway
@@ -50,7 +54,15 @@ abstract class FlavorBindingsModule {
 
     @Binds
     @Singleton
-    abstract fun bindCallDispatchGateway(impl: StubDirectCallDispatchGateway): CallDispatchGateway
+    abstract fun bindCallDispatchGateway(impl: DirectCallDispatchGateway): CallDispatchGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindPlatformCallPlacer(impl: AndroidPlatformCallPlacer): PlatformCallPlacer
+
+    @Binds
+    @Singleton
+    abstract fun bindTrackingWakeLockPort(impl: AndroidTrackingWakeLockPort): TrackingWakeLockPort
 
     @Binds
     @Singleton

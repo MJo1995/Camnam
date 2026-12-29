@@ -131,7 +131,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 3.1), §2.1`, `docs/ARCHITECTURE.md §2.5, §3.1, §6.2`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest --tests "com.camnam.app.direct.sms.SmsEngineTest" --tests "com.camnam.app.direct.sms.SimulationSmsDecoratorTest" && ./gradlew testPlayDebugUnitTest assembleDirectDebug assemblePlayDebug && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 
-- [ ] **T-19: Implement `SosTrackingService` & `DirectCallDispatchGateway`**
+- [x] **T-19: Implement `SosTrackingService` & `DirectCallDispatchGateway`**
   - **Target:** `src/direct` (`com.camnam.app.direct.sos.SosTrackingService`, `com.camnam.app.direct.call.DirectCallDispatchGateway`, `src/direct/AndroidManifest.xml` service entry)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 3.2)`, `docs/ARCHITECTURE.md §2.2, §3.1, §6.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
