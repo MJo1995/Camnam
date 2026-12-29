@@ -9,8 +9,6 @@ import com.camnam.app.gateway.DeviceAdminResult
 import com.camnam.app.gateway.RemoteGpsGateway
 import com.camnam.app.gateway.RemoteGpsResult
 import com.camnam.app.gateway.SimMonitorGateway
-import com.camnam.app.gateway.SmsDispatchGateway
-import com.camnam.app.gateway.SmsDispatchResult
 import com.camnam.app.gateway.TrampolineLaunchGateway
 import com.camnam.app.gateway.TrampolineLaunchResult
 import javax.inject.Inject
@@ -20,22 +18,6 @@ import javax.inject.Singleton
  * Clean temporary direct-flavor gateway stubs bound during Phase 1–2.
  * Each binding is replaced one-by-one by its real Phase 3 implementation (T-18 through T-23).
  */
-@Singleton
-class StubDirectSmsDispatchGateway @Inject constructor() : SmsDispatchGateway {
-    override suspend fun sendAlertPair(
-        recipient: String,
-        alertBody: String,
-        coordinateBody: String?,
-        preferredSubscriptionId: Int?,
-    ): SmsDispatchResult = SmsDispatchResult.Simulated
-
-    override suspend fun sendSingle(
-        recipient: String,
-        body: String,
-        preferredSubscriptionId: Int?,
-    ): SmsDispatchResult = SmsDispatchResult.Simulated
-}
-
 @Singleton
 class StubDirectCallDispatchGateway @Inject constructor() : CallDispatchGateway {
     override suspend fun placeEmergencyCall(

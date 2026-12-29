@@ -35,16 +35,36 @@ class SmsRateLimiter(
         require(minRecipientSpacingMs >= 0L) { "minRecipientSpacingMs must be >= 0" }
     }
 
+    data class Reservation(
+        val normalizedRecipient: String,
+        val timestampMs: Long,
+        val segments: Int,
+        val previousRecipientTimestampMs: Long?,
+    )
+
+    fun hasWindowCapacity(segments: Int): Boolean {
+        if (segments <= 0 || segments > maxSegmentsPerWindow) return false
+        synchronized(lock) {
+            pruneExpiredLocked(clockElapsedMs())
+            return segments <= maxSegmentsPerWindow - segmentTimestamps.size
+        }
+    }
+
     fun tryAcquire(
         recipient: String,
         segments: Int = 1,
-    ): RateLimitDecision {
+    ): RateLimitDecision = tryAcquireWithReservation(recipient, segments).first
+
+    private fun tryAcquireWithReservation(
+        recipient: String,
+        segments: Int = 1,
+    ): Pair<RateLimitDecision, Reservation?> {
         if (segments <= 0 || segments > maxSegmentsPerWindow) {
-            return RateLimitDecision.RateLimited(retryAfterMs = windowMs)
+            return RateLimitDecision.RateLimited(retryAfterMs = windowMs) to null
         }
         val normalizedRecipient = normalizeRecipient(recipient)
         if (normalizedRecipient.isEmpty()) {
-            return RateLimitDecision.RateLimited(retryAfterMs = windowMs)
+            return RateLimitDecision.RateLimited(retryAfterMs = windowMs) to null
         }
 
         synchronized(lock) {
@@ -56,7 +76,7 @@ class SmsRateLimiter(
                 val targetTs = timestampAt(neededToExpire - 1)
                 val elapsed = if (now >= targetTs) now - targetTs else 0L
                 val retryAfter = (windowMs - elapsed).coerceIn(1L, windowMs)
-                return RateLimitDecision.RateLimited(retryAfterMs = retryAfter)
+                return RateLimitDecision.RateLimited(retryAfterMs = retryAfter) to null
             }
 
             val lastSent = lastSentByRecipient[normalizedRecipient]
@@ -65,7 +85,7 @@ class SmsRateLimiter(
                 if (elapsedSinceRecipient < minRecipientSpacingMs) {
                     return RateLimitDecision.WaitRequired(
                         waitMs = minRecipientSpacingMs - elapsedSinceRecipient,
-                    )
+                    ) to null
                 }
             }
 
@@ -73,7 +93,12 @@ class SmsRateLimiter(
                 segmentTimestamps.addLast(now)
             }
             lastSentByRecipient[normalizedRecipient] = now
-            return RateLimitDecision.Allowed
+            return RateLimitDecision.Allowed to Reservation(
+                normalizedRecipient = normalizedRecipient,
+                timestampMs = now,
+                segments = segments,
+                previousRecipientTimestampMs = lastSent,
+            )
         }
     }
 
@@ -84,16 +109,51 @@ class SmsRateLimiter(
     suspend fun acquireWithSpacing(
         recipient: String,
         segments: Int = 1,
-        delayFn: suspend (Long) -> Unit = { waitMs -> delay(waitMs) },
-    ): Boolean {
+        delayFn: (suspend (Long) -> Unit)? = null,
+    ): Boolean = acquireReservationWithSpacing(recipient, segments, delayFn) != null
+
+    /**
+     * Same as [acquireWithSpacing], returning a [Reservation] receipt so pre-IPC send failures
+     * (e.g., `SecurityException`) can roll back unconsumed quota and spacing immediately.
+     */
+    suspend fun acquireReservationWithSpacing(
+        recipient: String,
+        segments: Int = 1,
+        delayFn: (suspend (Long) -> Unit)? = null,
+    ): Reservation? {
         repeat(MAX_SPACING_RETRIES) {
-            when (val decision = tryAcquire(recipient = recipient, segments = segments)) {
-                RateLimitDecision.Allowed -> return true
-                is RateLimitDecision.RateLimited -> return false
-                is RateLimitDecision.WaitRequired -> delayFn(decision.waitMs.coerceAtLeast(1L))
+            val (decision, reservation) = tryAcquireWithReservation(recipient = recipient, segments = segments)
+            when (decision) {
+                RateLimitDecision.Allowed -> return reservation
+                is RateLimitDecision.RateLimited -> return null
+                is RateLimitDecision.WaitRequired -> {
+                    val waitMs = decision.waitMs.coerceAtLeast(1L)
+                    if (delayFn != null) delayFn(waitMs) else delay(waitMs)
+                }
             }
         }
-        return false
+        return null
+    }
+
+    fun refund(reservation: Reservation) {
+        synchronized(lock) {
+            var removed = 0
+            val iter = segmentTimestamps.descendingIterator()
+            while (iter.hasNext() && removed < reservation.segments) {
+                if (iter.next() == reservation.timestampMs) {
+                    iter.remove()
+                    removed++
+                }
+            }
+            if (lastSentByRecipient[reservation.normalizedRecipient] == reservation.timestampMs) {
+                val prev = reservation.previousRecipientTimestampMs
+                if (prev != null) {
+                    lastSentByRecipient[reservation.normalizedRecipient] = prev
+                } else {
+                    lastSentByRecipient.remove(reservation.normalizedRecipient)
+                }
+            }
+        }
     }
 
     fun usedSegmentsInCurrentWindow(): Int = synchronized(lock) {

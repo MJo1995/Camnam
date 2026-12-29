@@ -1,13 +1,21 @@
 package com.camnam.app.di
 
+import android.os.SystemClock
+import com.camnam.app.coordinator.SafetyCoordinator
+import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.SimulationLogStore
 import com.camnam.app.direct.DirectCapabilities
 import com.camnam.app.direct.StubDirectBatteryAlertGateway
 import com.camnam.app.direct.StubDirectCallDispatchGateway
 import com.camnam.app.direct.StubDirectDeviceAdminGateway
 import com.camnam.app.direct.StubDirectRemoteGpsGateway
 import com.camnam.app.direct.StubDirectSimMonitorGateway
-import com.camnam.app.direct.StubDirectSmsDispatchGateway
 import com.camnam.app.direct.StubDirectTrampolineLaunchGateway
+import com.camnam.app.direct.sms.AndroidPlatformSmsSender
+import com.camnam.app.direct.sms.PlatformSmsSender
+import com.camnam.app.direct.sms.SimulationSmsDecorator
+import com.camnam.app.direct.sms.SmsEngine
+import com.camnam.app.direct.sms.SmsRateLimiter
 import com.camnam.app.gateway.BatteryAlertGateway
 import com.camnam.app.gateway.CallDispatchGateway
 import com.camnam.app.gateway.DeviceAdminGateway
@@ -18,8 +26,10 @@ import com.camnam.app.gateway.SmsDispatchGateway
 import com.camnam.app.gateway.TrampolineLaunchGateway
 import dagger.Binds
 import dagger.Module
+import dagger.Provides
 import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
+import javax.inject.Provider
 import javax.inject.Singleton
 
 @Module
@@ -32,7 +42,11 @@ abstract class FlavorBindingsModule {
 
     @Binds
     @Singleton
-    abstract fun bindSmsDispatchGateway(impl: StubDirectSmsDispatchGateway): SmsDispatchGateway
+    abstract fun bindSmsDispatchGateway(impl: SimulationSmsDecorator): SmsDispatchGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindPlatformSmsSender(impl: AndroidPlatformSmsSender): PlatformSmsSender
 
     @Binds
     @Singleton
@@ -59,4 +73,37 @@ abstract class FlavorBindingsModule {
     @Binds
     @Singleton
     abstract fun bindRemoteGpsGateway(impl: StubDirectRemoteGpsGateway): RemoteGpsGateway
+}
+
+@Module
+@InstallIn(SingletonComponent::class)
+object DirectSmsModule {
+
+    @Provides
+    @Singleton
+    fun provideSmsRateLimiter(): SmsRateLimiter =
+        SmsRateLimiter(clockElapsedMs = SystemClock::elapsedRealtime)
+
+    @Provides
+    @Singleton
+    fun provideSimulationSmsDecorator(
+        platformSmsSender: PlatformSmsSender,
+        rateLimiter: SmsRateLimiter,
+        simulationLogStore: SimulationLogStore,
+        configPreferencesRepo: ConfigPreferencesRepo,
+        safetyCoordinatorProvider: Provider<SafetyCoordinator>,
+    ): SimulationSmsDecorator {
+        val smsEngine = SmsEngine(
+            platformSmsSender = platformSmsSender,
+            rateLimiter = rateLimiter,
+        )
+        return SimulationSmsDecorator(
+            delegate = smsEngine,
+            simulationLogStore = simulationLogStore,
+            isSimulationEnabled = SimulationSmsDecorator.buildFailSafePredicate(
+                readLiveFlag = { safetyCoordinatorProvider.get().snapshot.value.telemetry.safeSimulationEnabled },
+                readPersistedFlag = { configPreferencesRepo.current().safeSimulationModeEnabled },
+            ),
+        )
+    }
 }

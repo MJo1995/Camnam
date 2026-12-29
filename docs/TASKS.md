@@ -126,7 +126,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 3.1), §2.1`, `docs/ARCHITECTURE.md §2.5`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest --tests "com.camnam.app.direct.sms.SmsCommandParserTest" --tests "com.camnam.app.direct.sms.SmsMessageFormatterTest" && ./gradlew testPlayDebugUnitTest assembleDirectDebug assemblePlayDebug`
 
-- [ ] **T-18: Implement `SmsEngine`, `SimulationSmsDecorator`, `SmsCommandReceiver` & SMS DI Binding**
+- [x] **T-18: Implement `SmsEngine`, `SimulationSmsDecorator`, `SmsCommandReceiver` & SMS DI Binding**
   - **Target:** `src/direct` (`com.camnam.app.direct.sms.SmsEngine`, `SimulationSmsDecorator`, `SmsCommandReceiver`, `com.camnam.app.di.FlavorBindingsModule`, `src/direct/AndroidManifest.xml` receiver entry)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 3.1), §2.1`, `docs/ARCHITECTURE.md §2.5, §3.1, §6.2`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest --tests "com.camnam.app.direct.sms.SmsEngineTest" --tests "com.camnam.app.direct.sms.SimulationSmsDecoratorTest" && ./gradlew testPlayDebugUnitTest assembleDirectDebug assemblePlayDebug && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
