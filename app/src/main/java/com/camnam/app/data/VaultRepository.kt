@@ -176,6 +176,66 @@ class VaultRepository internal constructor(
     }
 
     /**
+     * Boot/process-restart staging sweep (`STATE_AND_INTERACTIONS.md §5.3.2`):
+     * - Deletes zero-byte or unreadable `.mp4.tmp` stubs immediately.
+     * - Stream-encrypts non-empty orphaned chunks into `vault/media/<uuid>.cnv` tagged
+     *   `recovered = true` in `vault_index.cnv` and removes the staging file.
+     */
+    suspend fun recoverOrphanedStagingFiles(
+        nowEpochMs: Long = System.currentTimeMillis(),
+    ): Int = withContext(ioDispatcher) {
+        mutex.withLock {
+            ensureVaultStructure()
+            val orphans = stagingDir
+                .listFiles { file -> file.name.endsWith(STAGING_SUFFIX) }
+                ?.sortedBy { it.name }
+                .orEmpty()
+
+            if (orphans.isEmpty()) return@withLock 0
+
+            val existing = readIndexLocked().toMutableList()
+            var recoveredCount = 0
+
+            for (orphan in orphans) {
+                if (!orphan.isFile || !orphan.canRead() || orphan.length() <= 0L) {
+                    orphan.delete()
+                    continue
+                }
+
+                val entryId = java.util.UUID.randomUUID().toString()
+                val destFile = File(mediaDir, "$entryId.cnv")
+                val encryptedOk = runCatching {
+                    vaultCryptoEngine.encryptFile(orphan, destFile)
+                }.isSuccess
+
+                if (encryptedOk && destFile.exists() && destFile.length() > 0L) {
+                    val createdAt = orphan.lastModified().takeIf { it > 0L } ?: nowEpochMs
+                    existing += VaultEntry(
+                        id = entryId,
+                        createdAtEpochMs = createdAt,
+                        durationMs = 0L,
+                        sizeBytes = destFile.length(),
+                        mediaType = VaultMediaType.VIDEO,
+                        lensFacing = "UNKNOWN",
+                        recovered = true,
+                    )
+                    recoveredCount++
+                } else {
+                    destFile.delete()
+                }
+                orphan.delete()
+            }
+
+            if (recoveredCount > 0) {
+                val sorted = existing.sortedByDescending { it.createdAtEpochMs }
+                writeIndexLocked(sorted)
+                _entries.value = sorted
+            }
+            recoveredCount
+        }
+    }
+
+    /**
      * P1 RemoteWipe execution:
      * 1. Destroys hardware KEK (`camnam_vault_kek_v1`) for instant cryptographic erasure.
      * 2. Recursively deletes `vault/media`, `vault/thumbs`, `vault/staging`, and `vault/index`.
@@ -244,6 +304,7 @@ class VaultRepository internal constructor(
         const val MEDIA_DIR = "media"
         const val THUMBS_DIR = "thumbs"
         const val STAGING_DIR = "staging"
+        const val STAGING_SUFFIX = ".mp4.tmp"
         const val VAULT_INDEX_FILE = "vault_index.cnv"
         private val INDEX_AAD = "CAMNAM_VAULT_INDEX_V1".encodeToByteArray()
     }

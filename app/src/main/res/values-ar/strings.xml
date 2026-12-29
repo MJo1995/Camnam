@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">كام نام</string>
+    <string name="notif_channel_watchdog_name">مزامنة الخلفية</string>
+    <string name="notif_channel_watchdog_desc">خدمة مراقبة النظام السلبية</string>
+    <string name="notif_watchdog_title_default">مراقب النظام نشط</string>
+    <string name="notif_watchdog_text_default">جاري مراقبة حالة الجهاز</string>
+    <string name="notif_watchdog_text_charger_armed">حماية الشاحن مفعّلة</string>
 </resources>

@@ -58,7 +58,43 @@ class RuntimeStateRepo internal constructor(
         state.copy(chargerAlarmArmed = armed)
     }
 
+    suspend fun persist(persisted: com.camnam.app.coordinator.PersistedRuntimeState): RuntimeStatePreferences =
+        update { existing ->
+            existing.copy(
+                lowBatteryAlertSentLatch = persisted.lowBatteryAlertSentLatch,
+                safetyTimerMainDeadlineEpochMs = persisted.safetyTimerMainDeadlineEpochMs ?: 0L,
+                safetyTimerGraceDeadlineEpochMs = persisted.safetyTimerGraceDeadlineEpochMs ?: 0L,
+                chargerAlarmArmed = persisted.chargerAlarmArmed,
+                failedUnlockCount = persisted.failedUnlockCount,
+                activeSosTrackingEndEpochMs = persisted.activeSosTrackingEndEpochMs ?: 0L,
+                activeSosTrackingIntervalMin = persisted.activeSosTrackingIntervalMin
+                    ?: existing.activeSosTrackingIntervalMin,
+                activeAntiTheftTrackingEndEpochMs = persisted.activeAntiTheftTrackingEndEpochMs ?: 0L,
+                activeAntiTheftSender = persisted.activeAntiTheftSender.orEmpty(),
+                activeAntiTheftSubId = persisted.activeAntiTheftSubId ?: -1,
+            )
+        }
+
     companion object {
         const val FILE_NAME = "camnam_runtime_state.pb"
     }
 }
+
+fun RuntimeStatePreferences.toPersistedRuntimeState(): com.camnam.app.coordinator.PersistedRuntimeState =
+    com.camnam.app.coordinator.PersistedRuntimeState(
+        safetyTimerMainDeadlineEpochMs = safetyTimerMainDeadlineEpochMs.takeIf { it > 0L },
+        safetyTimerGraceDeadlineEpochMs = safetyTimerGraceDeadlineEpochMs.takeIf { it > 0L },
+        chargerAlarmArmed = chargerAlarmArmed,
+        lowBatteryAlertSentLatch = lowBatteryAlertSentLatch,
+        failedUnlockCount = failedUnlockCount,
+        activeSosTrackingEndEpochMs = activeSosTrackingEndEpochMs.takeIf { it > 0L },
+        activeSosTrackingIntervalMin = if (activeSosTrackingEndEpochMs > 0L) {
+            activeSosTrackingIntervalMin
+        } else {
+            null
+        },
+        activeAntiTheftTrackingEndEpochMs = activeAntiTheftTrackingEndEpochMs.takeIf { it > 0L },
+        activeAntiTheftSender = activeAntiTheftSender.takeIf { it.isNotBlank() },
+        activeAntiTheftSubId = activeAntiTheftSubId.takeIf { it >= 0 },
+    )
+

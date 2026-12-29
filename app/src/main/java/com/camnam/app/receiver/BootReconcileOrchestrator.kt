@@ -1,0 +1,193 @@
+package com.camnam.app.receiver
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import android.os.SystemClock
+import com.camnam.app.coordinator.PersistedRuntimeState
+import com.camnam.app.coordinator.SafetyCoordinator
+import com.camnam.app.coordinator.SafetyEvent
+import com.camnam.app.data.RuntimeStateRepo
+import com.camnam.app.data.toPersistedRuntimeState
+import com.camnam.app.gateway.FlavorCapabilities
+import com.camnam.app.service.WatchdogService
+import dagger.hilt.android.qualifiers.ApplicationContext
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * Abstraction for starting the `specialUse` [WatchdogService] safely across API 29–36.
+ */
+fun interface WatchdogLauncher {
+    /**
+     * Attempts to start `WatchdogService` (`specialUse` FGS).
+     * Returns `true` if the start request succeeded, or `false` if blocked by OS/OEM FGS policy.
+     */
+    fun startWatchdog(): Boolean
+}
+
+/**
+ * One-shot sticky query of whether the device is currently connected to external power.
+ * Never registers a persistent `ACTION_BATTERY_CHANGED` receiver in `IDLE`.
+ */
+fun interface ChargingStateProvider {
+    fun isDevicePluggedIn(): Boolean
+}
+
+@Singleton
+class AndroidWatchdogLauncher @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : WatchdogLauncher {
+    override fun startWatchdog(): Boolean = WatchdogService.start(context)
+}
+
+@Singleton
+class AndroidChargingStateProvider @Inject constructor(
+    @ApplicationContext private val context: Context,
+) : ChargingStateProvider {
+    override fun isDevicePluggedIn(): Boolean {
+        val batteryStatus = runCatching {
+            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull() ?: return false
+        val plugged = batteryStatus.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
+        return plugged != 0
+    }
+}
+
+/**
+ * Result of executing the boot / process-restart reconciliation protocol.
+ */
+data class BootReconcileOutcome(
+    val ignoredAction: Boolean = false,
+    val reconciledDispatched: Boolean = false,
+    val watchdogStartAttempted: Boolean = false,
+    val watchdogStarted: Boolean = false,
+    val chargerAlarmRemainsArmed: Boolean = false,
+)
+
+/**
+ * Shared boot and process-restart reconciliation orchestrator (`STATE_AND_INTERACTIONS.md §5.3`,
+ * `ARCHITECTURE.md §3.1, §3.3`).
+ *
+ * Strictly enforces:
+ * - Only `BOOT_COMPLETED` and `MY_PACKAGE_REPLACED` are accepted (never `LOCKED_BOOT_COMPLETED`).
+ * - Starts **only** `specialUse` [WatchdogService] — never `camera`, `microphone`, `location`,
+ *   or `mediaPlayback` FGS from boot.
+ * - `direct` flavor starts `WatchdogService` persistently 24/7; `play` flavor starts it
+ *   on-demand **only** while Charger Alarm is armed and the device is still plugged in.
+ */
+@Singleton
+class BootReconcileOrchestrator internal constructor(
+    private val capabilities: FlavorCapabilities,
+    private val loadPersistedState: suspend () -> PersistedRuntimeState,
+    private val chargingStateProvider: ChargingStateProvider,
+    private val watchdogLauncher: WatchdogLauncher,
+    private val safetyCoordinator: SafetyCoordinator,
+    private val elapsedClockMs: () -> Long,
+) {
+    @Inject
+    constructor(
+        capabilities: FlavorCapabilities,
+        runtimeStateRepo: RuntimeStateRepo,
+        chargingStateProvider: ChargingStateProvider,
+        watchdogLauncher: WatchdogLauncher,
+        safetyCoordinator: SafetyCoordinator,
+    ) : this(
+        capabilities = capabilities,
+        loadPersistedState = { runtimeStateRepo.current().toPersistedRuntimeState() },
+        chargingStateProvider = chargingStateProvider,
+        watchdogLauncher = watchdogLauncher,
+        safetyCoordinator = safetyCoordinator,
+        elapsedClockMs = SystemClock::elapsedRealtime,
+    )
+
+    private val processReconciled = AtomicBoolean(false)
+
+    suspend fun handleBootBroadcast(action: String?): BootReconcileOutcome {
+        if (!isSupportedBootAction(action)) {
+            return BootReconcileOutcome(ignoredAction = true)
+        }
+
+        val persisted = loadPersistedState()
+        val isPluggedIn = chargingStateProvider.isDevicePluggedIn()
+        val nowElapsed = elapsedClockMs()
+
+        val dispatched = dispatchProcessReconcileOnce(persisted, isPluggedIn, nowElapsed)
+        val shouldStart = shouldStartWatchdog(
+            runsPersistentWatchdog = capabilities.runsPersistentWatchdog,
+            chargerAlarmArmed = persisted.chargerAlarmArmed,
+            isDevicePluggedIn = isPluggedIn,
+        )
+
+        var started = false
+        if (shouldStart) {
+            started = runCatching { watchdogLauncher.startWatchdog() }.getOrDefault(false)
+            if (!started) {
+                safetyCoordinator.dispatch(
+                    SafetyEvent.FgsStartNotAllowed(
+                        targetService = WATCHDOG_SERVICE_NAME,
+                        reason = "boot_fgs_start_not_allowed",
+                        elapsedMs = elapsedClockMs(),
+                    ),
+                )
+            }
+        }
+
+        return BootReconcileOutcome(
+            ignoredAction = false,
+            reconciledDispatched = dispatched,
+            watchdogStartAttempted = shouldStart,
+            watchdogStarted = started,
+            chargerAlarmRemainsArmed = persisted.chargerAlarmArmed && isPluggedIn,
+        )
+    }
+
+    /**
+     * Ensures `ProcessRestartReconcile` runs exactly once on cold process startup even when
+     * Android restarts [WatchdogService] via `START_STICKY` without delivering `BOOT_COMPLETED`.
+     */
+    suspend fun ensureReconciledOnServiceStart(): Boolean {
+        if (processReconciled.get()) return false
+        val persisted = loadPersistedState()
+        val isPluggedIn = chargingStateProvider.isDevicePluggedIn()
+        return dispatchProcessReconcileOnce(persisted, isPluggedIn, elapsedClockMs())
+    }
+
+    private fun dispatchProcessReconcileOnce(
+        persisted: PersistedRuntimeState,
+        isDevicePluggedIn: Boolean,
+        elapsedMs: Long,
+    ): Boolean {
+        if (!processReconciled.compareAndSet(false, true)) return false
+        safetyCoordinator.dispatch(
+            SafetyEvent.ProcessRestartReconcile(
+                persisted = persisted,
+                isDevicePluggedIn = isDevicePluggedIn,
+                elapsedMs = elapsedMs,
+            ),
+        )
+        return true
+    }
+
+    companion object {
+        const val ACTION_BOOT_COMPLETED = "android.intent.action.BOOT_COMPLETED"
+        const val ACTION_MY_PACKAGE_REPLACED = "android.intent.action.MY_PACKAGE_REPLACED"
+        const val WATCHDOG_SERVICE_NAME = "WatchdogService"
+
+        fun isSupportedBootAction(action: String?): Boolean =
+            action == ACTION_BOOT_COMPLETED || action == ACTION_MY_PACKAGE_REPLACED
+
+        /**
+         * Flavor lifecycle invariant (`BUILD_AND_TEST_PLAN.md §1 Phase 2.2`, `ARCHITECTURE.md §3.1`):
+         * - `direct`: runs `WatchdogService` (`specialUse`) persistently 24/7.
+         * - `play`: runs `WatchdogService` on-demand ONLY while Charger Alarm is armed and plugged in.
+         */
+        fun shouldStartWatchdog(
+            runsPersistentWatchdog: Boolean,
+            chargerAlarmArmed: Boolean,
+            isDevicePluggedIn: Boolean,
+        ): Boolean = runsPersistentWatchdog || (chargerAlarmArmed && isDevicePluggedIn)
+    }
+}

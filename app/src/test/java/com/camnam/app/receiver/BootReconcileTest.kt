@@ -1,0 +1,371 @@
+package com.camnam.app.receiver
+
+import com.camnam.app.coordinator.PersistedRuntimeState
+import com.camnam.app.coordinator.RecentsVisibilityController
+import com.camnam.app.coordinator.SafetyConfigProvider
+import com.camnam.app.coordinator.SafetyCoordinator
+import com.camnam.app.coordinator.SafetyCoordinatorConfig
+import com.camnam.app.coordinator.SafetyEffect
+import com.camnam.app.coordinator.SafetyEffectExecutor
+import com.camnam.app.coordinator.SafetyState
+import com.camnam.app.coordinator.SafetyTimerStatus
+import com.camnam.app.crypto.VaultCryptoEngine
+import com.camnam.app.crypto.VaultKeyProvider
+import com.camnam.app.crypto.WrappedDek
+import com.camnam.app.data.VaultRepository
+import com.camnam.app.gateway.FlavorCapabilities
+import com.google.crypto.tink.Aead
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.SecureRandom
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
+import kotlin.io.path.createTempDirectory
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class BootReconcileTest {
+
+    @Test
+    fun directFlavorAlwaysStartsSpecialUseWatchdogOnBootAndPackageReplaced() = runTest {
+        for (action in listOf(
+            BootReconcileOrchestrator.ACTION_BOOT_COMPLETED,
+            BootReconcileOrchestrator.ACTION_MY_PACKAGE_REPLACED,
+        )) {
+            val env = createHarness(isDirect = true, persisted = PersistedRuntimeState(), isPluggedIn = false)
+
+            val outcome = env.orchestrator.handleBootBroadcast(action)
+            runCurrent()
+
+            assertFalse(outcome.ignoredAction)
+            assertTrue(outcome.reconciledDispatched)
+            assertTrue(outcome.watchdogStartAttempted)
+            assertTrue(outcome.watchdogStarted)
+            assertEquals(1, env.watchdogStartCalls)
+            assertTrue(
+                "Expected restoreCalls >= 1, snapshot=${env.coordinator.snapshot.value}, effects=${env.effects}",
+                env.recents.restoreCalls >= 1,
+            )
+            assertTrue(env.effects.any { it is SafetyEffect.SweepOrphanedStagingFiles })
+            assertTrue(env.effects.any { it is SafetyEffect.VerifyActiveSimsPostBoot })
+            // Never starts illegal camera/microphone/location/mediaPlayback FGS on boot
+            assertFalse(env.effects.any { it is SafetyEffect.StartRecording })
+            assertFalse(env.effects.any { it is SafetyEffect.StartSosActive })
+            assertFalse(env.effects.any { it is SafetyEffect.StartAlarmFlash })
+        }
+    }
+
+    @Test
+    fun playFlavorSkipsWatchdogWhenChargerAlarmIsDisarmedForZeroIdleFootprint() = runTest {
+        val env = createHarness(
+            isDirect = false,
+            persisted = PersistedRuntimeState(chargerAlarmArmed = false),
+            isPluggedIn = true,
+        )
+
+        val outcome = env.orchestrator.handleBootBroadcast(BootReconcileOrchestrator.ACTION_BOOT_COMPLETED)
+        runCurrent()
+
+        assertFalse(outcome.ignoredAction)
+        assertTrue(outcome.reconciledDispatched)
+        assertFalse(outcome.watchdogStartAttempted)
+        assertFalse(outcome.watchdogStarted)
+        assertEquals(0, env.watchdogStartCalls)
+        assertTrue(env.recents.restoreCalls >= 1)
+        assertTrue(env.effects.any { it is SafetyEffect.SweepOrphanedStagingFiles })
+        assertFalse(env.effects.any { it is SafetyEffect.VerifyActiveSimsPostBoot })
+    }
+
+    @Test
+    fun playFlavorStartsWatchdogOnDemandWhenChargerAlarmArmedAndPluggedIn() = runTest {
+        val env = createHarness(
+            isDirect = false,
+            persisted = PersistedRuntimeState(chargerAlarmArmed = true),
+            isPluggedIn = true,
+        )
+
+        val outcome = env.orchestrator.handleBootBroadcast(BootReconcileOrchestrator.ACTION_BOOT_COMPLETED)
+        runCurrent()
+
+        assertTrue(outcome.watchdogStartAttempted)
+        assertTrue(outcome.watchdogStarted)
+        assertTrue(outcome.chargerAlarmRemainsArmed)
+        assertEquals(1, env.watchdogStartCalls)
+        assertTrue(env.coordinator.snapshot.value.telemetry.chargerAlarmArmed)
+    }
+
+    @Test
+    fun playFlavorSkipsWatchdogAndResetsChargerAlarmWhenUnpluggedDuringPowerOff() = runTest {
+        val env = createHarness(
+            isDirect = false,
+            persisted = PersistedRuntimeState(chargerAlarmArmed = true),
+            isPluggedIn = false,
+        )
+
+        val outcome = env.orchestrator.handleBootBroadcast(BootReconcileOrchestrator.ACTION_BOOT_COMPLETED)
+        runCurrent()
+
+        assertFalse(outcome.watchdogStartAttempted)
+        assertFalse(outcome.chargerAlarmRemainsArmed)
+        assertEquals(0, env.watchdogStartCalls)
+        assertFalse(env.coordinator.snapshot.value.telemetry.chargerAlarmArmed)
+        assertTrue(
+            env.effects.any {
+                it is SafetyEffect.UpdateChargerAlarmMonitoring && !it.armed
+            },
+        )
+    }
+
+    @Test
+    fun ignoresUnsupportedAndLockedBootActions() = runTest {
+        val env = createHarness(isDirect = true, persisted = PersistedRuntimeState(), isPluggedIn = true)
+
+        val lockedOutcome = env.orchestrator.handleBootBroadcast("android.intent.action.LOCKED_BOOT_COMPLETED")
+        val nullOutcome = env.orchestrator.handleBootBroadcast(null)
+        runCurrent()
+
+        assertTrue(lockedOutcome.ignoredAction)
+        assertTrue(nullOutcome.ignoredAction)
+        assertEquals(0, env.watchdogStartCalls)
+        assertEquals(0, env.recents.restoreCalls)
+        assertTrue(env.effects.isEmpty())
+    }
+
+    @Test
+    fun blockedBootWatchdogFgsDispatchesFgsStartNotAllowedWithoutCrashing() = runTest {
+        val env = createHarness(
+            isDirect = true,
+            persisted = PersistedRuntimeState(),
+            isPluggedIn = false,
+            watchdogStartSucceeds = false,
+        )
+
+        val outcome = env.orchestrator.handleBootBroadcast(BootReconcileOrchestrator.ACTION_BOOT_COMPLETED)
+        runCurrent()
+
+        assertTrue(outcome.watchdogStartAttempted)
+        assertFalse(outcome.watchdogStarted)
+        assertTrue(
+            "Expected PostFgsBlockedNotice in ${env.effects}",
+            env.effects.any {
+                it is SafetyEffect.PostFgsBlockedNotice &&
+                    it.targetService == BootReconcileOrchestrator.WATCHDOG_SERVICE_NAME
+            },
+        )
+    }
+
+    @Test
+    fun reconcilesPendingAndStaleSafetyTimersAcrossReboot() = runTest {
+        val wallNow = 1_700_000_000_000L
+
+        // 1. Future main deadline -> re-armed
+        val futureEnv = createHarness(
+            isDirect = true,
+            persisted = PersistedRuntimeState(
+                safetyTimerMainDeadlineEpochMs = wallNow + 300_000L,
+                safetyTimerGraceDeadlineEpochMs = wallNow + 360_000L,
+            ),
+            isPluggedIn = false,
+            wallNowMs = wallNow,
+        )
+        futureEnv.orchestrator.handleBootBroadcast(BootReconcileOrchestrator.ACTION_BOOT_COMPLETED)
+        runCurrent()
+        assertTrue(futureEnv.coordinator.snapshot.value.telemetry.safetyTimer is SafetyTimerStatus.Armed)
+        assertTrue(futureEnv.effects.any { it is SafetyEffect.ScheduleSafetyTimer })
+
+        // 2. Grace expired < 30m ago -> escalates immediately (direct -> SosActive, play -> SafetyTimerAlarm)
+        val recentOverdueEnv = createHarness(
+            isDirect = false,
+            persisted = PersistedRuntimeState(
+                safetyTimerMainDeadlineEpochMs = wallNow - 120_000L,
+                safetyTimerGraceDeadlineEpochMs = wallNow - 60_000L,
+            ),
+            isPluggedIn = false,
+            wallNowMs = wallNow,
+        )
+        recentOverdueEnv.orchestrator.handleBootBroadcast(BootReconcileOrchestrator.ACTION_BOOT_COMPLETED)
+        runCurrent()
+        assertTrue(recentOverdueEnv.coordinator.snapshot.value.state is SafetyState.SafetyTimerAlarm)
+
+        // 3. Grace expired >= 30m ago -> cleared cleanly without firing stale SOS
+        val staleOverdueEnv = createHarness(
+            isDirect = true,
+            persisted = PersistedRuntimeState(
+                safetyTimerMainDeadlineEpochMs = wallNow - 3_600_000L,
+                safetyTimerGraceDeadlineEpochMs = wallNow - 1_800_000L,
+            ),
+            isPluggedIn = false,
+            wallNowMs = wallNow,
+        )
+        staleOverdueEnv.orchestrator.handleBootBroadcast(BootReconcileOrchestrator.ACTION_BOOT_COMPLETED)
+        runCurrent()
+        assertEquals(SafetyState.Idle, staleOverdueEnv.coordinator.snapshot.value.state)
+        assertEquals(SafetyTimerStatus.Inactive, staleOverdueEnv.coordinator.snapshot.value.telemetry.safetyTimer)
+        assertEquals(
+            SafetyCoordinator.NOTICE_STALE_SAFETY_TIMER_MISSED,
+            staleOverdueEnv.coordinator.snapshot.value.telemetry.activeHealthNotice,
+        )
+    }
+
+    @Test
+    fun orphanedStagingSweepDeletesEmptyStubsAndEncryptsNonEmptyChunksAsRecovered() = runTest {
+        val tempDir = createTempDirectory("camnam-boot-sweep").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val keyProvider = InMemoryVaultKeyProvider()
+            val crypto = VaultCryptoEngine(keyProvider)
+            val repo = VaultRepository(
+                filesDir = tempDir,
+                aeadProvider = { PassThroughTestAead() },
+                vaultCryptoEngine = crypto,
+                keyProvider = keyProvider,
+                ioDispatcher = dispatcher,
+            )
+
+            repo.ensureVaultStructure()
+            val emptyStub = repo.stagingFileFor("sess-crash", 1).apply { createNewFile() }
+            val nonEmptyOrphan = repo.stagingFileFor("sess-crash", 2).apply {
+                writeBytes("PARTIAL_MP4_STREAM_DATA_123456".encodeToByteArray())
+            }
+
+            val recoveredCount = repo.recoverOrphanedStagingFiles(nowEpochMs = 1_700_000_000_000L)
+
+            assertEquals(1, recoveredCount)
+            assertFalse(emptyStub.exists())
+            assertFalse(nonEmptyOrphan.exists())
+
+            val entries = repo.loadIndex()
+            assertEquals(1, entries.size)
+            assertTrue(entries.single().recovered)
+
+            val encryptedFile = repo.mediaFileFor(entries.single().id, entries.single().mediaType)
+            assertTrue(encryptedFile.exists())
+            val decrypted = ByteArrayOutputStream()
+            crypto.decryptFile(encryptedFile, decrypted)
+            assertArrayEquals(
+                "PARTIAL_MP4_STREAM_DATA_123456".encodeToByteArray(),
+                decrypted.toByteArray(),
+            )
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private fun TestScope.createHarness(
+        isDirect: Boolean,
+        persisted: PersistedRuntimeState,
+        isPluggedIn: Boolean,
+        watchdogStartSucceeds: Boolean = true,
+        wallNowMs: Long = 1_700_000_000_000L,
+    ): BootHarness {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val recents = FakeRecentsController()
+        val effects = mutableListOf<SafetyEffect>()
+        val coordinator = SafetyCoordinator(
+            scope = backgroundScope,
+            reducerDispatcher = dispatcher,
+            effectDispatcher = dispatcher,
+            configProvider = SafetyConfigProvider { SafetyCoordinatorConfig(isDirectFlavor = isDirect) },
+            recentsVisibilityController = recents,
+            effectExecutor = SafetyEffectExecutor { effect -> effects += effect },
+            wallClockMs = { wallNowMs },
+        )
+
+        var startCalls = 0
+        val orchestrator = BootReconcileOrchestrator(
+            capabilities = FakeCapabilities(isDirect),
+            loadPersistedState = { persisted },
+            chargingStateProvider = ChargingStateProvider { isPluggedIn },
+            watchdogLauncher = WatchdogLauncher {
+                startCalls++
+                watchdogStartSucceeds
+            },
+            safetyCoordinator = coordinator,
+            elapsedClockMs = { 5_000L },
+        )
+
+        return BootHarness(
+            coordinator = coordinator,
+            orchestrator = orchestrator,
+            recents = recents,
+            effects = effects,
+            watchdogStartCallsProvider = { startCalls },
+        )
+    }
+
+    private class BootHarness(
+        val coordinator: SafetyCoordinator,
+        val orchestrator: BootReconcileOrchestrator,
+        val recents: FakeRecentsController,
+        val effects: List<SafetyEffect>,
+        private val watchdogStartCallsProvider: () -> Int,
+    ) {
+        val watchdogStartCalls: Int get() = watchdogStartCallsProvider()
+    }
+
+    private class FakeRecentsController : RecentsVisibilityController {
+        var restoreCalls = 0
+        var hideCalls = 0
+
+        override fun setExcludedFromRecents(excluded: Boolean) {
+            if (excluded) hideCalls++ else restoreCalls++
+        }
+    }
+
+    private class FakeCapabilities(private val isDirect: Boolean) : FlavorCapabilities {
+        override val isDirectFlavor: Boolean = isDirect
+        override val supportsSms: Boolean = isDirect
+        override val supportsCall: Boolean = isDirect
+        override val supportsLocation: Boolean = isDirect
+        override val supportsDeviceAdmin: Boolean = isDirect
+        override val supportsSimMonitor: Boolean = isDirect
+        override val supportsTrampoline: Boolean = isDirect
+        override val supportsPowerTrigger: Boolean = isDirect
+        override val supportsBatteryAlerts: Boolean = isDirect
+        override val supportsShizuku: Boolean = isDirect
+        override val runsPersistentWatchdog: Boolean = isDirect
+    }
+
+    private class InMemoryVaultKeyProvider : VaultKeyProvider {
+        private val random = SecureRandom()
+        private var kek = ByteArray(32).also { random.nextBytes(it) }
+
+        override fun wrapDek(dek: ByteArray): WrappedDek {
+            val iv = ByteArray(12).also { random.nextBytes(it) }
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(kek, "AES"), GCMParameterSpec(128, iv))
+            return WrappedDek(iv = iv, ciphertextWithTag = cipher.doFinal(dek))
+        }
+
+        override fun unwrapDek(iv: ByteArray, wrappedDekWithTag: ByteArray): ByteArray {
+            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+            cipher.init(
+                Cipher.DECRYPT_MODE,
+                SecretKeySpec(kek, "AES"),
+                GCMParameterSpec(128, iv),
+            )
+            return cipher.doFinal(wrappedDekWithTag)
+        }
+
+        override fun destroyVaultKek() {
+            kek = ByteArray(32).also { random.nextBytes(it) }
+        }
+
+        override fun hasVaultKek(): Boolean = true
+    }
+
+    private class PassThroughTestAead : Aead {
+        override fun encrypt(plaintext: ByteArray, associatedData: ByteArray?): ByteArray = plaintext.copyOf()
+        override fun decrypt(ciphertext: ByteArray, associatedData: ByteArray?): ByteArray = ciphertext.copyOf()
+    }
+}

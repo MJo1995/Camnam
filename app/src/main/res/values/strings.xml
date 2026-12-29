@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">CamNam</string>
+    <string name="notif_channel_watchdog_name">Background Sync</string>
+    <string name="notif_channel_watchdog_desc">Passive system monitor service</string>
+    <string name="notif_watchdog_title_default">System Monitor Active</string>
+    <string name="notif_watchdog_text_default">Monitoring device status</string>
+    <string name="notif_watchdog_text_charger_armed">Power connection guard active</string>
 </resources>

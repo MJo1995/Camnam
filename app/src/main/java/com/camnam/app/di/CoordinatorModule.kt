@@ -1,17 +1,28 @@
 package com.camnam.app.di
 
+import android.content.Context
 import com.camnam.app.compat.AndroidRecentsVisibilityController
 import com.camnam.app.coordinator.CooldownGuard
 import com.camnam.app.coordinator.RecentsVisibilityController
 import com.camnam.app.coordinator.SafetyConfigProvider
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.coordinator.SafetyCoordinatorConfig
+import com.camnam.app.coordinator.SafetyEffect
 import com.camnam.app.coordinator.SafetyEffectExecutor
+import com.camnam.app.data.RuntimeStateRepo
+import com.camnam.app.data.VaultRepository
 import com.camnam.app.gateway.FlavorCapabilities
+import com.camnam.app.gateway.SimMonitorGateway
+import com.camnam.app.receiver.AndroidChargingStateProvider
+import com.camnam.app.receiver.AndroidWatchdogLauncher
+import com.camnam.app.receiver.ChargingStateProvider
+import com.camnam.app.receiver.WatchdogLauncher
+import com.camnam.app.service.WatchdogService
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
+import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -27,6 +38,18 @@ abstract class CoordinatorBindingsModule {
     abstract fun bindRecentsVisibilityController(
         impl: AndroidRecentsVisibilityController,
     ): RecentsVisibilityController
+
+    @Binds
+    @Singleton
+    abstract fun bindWatchdogLauncher(
+        impl: AndroidWatchdogLauncher,
+    ): WatchdogLauncher
+
+    @Binds
+    @Singleton
+    abstract fun bindChargingStateProvider(
+        impl: AndroidChargingStateProvider,
+    ): ChargingStateProvider
 }
 
 @Module
@@ -43,8 +66,42 @@ object CoordinatorModule {
 
     @Provides
     @Singleton
-    fun provideSafetyEffectExecutor(): SafetyEffectExecutor = SafetyEffectExecutor {
-        // Wired to concrete Recording, Alarm, Location, SOS, and SMS engines in Phases 2–3.
+    fun provideSafetyEffectExecutor(
+        @ApplicationContext context: Context,
+        capabilities: FlavorCapabilities,
+        runtimeStateRepo: RuntimeStateRepo,
+        vaultRepository: VaultRepository,
+        simMonitorGateway: SimMonitorGateway,
+        watchdogLauncher: WatchdogLauncher,
+    ): SafetyEffectExecutor = SafetyEffectExecutor { effect ->
+        when (effect) {
+            is SafetyEffect.PersistRuntimeState -> {
+                runCatching { runtimeStateRepo.persist(effect.persisted) }
+            }
+
+            SafetyEffect.SweepOrphanedStagingFiles -> {
+                runCatching { vaultRepository.recoverOrphanedStagingFiles() }
+            }
+
+            SafetyEffect.VerifyActiveSimsPostBoot -> {
+                if (capabilities.supportsSimMonitor) {
+                    runCatching { simMonitorGateway.verifyActiveSims() }
+                }
+            }
+
+            is SafetyEffect.UpdateChargerAlarmMonitoring -> {
+                if (effect.armed) {
+                    watchdogLauncher.startWatchdog()
+                } else if (!capabilities.runsPersistentWatchdog) {
+                    WatchdogService.stopIfIdle(context)
+                }
+            }
+
+            else -> {
+                // Remaining hardware/service effects (Recording, Alarm, SafetyTimer, SOS, SMS)
+                // are wired sequentially in T-14 through T-23.
+            }
+        }
     }
 
     @Provides

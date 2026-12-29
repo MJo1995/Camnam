@@ -49,5 +49,27 @@
             </intent-filter>
         </activity>
 
+        <!-- Lightweight Event-Driven Passive Watchdog (Zero Polling, No 6h Timeout) -->
+        <service
+            android:name=".service.WatchdogService"
+            android:exported="false"
+            android:stopWithTask="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="personal_safety_event_watchdog_screen_and_power_monitors" />
+        </service>
+
+        <!-- Boot & App Update Recovery (Launches specialUse WatchdogService ONLY) -->
+        <receiver
+            android:name=".receiver.BootCompletedReceiver"
+            android:exported="true"
+            android:directBootAware="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
     </application>
 </manifest>
