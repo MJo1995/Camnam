@@ -103,13 +103,20 @@ class EncryptedDataStoreFactory @Inject constructor(
 
     /**
      * Creates an encrypted [DataStore] stored strictly under `context.filesDir/datastore/<fileName>`.
+     *
+     * Directory creation and `.nomedia` setup run lazily inside `produceFile` on [ioDispatcher]
+     * (never synchronously on the main thread during DI construction).
+     *
+     * @param failClosedOnCorruption When `true` (used for `camnam_security_prefs.pb`), disables
+     *   destructive default-value replacement so transient Keystore/AEAD errors never wipe
+     *   Vault PIN, SMS secret PIN, or offline license state.
      */
     fun <T> create(
         fileName: String,
         kSerializer: KSerializer<T>,
         defaultValue: T,
+        failClosedOnCorruption: Boolean = false,
     ): DataStore<T> {
-        val datastoreDir = ensureDataStoreDirectory()
         val serializer = EncryptedJsonSerializer(
             aeadProvider = ::getAead,
             associatedData = "CAMNAM_DS_V1:$fileName".encodeToByteArray(),
@@ -118,9 +125,16 @@ class EncryptedDataStoreFactory @Inject constructor(
         )
         return DataStoreFactory.create(
             serializer = serializer,
-            corruptionHandler = ReplaceFileCorruptionHandler { defaultValue },
+            corruptionHandler = if (failClosedOnCorruption) {
+                null
+            } else {
+                ReplaceFileCorruptionHandler { defaultValue }
+            },
             scope = CoroutineScope(SupervisorJob() + ioDispatcher),
-            produceFile = { File(datastoreDir, fileName) },
+            produceFile = {
+                val datastoreDir = ensureDataStoreDirectory()
+                File(datastoreDir, fileName)
+            },
         )
     }
 

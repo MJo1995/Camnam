@@ -5,6 +5,7 @@ import com.google.crypto.tink.subtle.Ed25519Verify
 import java.security.GeneralSecurityException
 import java.security.MessageDigest
 import java.util.Base64
+import java.util.Locale
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -95,7 +96,7 @@ class LicenseEngine internal constructor(
      */
     fun buildLicensePayload(deviceCode: String, tierCode: String): ByteArray {
         val normalizedCode = normalizeDeviceCode(deviceCode)
-        val normalizedTier = tierCode.trim().uppercase()
+        val normalizedTier = tierCode.trim().uppercase(Locale.ROOT)
         return "$LICENSE_PAYLOAD_PREFIX|$normalizedCode|$normalizedTier".toByteArray(Charsets.UTF_8)
     }
 
@@ -112,7 +113,7 @@ class LicenseEngine internal constructor(
         if (!DEVICE_CODE_REGEX.matches(normalizedCode)) {
             return LicenseVerificationResult.Invalid("Malformed device code")
         }
-        val normalizedTier = tierCode.trim().uppercase()
+        val normalizedTier = tierCode.trim().uppercase(Locale.ROOT)
         if (normalizedTier.isBlank() || normalizedTier.contains('|')) {
             return LicenseVerificationResult.Invalid("Invalid license tier")
         }
@@ -181,7 +182,7 @@ class LicenseEngine internal constructor(
     }
 
     private fun normalizeDeviceCode(code: String): String =
-        code.trim().uppercase()
+        code.trim().uppercase(Locale.ROOT)
 
     companion object {
         const val DEVICE_DOMAIN_PREFIX = "CAMNAM_DEV_V1"
@@ -232,7 +233,7 @@ class LicenseEngine internal constructor(
          * visually-similar aliases O->0, I/L->1) into exact [expectedBytes] bytes, or `null`.
          */
         fun decodeCrockfordBase32(encoded: String, expectedBytes: Int): ByteArray? {
-            val cleaned = encoded.replace("-", "").replace(" ", "").trim().uppercase()
+            val cleaned = encoded.replace("-", "").replace(" ", "").trim().uppercase(Locale.ROOT)
             if (cleaned.isEmpty()) return null
             val out = ByteArray(expectedBytes)
             var outIndex = 0

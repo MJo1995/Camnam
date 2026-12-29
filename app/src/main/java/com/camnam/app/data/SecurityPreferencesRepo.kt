@@ -38,6 +38,7 @@ class SecurityPreferencesRepo internal constructor(
             fileName = FILE_NAME,
             kSerializer = SecurityPreferences.serializer(),
             defaultValue = SecurityPreferences(),
+            failClosedOnCorruption = true,
         ),
     )
 

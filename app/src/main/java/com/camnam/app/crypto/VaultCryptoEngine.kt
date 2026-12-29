@@ -68,11 +68,13 @@ class VaultCryptoEngine @Inject constructor(
                     output.fd.sync()
                 }
             }
-            if (destCnvFile.exists()) {
-                destCnvFile.delete()
-            }
             if (!tempFile.renameTo(destCnvFile)) {
-                tempFile.copyTo(destCnvFile, overwrite = true)
+                FileInputStream(tempFile).use { input ->
+                    FileOutputStream(destCnvFile).use { output ->
+                        input.copyTo(output)
+                        output.fd.sync()
+                    }
+                }
                 tempFile.delete()
             }
             return totalPlaintextBytes
@@ -384,6 +386,10 @@ class VaultRandomAccessReader internal constructor(
             plaintextLength = layout.plaintextLength
             chunkSize = header.chunkSize
             totalChunks = layout.totalChunks
+            if (plaintextLength == 0L) {
+                // Authenticate empty payload tag eagerly so tampered 0-byte files cannot pass open.
+                loadChunk(0)
+            }
             success = true
         } finally {
             if (!success) {
@@ -396,6 +402,7 @@ class VaultRandomAccessReader internal constructor(
      * Reads up to [length] plaintext bytes starting at [plaintextOffset] into [destination].
      * Returns `-1` when [plaintextOffset] is at or beyond [plaintextLength].
      */
+    @Synchronized
     fun readAt(
         plaintextOffset: Long,
         destination: ByteArray,
@@ -456,6 +463,7 @@ class VaultRandomAccessReader internal constructor(
         return plaintext
     }
 
+    @Synchronized
     override fun close() {
         if (closed) return
         closed = true

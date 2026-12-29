@@ -78,7 +78,7 @@ class KeystoreManager @Inject constructor() : VaultKeyProvider {
         require(wrappedDekWithTag.size == VaultStreamFormat.WRAPPED_DEK_SIZE) {
             "Invalid wrapped DEK length: ${wrappedDekWithTag.size}"
         }
-        val kek = getExistingVaultKek()
+        val kek = synchronized(lock) { getExistingVaultKek() }
             ?: throw IllegalStateException("Vault KEK '$VAULT_KEK_ALIAS' is missing or destroyed")
         val cipher = Cipher.getInstance(AES_GCM_TRANSFORMATION)
         val spec = GCMParameterSpec(VaultStreamFormat.GCM_TAG_SIZE_BITS, iv)

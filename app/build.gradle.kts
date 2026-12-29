@@ -51,30 +51,34 @@ android {
     val releaseKeyAlias = System.getenv("CAMNAM_KEY_ALIAS")
     val releaseKeyPass = System.getenv("CAMNAM_KEY_PASSWORD")
 
-    val isReleaseRequested = gradle.startParameter.taskNames.any { taskName ->
-        val simpleName = taskName.substringAfterLast(':')
-        !simpleName.startsWith("-") &&
-            !simpleName.endsWith("Classpath", ignoreCase = true) &&
-            simpleName.contains("Release", ignoreCase = true)
-    }
-
-    if (isReleaseRequested) {
-        val missing = buildList {
-            if (releaseKeystorePath.isNullOrBlank()) add("CAMNAM_KEYSTORE_PATH")
-            if (releaseStorePass.isNullOrBlank()) add("CAMNAM_KEYSTORE_PASSWORD")
-            if (releaseKeyAlias.isNullOrBlank()) add("CAMNAM_KEY_ALIAS")
-            if (releaseKeyPass.isNullOrBlank()) add("CAMNAM_KEY_PASSWORD")
+    gradle.taskGraph.whenReady {
+        val hasReleasePackagingTask = allTasks.any { task ->
+            val name = task.name
+            name.contains("Release", ignoreCase = true) && (
+                name.startsWith("assemble") ||
+                    name.startsWith("bundle") ||
+                    name.startsWith("package") ||
+                    name.startsWith("sign")
+                )
         }
-        if (missing.isNotEmpty()) {
-            throw GradleException(
-                "FAIL-FAST SIGNING GUARD: Missing required release keystore env vars: " +
-                    "${missing.joinToString(", ")}. Debug signing fallback is forbidden."
-            )
-        }
-        if (!file(releaseKeystorePath!!).exists()) {
-            throw GradleException(
-                "FAIL-FAST SIGNING GUARD: Keystore file not found at $releaseKeystorePath"
-            )
+        if (hasReleasePackagingTask) {
+            val missing = buildList {
+                if (releaseKeystorePath.isNullOrBlank()) add("CAMNAM_KEYSTORE_PATH")
+                if (releaseStorePass.isNullOrBlank()) add("CAMNAM_KEYSTORE_PASSWORD")
+                if (releaseKeyAlias.isNullOrBlank()) add("CAMNAM_KEY_ALIAS")
+                if (releaseKeyPass.isNullOrBlank()) add("CAMNAM_KEY_PASSWORD")
+            }
+            if (missing.isNotEmpty()) {
+                throw GradleException(
+                    "FAIL-FAST SIGNING GUARD: Missing required release keystore env vars: " +
+                        "${missing.joinToString(", ")}. Debug signing fallback is forbidden."
+                )
+            }
+            if (!file(releaseKeystorePath!!).exists()) {
+                throw GradleException(
+                    "FAIL-FAST SIGNING GUARD: Keystore file not found at $releaseKeystorePath"
+                )
+            }
         }
     }
 

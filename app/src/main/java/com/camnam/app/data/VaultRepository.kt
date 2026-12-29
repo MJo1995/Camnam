@@ -8,9 +8,9 @@ import com.camnam.app.di.IoDispatcher
 import com.google.crypto.tink.Aead
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.OutputStream
-import java.security.GeneralSecurityException
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
@@ -21,7 +21,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 
 @Serializable
@@ -43,6 +42,14 @@ data class VaultEntry(
     val mediaType: VaultMediaType,
     val lensFacing: String,
     val recovered: Boolean = false,
+)
+
+/**
+ * Verified outcome of P1 [VaultRepository.purgeAllForRemoteWipe] per `ARCHITECTURE.md §5.4`.
+ */
+data class RemoteWipeResult(
+    val success: Boolean,
+    val filesDeleted: Int,
 )
 
 @Serializable
@@ -111,6 +118,7 @@ class VaultRepository internal constructor(
     }
 
     fun mediaFileFor(id: String, mediaType: VaultMediaType): File {
+        requireSafePathSegment(id, "entry id")
         ensureVaultStructure()
         val fileName = when (mediaType) {
             VaultMediaType.VIDEO -> "$id.cnv"
@@ -120,11 +128,14 @@ class VaultRepository internal constructor(
     }
 
     fun thumbnailFileFor(id: String): File {
+        requireSafePathSegment(id, "entry id")
         ensureVaultStructure()
         return File(thumbsDir, "$id.thumb.cnv")
     }
 
     fun stagingFileFor(sessionId: String, sequence: Int): File {
+        requireSafePathSegment(sessionId, "sessionId")
+        require(sequence >= 0) { "Staging sequence must be non-negative: $sequence" }
         ensureVaultStructure()
         return File(stagingDir, "${sessionId}_${sequence}.mp4.tmp")
     }
@@ -139,6 +150,7 @@ class VaultRepository internal constructor(
     }
 
     suspend fun addEntry(entry: VaultEntry): List<VaultEntry> = withContext(ioDispatcher) {
+        requireSafePathSegment(entry.id, "entry id")
         mutex.withLock {
             ensureVaultStructure()
             val current = readIndexLocked().filterNot { it.id == entry.id }
@@ -150,6 +162,7 @@ class VaultRepository internal constructor(
     }
 
     suspend fun deleteEntry(id: String): Boolean = withContext(ioDispatcher) {
+        requireSafePathSegment(id, "entry id")
         mutex.withLock {
             ensureVaultStructure()
             val current = readIndexLocked()
@@ -236,34 +249,41 @@ class VaultRepository internal constructor(
     }
 
     /**
-     * P1 RemoteWipe execution:
+     * P1 RemoteWipe execution (`ARCHITECTURE.md §5.4`):
      * 1. Destroys hardware KEK (`camnam_vault_kek_v1`) for instant cryptographic erasure.
      * 2. Recursively deletes `vault/media`, `vault/thumbs`, `vault/staging`, and `vault/index`.
      * 3. Recreates clean empty directories with `.nomedia` markers.
+     * 4. Verifies `0` files remain across all four vault directories and returns [RemoteWipeResult].
      */
-    suspend fun purgeAllForRemoteWipe() = withContext(ioDispatcher) {
+    suspend fun purgeAllForRemoteWipe(): RemoteWipeResult = withContext(ioDispatcher) {
         mutex.withLock {
+            val targetDirs = listOf(mediaDir, thumbsDir, stagingDir, indexDir)
+            val filesBefore = targetDirs.sumOf { countFilesRecursively(it) }
+
             keyProvider.destroyVaultKek()
-            mediaDir.deleteRecursively()
-            thumbsDir.deleteRecursively()
-            stagingDir.deleteRecursively()
-            indexDir.deleteRecursively()
+            val allDeleted = targetDirs.all { dir -> !dir.exists() || dir.deleteRecursively() }
             ensureVaultStructure()
             _entries.value = emptyList()
+
+            val remainingFiles = targetDirs.sumOf { countFilesRecursively(it) }
+            val filesDeleted = (filesBefore - remainingFiles).coerceAtLeast(0)
+            RemoteWipeResult(
+                success = allDeleted && remainingFiles == 0 && !keyProvider.hasVaultKek(),
+                filesDeleted = filesDeleted,
+            )
         }
     }
 
+    /**
+     * Reads and decrypts `vault_index.cnv`.
+     * Intentionally fails closed (propagating `GeneralSecurityException` / `SerializationException`)
+     * so transient Keystore errors never cause [addEntry] to overwrite and orphan existing videos.
+     */
     private fun readIndexLocked(): List<VaultEntry> {
         if (!indexFile.exists() || indexFile.length() == 0L) return emptyList()
-        return try {
-            val ciphertext = indexFile.readBytes()
-            val plaintext = aeadProvider().decrypt(ciphertext, INDEX_AAD)
-            json.decodeFromString(VaultIndexEnvelope.serializer(), plaintext.decodeToString()).entries
-        } catch (_: GeneralSecurityException) {
-            emptyList()
-        } catch (_: SerializationException) {
-            emptyList()
-        }
+        val ciphertext = indexFile.readBytes()
+        val plaintext = aeadProvider().decrypt(ciphertext, INDEX_AAD)
+        return json.decodeFromString(VaultIndexEnvelope.serializer(), plaintext.decodeToString()).entries
     }
 
     private fun writeIndexLocked(entries: List<VaultEntry>) {
@@ -278,16 +298,33 @@ class VaultRepository internal constructor(
                 fos.write(ciphertext)
                 fos.fd.sync()
             }
-            if (indexFile.exists()) {
-                indexFile.delete()
-            }
             if (!tempFile.renameTo(indexFile)) {
-                tempFile.copyTo(indexFile, overwrite = true)
+                FileInputStream(tempFile).use { input ->
+                    FileOutputStream(indexFile).use { fos ->
+                        input.copyTo(fos)
+                        fos.fd.sync()
+                    }
+                }
                 tempFile.delete()
             }
         } catch (t: Throwable) {
             tempFile.delete()
             throw t
+        }
+    }
+
+    private fun countFilesRecursively(root: File): Int {
+        if (!root.exists()) return 0
+        return root.walkTopDown().count { it.isFile }
+    }
+
+    private fun requireSafePathSegment(value: String, label: String) {
+        require(value.isNotBlank()) { "Invalid $label: must not be blank" }
+        require(value != "." && value != ".." && !value.contains("..")) {
+            "Invalid $label '$value': path traversal segments are forbidden"
+        }
+        require(SAFE_SEGMENT_REGEX.matches(value)) {
+            "Invalid $label '$value': contains forbidden path characters"
         }
     }
 
@@ -307,5 +344,6 @@ class VaultRepository internal constructor(
         const val STAGING_SUFFIX = ".mp4.tmp"
         const val VAULT_INDEX_FILE = "vault_index.cnv"
         private val INDEX_AAD = "CAMNAM_VAULT_INDEX_V1".encodeToByteArray()
+        private val SAFE_SEGMENT_REGEX = Regex("^[A-Za-z0-9._-]+$")
     }
 }

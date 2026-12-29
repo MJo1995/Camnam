@@ -4,7 +4,11 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
+import java.security.GeneralSecurityException
+import java.util.Arrays
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -34,6 +38,7 @@ class VideoThumbnailGenerator @Inject constructor(
         val retriever = MediaMetadataRetriever()
         var frame: Bitmap? = null
         var scaled: Bitmap? = null
+        var jpegBytes: ByteArray? = null
         try {
             retriever.setDataSource(stagingVideoFile.absolutePath)
             frame = retriever.getFrameAtTime(
@@ -47,7 +52,7 @@ class VideoThumbnailGenerator @Inject constructor(
                 scaled = targetBitmap
             }
 
-            val jpegBytes = ByteArrayOutputStream().use { out ->
+            jpegBytes = ByteArrayOutputStream().use { out ->
                 if (!targetBitmap.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)) {
                     return false
                 }
@@ -63,11 +68,13 @@ class VideoThumbnailGenerator @Inject constructor(
                     fos.write(encrypted)
                     fos.fd.sync()
                 }
-                if (destThumbCnvFile.exists()) {
-                    destThumbCnvFile.delete()
-                }
                 if (!tempFile.renameTo(destThumbCnvFile)) {
-                    tempFile.copyTo(destThumbCnvFile, overwrite = true)
+                    FileInputStream(tempFile).use { input ->
+                        FileOutputStream(destThumbCnvFile).use { fos ->
+                            input.copyTo(fos)
+                            fos.fd.sync()
+                        }
+                    }
                     tempFile.delete()
                 }
             } catch (t: Throwable) {
@@ -77,7 +84,12 @@ class VideoThumbnailGenerator @Inject constructor(
             return true
         } catch (_: RuntimeException) {
             return false
+        } catch (_: IOException) {
+            return false
+        } catch (_: GeneralSecurityException) {
+            return false
         } finally {
+            jpegBytes?.let { Arrays.fill(it, 0) }
             scaled?.recycle()
             frame?.recycle()
             try {

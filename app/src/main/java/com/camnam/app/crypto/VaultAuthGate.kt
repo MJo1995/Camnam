@@ -10,12 +10,20 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import com.camnam.app.data.SecurityPreferencesRepo
+import com.camnam.app.di.ApplicationScope
+import com.camnam.app.di.DefaultDispatcher
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 sealed interface BiometricAuthResult {
     data object Succeeded : BiometricAuthResult
@@ -28,28 +36,36 @@ sealed interface BiometricAuthResult {
  *
  * Enforces:
  * - Primary factor: `BiometricPrompt` (`BIOMETRIC_STRONG or BIOMETRIC_WEAK`).
- * - Fallback factor: 6-digit PIN verified in constant time via [PinHasher].
- * - Auto-lock on app background (`ProcessLifecycleOwner` `ON_STOP`) OR after 2 minutes of inactivity.
+ * - Fallback factor: 6-digit ASCII PIN verified in constant time via [PinHasher] on [defaultDispatcher].
+ * - Auto-lock on app background (`ProcessLifecycleOwner` `ON_STOP`) OR reactively after 2 minutes
+ *   of inactivity via a resettable timer coroutine on [scope].
  */
 @Singleton
 class VaultAuthGate internal constructor(
     private val securityPreferencesRepo: SecurityPreferencesRepo,
     private val pinHasher: PinHasher,
+    private val scope: CoroutineScope,
+    private val defaultDispatcher: CoroutineDispatcher,
     private val clockElapsedMs: () -> Long,
 ) {
     @Inject
     constructor(
         securityPreferencesRepo: SecurityPreferencesRepo,
         pinHasher: PinHasher,
+        @ApplicationScope scope: CoroutineScope,
+        @DefaultDispatcher defaultDispatcher: CoroutineDispatcher,
     ) : this(
         securityPreferencesRepo = securityPreferencesRepo,
         pinHasher = pinHasher,
+        scope = scope,
+        defaultDispatcher = defaultDispatcher,
         clockElapsedMs = SystemClock::elapsedRealtime,
     )
 
     private val lifecycleAttached = AtomicBoolean(false)
     private val stateLock = Any()
     private var lastActivityElapsedMs: Long = 0L
+    private var inactivityTimerJob: Job? = null
 
     private val _isUnlocked = MutableStateFlow(false)
     val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
@@ -81,8 +97,7 @@ class VaultAuthGate internal constructor(
         if (!_isUnlocked.value) return false
         val elapsed = clockElapsedMs() - lastActivityElapsedMs
         if (elapsed >= INACTIVITY_TIMEOUT_MS) {
-            _isUnlocked.value = false
-            lastActivityElapsedMs = 0L
+            lockLocked()
             return false
         }
         true
@@ -94,26 +109,28 @@ class VaultAuthGate internal constructor(
     fun touchActivity(): Boolean = synchronized(stateLock) {
         if (!isSessionValid()) return false
         lastActivityElapsedMs = clockElapsedMs()
+        scheduleInactivityAutoLockLocked()
         true
     }
 
     fun lockNow() {
         synchronized(stateLock) {
-            _isUnlocked.value = false
-            lastActivityElapsedMs = 0L
+            lockLocked()
         }
     }
 
     suspend fun hasPinConfigured(): Boolean = securityPreferencesRepo.current().hasVaultPin
 
     /**
-     * Validates and stores a 6-digit vault PIN hash (PBKDF2-HMAC-SHA256, 210,000 iterations).
+     * Validates and stores a 6-digit ASCII vault PIN hash (PBKDF2-HMAC-SHA256, 210,000 iterations).
      */
     suspend fun configureVaultPin(pin: String) {
-        require(pin.length == REQUIRED_PIN_LENGTH && pin.all { it.isDigit() }) {
+        require(pin.length == REQUIRED_PIN_LENGTH && pin.all { it in '0'..'9' }) {
             "Vault PIN must be exactly $REQUIRED_PIN_LENGTH ASCII digits"
         }
-        val hashed = pinHasher.hash(pin)
+        val hashed = withContext(defaultDispatcher) {
+            pinHasher.hash(pin)
+        }
         securityPreferencesRepo.saveVaultPinHash(hashed)
     }
 
@@ -123,12 +140,14 @@ class VaultAuthGate internal constructor(
     suspend fun verifyPinAndUnlock(candidatePin: String): Boolean {
         val prefs = securityPreferencesRepo.current()
         if (!prefs.hasVaultPin) return false
-        val matches = pinHasher.verify(
-            candidatePin = candidatePin,
-            expectedHashBase64 = prefs.vaultPinHashB64,
-            saltBase64 = prefs.vaultPinSaltB64,
-            iterations = prefs.vaultPinIterations,
-        )
+        val matches = withContext(defaultDispatcher) {
+            pinHasher.verify(
+                candidatePin = candidatePin,
+                expectedHashBase64 = prefs.vaultPinHashB64,
+                saltBase64 = prefs.vaultPinSaltB64,
+                iterations = prefs.vaultPinIterations,
+            )
+        }
         if (matches) {
             markUnlocked()
         }
@@ -183,7 +202,30 @@ class VaultAuthGate internal constructor(
         synchronized(stateLock) {
             lastActivityElapsedMs = clockElapsedMs()
             _isUnlocked.value = true
+            scheduleInactivityAutoLockLocked()
         }
+    }
+
+    private fun scheduleInactivityAutoLockLocked() {
+        inactivityTimerJob?.cancel()
+        val expectedActivityMs = lastActivityElapsedMs
+        inactivityTimerJob = scope.launch(defaultDispatcher) {
+            delay(INACTIVITY_TIMEOUT_MS)
+            synchronized(stateLock) {
+                if (_isUnlocked.value && lastActivityElapsedMs == expectedActivityMs) {
+                    _isUnlocked.value = false
+                    lastActivityElapsedMs = 0L
+                    inactivityTimerJob = null
+                }
+            }
+        }
+    }
+
+    private fun lockLocked() {
+        inactivityTimerJob?.cancel()
+        inactivityTimerJob = null
+        _isUnlocked.value = false
+        lastActivityElapsedMs = 0L
     }
 
     companion object {
