@@ -43,7 +43,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.1)`, `docs/ARCHITECTURE.md §1.2, §6.1–§6.3`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest` exits `0` with `tools:node="remove"` network blocks, `allowBackup="false"`, zero location/restricted permissions in `play`, and clean Hilt injection on both flavors
 
-- [ ] **T-03: Implement GitHub Actions CI Pipeline & Automated `aapt2` (Permissions + `xmltree`) / Dependency / Parity Gates**
+- [x] **T-03: Implement GitHub Actions CI Pipeline & Automated `aapt2` (Permissions + `xmltree`) / Dependency / Parity Gates**
   - **Target:** `CI` (`.github/workflows/ci-verify.yml`, `scripts/verify_apk_invariants.sh`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.2), §2.2, §2.3`, `docs/ARCHITECTURE.md §1.5`
   - **Done Gate:** `scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play` passes with exit `0`, AR/EN `<string>` + `<plurals>` parity script passes, and dependency allowlist guard finds zero forbidden libraries

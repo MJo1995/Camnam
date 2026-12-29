@@ -51,8 +51,11 @@ android {
     val releaseKeyAlias = System.getenv("CAMNAM_KEY_ALIAS")
     val releaseKeyPass = System.getenv("CAMNAM_KEY_PASSWORD")
 
-    val isReleaseRequested = gradle.startParameter.taskNames.any {
-        it.contains("Release", ignoreCase = true)
+    val isReleaseRequested = gradle.startParameter.taskNames.any { taskName ->
+        val simpleName = taskName.substringAfterLast(':')
+        !simpleName.startsWith("-") &&
+            !simpleName.endsWith("Classpath", ignoreCase = true) &&
+            simpleName.contains("Release", ignoreCase = true)
     }
 
     if (isReleaseRequested) {
