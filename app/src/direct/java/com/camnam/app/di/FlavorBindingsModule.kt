@@ -1,0 +1,62 @@
+package com.camnam.app.di
+
+import com.camnam.app.direct.DirectCapabilities
+import com.camnam.app.direct.StubDirectBatteryAlertGateway
+import com.camnam.app.direct.StubDirectCallDispatchGateway
+import com.camnam.app.direct.StubDirectDeviceAdminGateway
+import com.camnam.app.direct.StubDirectRemoteGpsGateway
+import com.camnam.app.direct.StubDirectSimMonitorGateway
+import com.camnam.app.direct.StubDirectSmsDispatchGateway
+import com.camnam.app.direct.StubDirectTrampolineLaunchGateway
+import com.camnam.app.gateway.BatteryAlertGateway
+import com.camnam.app.gateway.CallDispatchGateway
+import com.camnam.app.gateway.DeviceAdminGateway
+import com.camnam.app.gateway.FlavorCapabilities
+import com.camnam.app.gateway.RemoteGpsGateway
+import com.camnam.app.gateway.SimMonitorGateway
+import com.camnam.app.gateway.SmsDispatchGateway
+import com.camnam.app.gateway.TrampolineLaunchGateway
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class FlavorBindingsModule {
+
+    @Binds
+    @Singleton
+    abstract fun bindFlavorCapabilities(impl: DirectCapabilities): FlavorCapabilities
+
+    @Binds
+    @Singleton
+    abstract fun bindSmsDispatchGateway(impl: StubDirectSmsDispatchGateway): SmsDispatchGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindCallDispatchGateway(impl: StubDirectCallDispatchGateway): CallDispatchGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindDeviceAdminGateway(impl: StubDirectDeviceAdminGateway): DeviceAdminGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindSimMonitorGateway(impl: StubDirectSimMonitorGateway): SimMonitorGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindTrampolineLaunchGateway(
+        impl: StubDirectTrampolineLaunchGateway,
+    ): TrampolineLaunchGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindBatteryAlertGateway(impl: StubDirectBatteryAlertGateway): BatteryAlertGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindRemoteGpsGateway(impl: StubDirectRemoteGpsGateway): RemoteGpsGateway
+}

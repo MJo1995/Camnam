@@ -1,0 +1,62 @@
+package com.camnam.app.di
+
+import com.camnam.app.gateway.BatteryAlertGateway
+import com.camnam.app.gateway.CallDispatchGateway
+import com.camnam.app.gateway.DeviceAdminGateway
+import com.camnam.app.gateway.FlavorCapabilities
+import com.camnam.app.gateway.RemoteGpsGateway
+import com.camnam.app.gateway.SimMonitorGateway
+import com.camnam.app.gateway.SmsDispatchGateway
+import com.camnam.app.gateway.TrampolineLaunchGateway
+import com.camnam.app.play.NoOpBatteryAlertGateway
+import com.camnam.app.play.NoOpCallDispatchGateway
+import com.camnam.app.play.NoOpDeviceAdminGateway
+import com.camnam.app.play.NoOpRemoteGpsGateway
+import com.camnam.app.play.NoOpSimMonitorGateway
+import com.camnam.app.play.NoOpSmsDispatchGateway
+import com.camnam.app.play.NoOpTrampolineLaunchGateway
+import com.camnam.app.play.PlayCapabilities
+import dagger.Binds
+import dagger.Module
+import dagger.hilt.InstallIn
+import dagger.hilt.components.SingletonComponent
+import javax.inject.Singleton
+
+@Module
+@InstallIn(SingletonComponent::class)
+abstract class FlavorBindingsModule {
+
+    @Binds
+    @Singleton
+    abstract fun bindFlavorCapabilities(impl: PlayCapabilities): FlavorCapabilities
+
+    @Binds
+    @Singleton
+    abstract fun bindSmsDispatchGateway(impl: NoOpSmsDispatchGateway): SmsDispatchGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindCallDispatchGateway(impl: NoOpCallDispatchGateway): CallDispatchGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindDeviceAdminGateway(impl: NoOpDeviceAdminGateway): DeviceAdminGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindSimMonitorGateway(impl: NoOpSimMonitorGateway): SimMonitorGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindTrampolineLaunchGateway(
+        impl: NoOpTrampolineLaunchGateway,
+    ): TrampolineLaunchGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindBatteryAlertGateway(impl: NoOpBatteryAlertGateway): BatteryAlertGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindRemoteGpsGateway(impl: NoOpRemoteGpsGateway): RemoteGpsGateway
+}

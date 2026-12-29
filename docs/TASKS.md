@@ -38,7 +38,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.1)`, `docs/ARCHITECTURE.md §1.1, §1.3, §1.4`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest` exits `0`, and running `./gradlew assembleDirectRelease` with unset `CAMNAM_KEYSTORE_*` env vars fails fast with `"FAIL-FAST SIGNING GUARD"`
 
-- [ ] **T-02: Configure Base Multi-Flavor AndroidManifests & Flavor Gateway DI Contracts**
+- [x] **T-02: Configure Base Multi-Flavor AndroidManifests & Flavor Gateway DI Contracts**
   - **Target:** `src/main` | `src/direct` | `src/play` (base `AndroidManifest.xml` x3 with permissions, `tools:node="remove"` network/Play strips, `allowBackup="false"`, `dataExtractionRules`, `CamNamApplication`, & `MainActivity` only; `com.camnam.app.gateway.*`; `com.camnam.app.di.*`; `DirectCapabilities` + clean temporary `direct` gateway stubs until Phase 3; `PlayCapabilities` + `NoOpFlavorGateways`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 1.1)`, `docs/ARCHITECTURE.md §1.2, §6.1–§6.3`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest` exits `0` with `tools:node="remove"` network blocks, `allowBackup="false"`, zero location/restricted permissions in `play`, and clean Hilt injection on both flavors
