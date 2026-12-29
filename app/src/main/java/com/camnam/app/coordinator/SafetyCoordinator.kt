@@ -10,6 +10,8 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -52,6 +54,7 @@ class SafetyCoordinator(
     private val _snapshot = MutableStateFlow(SafetySnapshot())
     val snapshot: StateFlow<SafetySnapshot> = _snapshot.asStateFlow()
 
+    private val pendingEffectBatches = MutableStateFlow(0)
     private var failedUnlockCount: Int = 0
 
     init {
@@ -62,15 +65,19 @@ class SafetyCoordinator(
         }
         scope.launch(effectDispatcher) {
             for (batch in effectChannel) {
-                for (effect in batch) {
-                    try {
-                        effectExecutor.execute(effect)
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (_: Throwable) {
-                        // Isolate unexpected executor faults so remaining effects and subsequent
-                        // batches execute cleanly without crashing the safety coordinator process.
+                try {
+                    for (effect in batch) {
+                        try {
+                            effectExecutor.execute(effect)
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: Throwable) {
+                            // Isolate unexpected executor faults so remaining effects and subsequent
+                            // batches execute cleanly without crashing the safety coordinator process.
+                        }
                     }
+                } finally {
+                    pendingEffectBatches.update { (it - 1).coerceAtLeast(0) }
                 }
             }
         }
@@ -84,16 +91,21 @@ class SafetyCoordinator(
         eventChannel.trySend(event)
     }
 
+    /**
+     * Suspends until all currently enqueued effect batches have finished executing.
+     * Used by `goAsync()` BroadcastReceivers (e.g. `SafetyTimerAlarmReceiver`) to ensure
+     * critical effects complete before releasing the receiver wake window.
+     */
+    suspend fun awaitEffectsIdle() {
+        pendingEffectBatches.first { it == 0 }
+    }
+
     private suspend fun processSingleEvent(event: SafetyEvent) {
         val effects: List<SafetyEffect> = reducerMutex.withLock {
             val current = _snapshot.value
             val reduction = reduce(current, event)
             if (reduction.snapshot != current || reduction.forceRecentsSync) {
-                val next = if (reduction.snapshot != current) {
-                    reduction.snapshot.copy(revision = current.revision + 1L)
-                } else {
-                    current
-                }
+                val next = reduction.snapshot.copy(revision = current.revision + 1L)
                 val recentsChanged = next.recentsExcluded != current.recentsExcluded
                 _snapshot.value = next
                 if (reduction.forceRecentsSync || recentsChanged) {
@@ -104,7 +116,10 @@ class SafetyCoordinator(
         }
 
         if (effects.isNotEmpty()) {
-            effectChannel.trySend(effects)
+            pendingEffectBatches.update { it + 1 }
+            if (effectChannel.trySend(effects).isFailure) {
+                pendingEffectBatches.update { (it - 1).coerceAtLeast(0) }
+            }
         }
     }
 
@@ -1292,8 +1307,8 @@ class SafetyCoordinator(
         return Reduction(
             snapshot = current.copy(telemetry = nextTelemetry),
             effects = listOf(
-                SafetyEffect.UpdateChargerAlarmMonitoring(armed = armed),
                 persistEffect(nextTelemetry),
+                SafetyEffect.UpdateChargerAlarmMonitoring(armed = armed),
             ),
         )
     }
@@ -1640,6 +1655,10 @@ class SafetyCoordinator(
         event: SafetyEvent.ProcessRestartReconcile,
         config: SafetyCoordinatorConfig,
     ): Reduction {
+        // Strict cold-start guard: once the coordinator has processed any event (revision > 0L),
+        // never clobber live state or sweep actively recording staging files.
+        if (current.revision > 0L) return Reduction(current)
+
         val nowWall = wallClockMs()
         val persisted = event.persisted
         val effects = mutableListOf<SafetyEffect>()

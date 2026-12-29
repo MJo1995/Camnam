@@ -146,10 +146,15 @@ class BootReconcileOrchestrator internal constructor(
     }
 
     /**
-     * Ensures `ProcessRestartReconcile` runs exactly once on cold process startup even when
-     * Android restarts [WatchdogService] via `START_STICKY` without delivering `BOOT_COMPLETED`.
+     * Ensures `ProcessRestartReconcile` runs at most once on cold process startup (before any
+     * live user/coordinator event has advanced `revision > 0L`), covering both cold UI launches
+     * (`CamNamApplication`) and `START_STICKY` service restarts without `BOOT_COMPLETED`.
      */
-    suspend fun ensureReconciledOnServiceStart(): Boolean {
+    suspend fun ensureReconciledOnProcessStart(): Boolean {
+        if (safetyCoordinator.snapshot.value.revision > 0L) {
+            processReconciled.set(true)
+            return false
+        }
         if (processReconciled.get()) return false
         val persisted = loadPersistedState()
         val isPluggedIn = chargingStateProvider.isDevicePluggedIn()
@@ -157,35 +162,43 @@ class BootReconcileOrchestrator internal constructor(
     }
 
     /**
-     * Cold-start safe variant for [WatchdogService]: ensures `ProcessRestartReconcile` is
-     * dispatched AND waits for [SafetyCoordinator]'s serialized reducer to settle (`revision > 0`)
-     * when persisted state could mutate the snapshot, returning whether persisted Charger Alarm
-     * remains armed (`persisted.chargerAlarmArmed && isDevicePluggedIn`).
+     * Alias retained for service startup callers.
+     */
+    suspend fun ensureReconciledOnServiceStart(): Boolean = ensureReconciledOnProcessStart()
+
+    /**
+     * Cold-start safe variant for [WatchdogService] and [SafetyTimerAlarmReceiver]:
+     * if [SafetyCoordinator] is already live (`revision > 0L`), returns the live charger-armed
+     * flag immediately without ever dispatching `ProcessRestartReconcile`. Otherwise dispatches
+     * `ProcessRestartReconcile` once and awaits reducer settlement (`revision > 0L`).
      */
     suspend fun ensureReconciledAndAwaitSettled(
         settleTimeoutMs: Long = RECONCILE_SETTLE_TIMEOUT_MS,
     ): Boolean {
+        val currentSnapshot = safetyCoordinator.snapshot.value
+        if (currentSnapshot.revision > 0L) {
+            processReconciled.set(true)
+            return currentSnapshot.telemetry.chargerAlarmArmed
+        }
+
         val persisted = loadPersistedState()
         val isPluggedIn = chargingStateProvider.isDevicePluggedIn()
-        val chargerRemainsArmed = persisted.chargerAlarmArmed && isPluggedIn
+        val persistedChargerRemainsArmed = persisted.chargerAlarmArmed && isPluggedIn
 
         dispatchProcessReconcileOnce(persisted, isPluggedIn, elapsedClockMs())
 
-        val expectsSnapshotMutation = chargerRemainsArmed ||
-            persisted.chargerAlarmArmed ||
-            persisted.safetyTimerMainDeadlineEpochMs != null ||
-            persisted.safetyTimerGraceDeadlineEpochMs != null ||
-            persisted.activeSosTrackingEndEpochMs != null ||
-            persisted.activeAntiTheftTrackingEndEpochMs != null ||
-            persisted.lowBatteryAlertSentLatch
-
-        if (expectsSnapshotMutation && safetyCoordinator.snapshot.value.revision == 0L) {
+        if (safetyCoordinator.snapshot.value.revision == 0L) {
             kotlinx.coroutines.withTimeoutOrNull(settleTimeoutMs) {
                 safetyCoordinator.snapshot.first { it.revision > 0L }
             }
         }
 
-        return chargerRemainsArmed
+        val settled = safetyCoordinator.snapshot.value
+        return if (settled.revision > 0L) {
+            settled.telemetry.chargerAlarmArmed
+        } else {
+            persistedChargerRemainsArmed
+        }
     }
 
     private fun dispatchProcessReconcileOnce(
@@ -193,6 +206,10 @@ class BootReconcileOrchestrator internal constructor(
         isDevicePluggedIn: Boolean,
         elapsedMs: Long,
     ): Boolean {
+        if (safetyCoordinator.snapshot.value.revision > 0L) {
+            processReconciled.set(true)
+            return false
+        }
         if (!processReconciled.compareAndSet(false, true)) return false
         safetyCoordinator.dispatch(
             SafetyEvent.ProcessRestartReconcile(

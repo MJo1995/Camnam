@@ -83,15 +83,19 @@ class WatchdogService : Service() {
     lateinit var ioDispatcher: CoroutineDispatcher
 
     private val serviceScope by lazy { CoroutineScope(SupervisorJob() + ioDispatcher) }
-    private val receiversRegistered = AtomicBoolean(false)
+    private val monitorLock = Any()
     private val reconciledReady = AtomicBoolean(false)
 
     @Volatile
     private var fallbackAlarmHosted: Boolean = false
 
     @Volatile
+    private var ownedFallbackGeneration: Long? = null
+
+    @Volatile
     private var persistedChargerRemainsArmed: Boolean = false
 
+    private var receiversRegistered: Boolean = false
     private var chargerReceiver: ChargerConnectionReceiver? = null
     private var screenToggleReceiver: BroadcastReceiver? = null
     private var batteryGatewayActive: Boolean = false
@@ -99,6 +103,7 @@ class WatchdogService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        isServiceRunning = true
         // Synchronously satisfy the 5-second FGS SLA before any async I/O.
         promoteToForeground(
             customTitle = null,
@@ -109,6 +114,7 @@ class WatchdogService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        isServiceRunning = true
         when (intent?.action) {
             ACTION_START_FALLBACK_ALARM -> {
                 val mode = AlarmService.parseMode(intent.getStringExtra(AlarmService.EXTRA_ALARM_MODE))
@@ -159,6 +165,7 @@ class WatchdogService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        isServiceRunning = false
         if (fallbackAlarmHosted) {
             stopHostedFallbackAlarm(restoreVolumeAndDnd = true)
         }
@@ -221,8 +228,9 @@ class WatchdogService : Service() {
         )
     }
 
-    private fun registerEventDrivenMonitors() {
-        if (!receiversRegistered.compareAndSet(false, true)) return
+    private fun registerEventDrivenMonitors() = synchronized(monitorLock) {
+        if (receiversRegistered) return@synchronized
+        receiversRegistered = true
 
         // 1. Shared Charger Unplug monitor (dynamic, zero static registration)
         val charger = ChargerConnectionReceiver {
@@ -282,8 +290,9 @@ class WatchdogService : Service() {
         }
     }
 
-    private fun unregisterEventDrivenMonitors() {
-        if (!receiversRegistered.compareAndSet(true, false)) return
+    private fun unregisterEventDrivenMonitors() = synchronized(monitorLock) {
+        if (!receiversRegistered) return@synchronized
+        receiversRegistered = false
 
         chargerReceiver?.let { receiver ->
             runCatching { unregisterReceiver(receiver) }
@@ -312,7 +321,10 @@ class WatchdogService : Service() {
         overrideDnd: Boolean,
     ) {
         fallbackAlarmHosted = true
-        sirenStrobeEngine.start(withTorch = withTorch, overrideDnd = overrideDnd)
+        ownedFallbackGeneration = sirenStrobeEngine.start(
+            withTorch = withTorch,
+            overrideDnd = overrideDnd,
+        )
         val notification = AlarmService.buildAlarmNotification(this, mode)
         val manager = getSystemService(NotificationManager::class.java)
         runCatching {
@@ -322,7 +334,14 @@ class WatchdogService : Service() {
 
     private fun stopHostedFallbackAlarm(restoreVolumeAndDnd: Boolean) {
         fallbackAlarmHosted = false
-        sirenStrobeEngine.stop(restoreVolumeAndDnd = restoreVolumeAndDnd)
+        val gen = ownedFallbackGeneration
+        ownedFallbackGeneration = null
+        if (gen != null) {
+            sirenStrobeEngine.stop(
+                restoreVolumeAndDnd = restoreVolumeAndDnd,
+                expectedGeneration = gen,
+            )
+        }
         val manager = getSystemService(NotificationManager::class.java)
         runCatching {
             manager?.cancel(AlarmService.FALLBACK_NOTIFICATION_ID)
@@ -370,17 +389,17 @@ class WatchdogService : Service() {
         }
     }
 
-    private fun shouldStopForPlayIdle(): Boolean {
-        if (capabilities.runsPersistentWatchdog) return false
-        if (!reconciledReady.get()) return false
-        if (fallbackAlarmHosted) return false
-        val snapshot = safetyCoordinator.snapshot.value
-        val armedInCoordinator = snapshot.telemetry.chargerAlarmArmed
-        val armedInPersistedBeforeSettle = persistedChargerRemainsArmed && snapshot.revision == 0L
-        return !armedInCoordinator && !armedInPersistedBeforeSettle
-    }
+    private fun shouldStopForPlayIdle(): Boolean = evaluatePlayIdleTeardown(
+        runsPersistentWatchdog = capabilities.runsPersistentWatchdog,
+        reconciledReady = reconciledReady.get(),
+        fallbackAlarmHosted = fallbackAlarmHosted,
+        chargerAlarmArmed = safetyCoordinator.snapshot.value.telemetry.chargerAlarmArmed,
+        persistedChargerRemainsArmed = persistedChargerRemainsArmed,
+        coordinatorRevision = safetyCoordinator.snapshot.value.revision,
+    )
 
     private fun stopWatchdogCleanly() {
+        isServiceRunning = false
         unregisterEventDrivenMonitors()
         ServiceCompatExt.stopForegroundCompat(this, removeNotification = true)
         stopSelf()
@@ -396,6 +415,37 @@ class WatchdogService : Service() {
             "com.camnam.app.service.WatchdogService.ACTION_START_FALLBACK_ALARM"
         const val ACTION_STOP_FALLBACK_ALARM =
             "com.camnam.app.service.WatchdogService.ACTION_STOP_FALLBACK_ALARM"
+
+        @Volatile
+        internal var isServiceRunning: Boolean = false
+
+        /**
+         * Pure-Kotlin evaluator for Play-flavor on-demand teardown (unit-testable on JVM).
+         */
+        internal fun evaluatePlayIdleTeardown(
+            runsPersistentWatchdog: Boolean,
+            reconciledReady: Boolean,
+            fallbackAlarmHosted: Boolean,
+            chargerAlarmArmed: Boolean,
+            persistedChargerRemainsArmed: Boolean,
+            coordinatorRevision: Long,
+        ): Boolean {
+            if (runsPersistentWatchdog) return false
+            if (!reconciledReady) return false
+            if (fallbackAlarmHosted) return false
+            val armedInPersistedBeforeSettle = persistedChargerRemainsArmed && coordinatorRevision == 0L
+            return !chargerAlarmArmed && !armedInPersistedBeforeSettle
+        }
+
+        /**
+         * Pure-Kotlin dispatch plan for [stopIfIdle] / [stopFallbackAlarm] preventing spurious
+         * Watchdog spawns in `play` when the service is not running and preventing unconditional
+         * `stopService()` from killing a hosted fallback alarm.
+         */
+        internal fun resolveControlActionWhenRunning(
+            running: Boolean,
+            action: String,
+        ): String? = if (running) action else null
 
         fun start(context: Context): Boolean {
             val intent = Intent(context, WatchdogService::class.java).apply {
@@ -423,9 +473,11 @@ class WatchdogService : Service() {
             }
             // Prefer startService when WatchdogService is already active in foreground;
             // fall back to startForegroundServiceSafe otherwise.
-            val delivered = runCatching {
-                context.startService(intent) != null
-            }.getOrDefault(false)
+            val delivered = if (isServiceRunning) {
+                runCatching { context.startService(intent) != null }.getOrDefault(false)
+            } else {
+                false
+            }
             return delivered || ServiceCompatExt.startForegroundServiceSafe(context, intent)
         }
 
@@ -435,16 +487,28 @@ class WatchdogService : Service() {
         ) {
             val manager = context.getSystemService(NotificationManager::class.java)
             runCatching { manager?.cancel(AlarmService.FALLBACK_NOTIFICATION_ID) }
+            val action = resolveControlActionWhenRunning(
+                running = isServiceRunning,
+                action = ACTION_STOP_FALLBACK_ALARM,
+            ) ?: return
             val intent = Intent(context, WatchdogService::class.java).apply {
-                action = ACTION_STOP_FALLBACK_ALARM
+                this.action = action
                 putExtra(AlarmService.EXTRA_RESTORE_VOLUME_AND_DND, restoreVolumeAndDnd)
             }
             runCatching { context.startService(intent) }
         }
 
         fun stopIfIdle(context: Context) {
-            val intent = Intent(context, WatchdogService::class.java)
-            runCatching { context.stopService(intent) }
+            val action = resolveControlActionWhenRunning(
+                running = isServiceRunning,
+                action = ACTION_STOP_IF_IDLE,
+            ) ?: return
+            val intent = Intent(context, WatchdogService::class.java).apply {
+                this.action = action
+            }
+            // Deliver ACTION_STOP_IF_IDLE instead of unconditional stopService() so an active
+            // hosted fallback alarm (e.g. SafetyTimerAlarm / ChargerAlarm) is never killed.
+            runCatching { context.startService(intent) }
         }
     }
 }

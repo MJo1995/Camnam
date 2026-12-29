@@ -40,6 +40,9 @@ class AlarmService : Service() {
     @Inject
     lateinit var sirenStrobeEngine: SirenStrobeEngine
 
+    @Volatile
+    private var ownedGeneration: Long? = null
+
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_START_ALARM -> {
@@ -49,10 +52,24 @@ class AlarmService : Service() {
 
                 val promoted = promoteToForeground(mode)
                 if (!promoted) {
+                    // Fallback cleanly to WatchdogService (or last-resort direct playback) so
+                    // an onStartCommand startForeground failure never silently drops the alarm.
+                    val hostedInWatchdog = WatchdogService.startFallbackAlarm(
+                        context = this,
+                        mode = mode,
+                        withTorch = withTorch,
+                        overrideDnd = overrideDnd,
+                    )
+                    if (!hostedInWatchdog) {
+                        sirenStrobeEngine.start(withTorch = withTorch, overrideDnd = overrideDnd)
+                        val notification = buildAlarmNotification(this, mode)
+                        val manager = getSystemService(NotificationManager::class.java)
+                        runCatching { manager?.notify(FALLBACK_NOTIFICATION_ID, notification) }
+                    }
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                sirenStrobeEngine.start(
+                ownedGeneration = sirenStrobeEngine.start(
                     withTorch = withTorch,
                     overrideDnd = overrideDnd,
                 )
@@ -60,7 +77,9 @@ class AlarmService : Service() {
 
             ACTION_STOP_ALARM -> {
                 val restore = intent.getBooleanExtra(EXTRA_RESTORE_VOLUME_AND_DND, true)
-                sirenStrobeEngine.stop(restoreVolumeAndDnd = restore)
+                val gen = ownedGeneration
+                ownedGeneration = null
+                sirenStrobeEngine.stop(restoreVolumeAndDnd = restore, expectedGeneration = gen)
                 ServiceCompatExt.stopForegroundCompat(this, removeNotification = true)
                 stopSelf()
             }
@@ -77,7 +96,11 @@ class AlarmService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        sirenStrobeEngine.stop(restoreVolumeAndDnd = true)
+        val gen = ownedGeneration
+        ownedGeneration = null
+        if (gen != null) {
+            sirenStrobeEngine.stop(restoreVolumeAndDnd = true, expectedGeneration = gen)
+        }
         super.onDestroy()
     }
 

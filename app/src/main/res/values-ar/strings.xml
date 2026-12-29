@@ -17,6 +17,12 @@
     <string name="notif_alarm_title_timer">إنذار مؤقت الأمان</string>
     <string name="notif_alarm_title_antitheft">إنذار مكافحة السرقة نشط</string>
     <string name="notif_alarm_text_tap_open">اضغط لفتح كام نام وإيقاف الإنذار</string>
+    <string name="notif_channel_timer_grace_name">تذكير مؤقت الأمان</string>
+    <string name="notif_channel_timer_grace_desc">تذكير صوتي للتأكيد قبل تصعيد مؤقت الأمان</string>
     <string name="notif_timer_grace_title">تأكيد مؤقت الأمان</string>
     <string name="notif_timer_grace_text">اضغط الآن لتأكيد أنك بخير قبل التصعيد</string>
+    <string name="notif_channel_fgs_blocked_name">تنبيهات تتطلب إجراءً</string>
+    <string name="notif_channel_fgs_blocked_desc">تنبيهات عند تقييد نظام أندرويد تشغيل خدمة الأمان في الخلفية</string>
+    <string name="notif_fgs_blocked_title">مطلوب إجراء: اضغط لاستئناف الحماية</string>
+    <string name="notif_fgs_blocked_text">قيّد أندرويد التشغيل في الخلفية لـ \u2066%1$s\u2069. اضغط لفتح كام نام.</string>
 </resources>

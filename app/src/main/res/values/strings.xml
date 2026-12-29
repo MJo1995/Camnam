@@ -17,6 +17,12 @@
     <string name="notif_alarm_title_timer">Safety Timer Alarm</string>
     <string name="notif_alarm_title_antitheft">Anti-Theft Alarm Active</string>
     <string name="notif_alarm_text_tap_open">Tap to open CamNam and silence alarm</string>
+    <string name="notif_channel_timer_grace_name">Safety Timer Check-In</string>
+    <string name="notif_channel_timer_grace_desc">Audible check-in reminder before safety timer escalation</string>
     <string name="notif_timer_grace_title">Safety Timer Check-In</string>
     <string name="notif_timer_grace_text">Tap now to confirm you are safe before escalation</string>
+    <string name="notif_channel_fgs_blocked_name">Action Required Alerts</string>
+    <string name="notif_channel_fgs_blocked_desc">Alerts when Android blocks a background safety service start</string>
+    <string name="notif_fgs_blocked_title">Action Required: Tap to Resume Protection</string>
+    <string name="notif_fgs_blocked_text">Android restricted background start for %1$s. Tap to open CamNam.</string>
 </resources>

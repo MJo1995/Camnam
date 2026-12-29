@@ -18,12 +18,30 @@ import kotlin.math.sin
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * Platform audio/DND/torch port isolating Android framework calls for deterministic JVM tests.
+ */
+internal interface SirenHardwarePort {
+    fun getAlarmVolume(): Int?
+    fun getMaxAlarmVolume(): Int?
+    fun setAlarmVolume(volume: Int)
+    fun isNotificationPolicyAccessGranted(): Boolean
+    fun getInterruptionFilter(): Int?
+    fun setInterruptionFilter(filter: Int)
+    fun startLoopingSiren(pcmSamples: ShortArray, sampleRateHz: Int): (() -> Unit)?
+    fun resolveFlashCameraId(): String?
+    fun setTorchMode(cameraId: String, enabled: Boolean)
+}
 
 /**
  * Shared standalone Siren & Flashlight Strobe engine (`ARCHITECTURE.md §3.1`,
@@ -31,47 +49,123 @@ import kotlinx.coroutines.launch
  *
  * - Plays a looping dual-tone emergency siren over `AudioAttributes.USAGE_ALARM` (bypassing
  *   media/ringer mute, with optional DND override when `isNotificationPolicyAccessGranted`).
- * - Drives standalone rear-LED torch strobe via `CameraManager.setTorchMode` ONLY when
- *   `SafetyCoordinator` has already guaranteed Camera2 is closed.
- * - Can be hosted by either [com.camnam.app.service.AlarmService] (`mediaPlayback` FGS) or
- *   [com.camnam.app.service.WatchdogService] fallback when API 31+ blocks background `mediaPlayback` FGS.
+ * - Tracks monotonic ownership generations so a stale `AlarmService.onDestroy()` can NEVER
+ *   silence a newer alarm hosted by `WatchdogService` or a subsequent service start.
+ * - Serializes all `CameraManager.setTorchMode` calls under `torchLock` and provides
+ *   [stopAndAwaitTorchOff] (`cancelAndJoin()` on `strobeJob`) so Camera2 never collides with
+ *   a late torch strobe toggle.
  */
 @Singleton
-class SirenStrobeEngine @Inject constructor(
-    @ApplicationContext private val context: Context,
-    @ApplicationScope private val applicationScope: CoroutineScope,
-    @IoDispatcher private val ioDispatcher: CoroutineDispatcher,
+class SirenStrobeEngine internal constructor(
+    private val hardwarePort: SirenHardwarePort,
+    private val applicationScope: CoroutineScope,
+    private val ioDispatcher: CoroutineDispatcher,
 ) {
-    private val lock = Any()
+    @Inject
+    constructor(
+        @ApplicationContext context: Context,
+        @ApplicationScope applicationScope: CoroutineScope,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
+    ) : this(
+        hardwarePort = AndroidSirenHardwarePort(context),
+        applicationScope = applicationScope,
+        ioDispatcher = ioDispatcher,
+    )
+
+    private val stateLock = Any()
+    private val torchLock = Any()
+
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
 
-    private var audioTrack: AudioTrack? = null
+    @Volatile
+    private var currentGeneration: Long = 0L
+
+    private var stopAudioHandle: (() -> Unit)? = null
     private var strobeJob: Job? = null
     private var activeTorchCameraId: String? = null
     private var savedAlarmVolume: Int? = null
     private var savedInterruptionFilter: Int? = null
 
+    /**
+     * Starts siren audio (and optional rear-LED strobe) and returns the monotonic ownership
+     * generation token that service hosts pass to [stop] / [stopAndAwaitTorchOff].
+     */
     fun start(
         withTorch: Boolean,
         overrideDnd: Boolean,
-    ) {
-        synchronized(lock) {
-            // Stop any prior playback without restoring volume yet so we retain original snapshot.
-            stopAudioAndTorchLocked()
+    ): Long {
+        synchronized(stateLock) {
+            val myGeneration = ++currentGeneration
+
+            // Stop prior audio/torch without restoring volume/DND so original user baseline is preserved.
+            stopAudioLocked()
+            val prevJob = strobeJob
+            strobeJob = null
+            prevJob?.cancel()
+            turnOffActiveTorchLocked()
 
             applyVolumeAndDndLocked(overrideDnd = overrideDnd)
             startSirenAudioLocked()
             if (withTorch) {
-                startTorchStrobeLocked()
+                startTorchStrobeLocked(myGeneration)
             }
             _isPlaying.value = true
+            return myGeneration
         }
     }
 
-    fun stop(restoreVolumeAndDnd: Boolean = true) {
-        synchronized(lock) {
-            stopAudioAndTorchLocked()
+    /**
+     * Non-suspending stop suitable for `Service.onDestroy()`.
+     * When [expectedGeneration] is provided and no longer matches the active ownership generation,
+     * this call is a safe no-op so stale service teardown never kills a newer alarm.
+     */
+    fun stop(
+        restoreVolumeAndDnd: Boolean = true,
+        expectedGeneration: Long? = null,
+    ): Boolean {
+        synchronized(stateLock) {
+            if (expectedGeneration != null && currentGeneration != expectedGeneration) {
+                return false
+            }
+            currentGeneration++
+            val prevJob = strobeJob
+            strobeJob = null
+            prevJob?.cancel()
+            stopAudioLocked()
+            turnOffActiveTorchLocked()
+            if (restoreVolumeAndDnd) {
+                restoreVolumeAndDndLocked()
+            } else {
+                savedAlarmVolume = null
+                savedInterruptionFilter = null
+            }
+            _isPlaying.value = false
+            return true
+        }
+    }
+
+    /**
+     * Suspending release-before-acquire stop that cancels AND awaits `strobeJob` completion
+     * before turning the torch off under `torchLock`, guaranteeing zero `setTorchMode` races
+     * with a subsequent Camera2 open.
+     */
+    suspend fun stopAndAwaitTorchOff(
+        restoreVolumeAndDnd: Boolean = true,
+        expectedGeneration: Long? = null,
+    ): Boolean = withContext(NonCancellable) {
+        val jobToJoin: Job?
+        val cameraIdToTurnOff: String?
+        synchronized(stateLock) {
+            if (expectedGeneration != null && currentGeneration != expectedGeneration) {
+                return@withContext false
+            }
+            currentGeneration++
+            jobToJoin = strobeJob
+            strobeJob = null
+            cameraIdToTurnOff = activeTorchCameraId
+            activeTorchCameraId = null
+            stopAudioLocked()
             if (restoreVolumeAndDnd) {
                 restoreVolumeAndDndLocked()
             } else {
@@ -80,33 +174,37 @@ class SirenStrobeEngine @Inject constructor(
             }
             _isPlaying.value = false
         }
+
+        if (jobToJoin != null) {
+            runCatching { jobToJoin.cancelAndJoin() }
+        }
+        if (cameraIdToTurnOff != null) {
+            synchronized(torchLock) {
+                runCatching { hardwarePort.setTorchMode(cameraIdToTurnOff, false) }
+            }
+        }
+        true
     }
 
     private fun applyVolumeAndDndLocked(overrideDnd: Boolean) {
-        val audioManager = context.getSystemService(AudioManager::class.java)
-        if (audioManager != null) {
-            if (savedAlarmVolume == null) {
-                savedAlarmVolume = runCatching {
-                    audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
-                }.getOrNull()
-            }
-            runCatching {
-                val maxVol = audioManager.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-                audioManager.setStreamVolume(AudioManager.STREAM_ALARM, maxVol, 0)
+        if (savedAlarmVolume == null) {
+            savedAlarmVolume = runCatching { hardwarePort.getAlarmVolume() }.getOrNull()
+        }
+        runCatching {
+            val maxVol = hardwarePort.getMaxAlarmVolume()
+            if (maxVol != null) {
+                hardwarePort.setAlarmVolume(maxVol)
             }
         }
 
-        if (overrideDnd) {
-            val notificationManager = context.getSystemService(NotificationManager::class.java)
-            if (notificationManager != null && notificationManager.isNotificationPolicyAccessGranted) {
-                if (savedInterruptionFilter == null) {
-                    savedInterruptionFilter = notificationManager.currentInterruptionFilter
-                }
-                runCatching {
-                    notificationManager.setInterruptionFilter(
-                        NotificationManager.INTERRUPTION_FILTER_ALL,
-                    )
-                }
+        if (overrideDnd && hardwarePort.isNotificationPolicyAccessGranted()) {
+            if (savedInterruptionFilter == null) {
+                savedInterruptionFilter = runCatching {
+                    hardwarePort.getInterruptionFilter()
+                }.getOrNull()
+            }
+            runCatching {
+                hardwarePort.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
             }
         }
     }
@@ -115,123 +213,159 @@ class SirenStrobeEngine @Inject constructor(
         val priorVolume = savedAlarmVolume
         savedAlarmVolume = null
         if (priorVolume != null) {
-            val audioManager = context.getSystemService(AudioManager::class.java)
-            if (audioManager != null) {
-                runCatching {
-                    audioManager.setStreamVolume(AudioManager.STREAM_ALARM, priorVolume, 0)
-                }
-            }
+            runCatching { hardwarePort.setAlarmVolume(priorVolume) }
         }
 
         val priorFilter = savedInterruptionFilter
         savedInterruptionFilter = null
-        if (priorFilter != null) {
-            val notificationManager = context.getSystemService(NotificationManager::class.java)
-            if (notificationManager != null && notificationManager.isNotificationPolicyAccessGranted) {
-                runCatching {
-                    notificationManager.setInterruptionFilter(priorFilter)
-                }
-            }
+        if (priorFilter != null && hardwarePort.isNotificationPolicyAccessGranted()) {
+            runCatching { hardwarePort.setInterruptionFilter(priorFilter) }
         }
     }
 
     private fun startSirenAudioLocked() {
         val pcmSamples = generateDualToneSirenPcm()
-        val bufferSizeBytes = pcmSamples.size * 2
-
-        val attributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-
-        val format = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(SAMPLE_RATE_HZ)
-            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-            .build()
-
-        val track = runCatching {
-            AudioTrack.Builder()
-                .setAudioAttributes(attributes)
-                .setAudioFormat(format)
-                .setBufferSizeInBytes(bufferSizeBytes)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
-        }.getOrNull() ?: return
-
-        val written = runCatching {
-            track.write(pcmSamples, 0, pcmSamples.size)
-        }.getOrDefault(0)
-
-        if (written > 0) {
-            runCatching {
-                track.setLoopPoints(0, pcmSamples.size, -1)
-                track.play()
-            }
-            audioTrack = track
-        } else {
-            runCatching { track.release() }
-        }
+        stopAudioHandle = runCatching {
+            hardwarePort.startLoopingSiren(pcmSamples, SAMPLE_RATE_HZ)
+        }.getOrNull()
     }
 
-    private fun startTorchStrobeLocked() {
-        val cameraManager = context.getSystemService(CameraManager::class.java) ?: return
-        val cameraId = resolveFlashCameraId(cameraManager) ?: return
+    private fun startTorchStrobeLocked(ownerGeneration: Long) {
+        val cameraId = runCatching { hardwarePort.resolveFlashCameraId() }.getOrNull() ?: return
         activeTorchCameraId = cameraId
 
         strobeJob = applicationScope.launch(ioDispatcher) {
             var torchOn = false
             try {
-                while (isActive) {
+                while (isActive && currentGeneration == ownerGeneration) {
                     torchOn = !torchOn
-                    runCatching { cameraManager.setTorchMode(cameraId, torchOn) }
+                    synchronized(torchLock) {
+                        if (currentGeneration != ownerGeneration) return@synchronized
+                        runCatching { hardwarePort.setTorchMode(cameraId, torchOn) }
+                    }
                     delay(STROBE_INTERVAL_MS)
                 }
             } finally {
-                runCatching { cameraManager.setTorchMode(cameraId, false) }
+                synchronized(torchLock) {
+                    runCatching { hardwarePort.setTorchMode(cameraId, false) }
+                }
             }
         }
     }
 
-    private fun stopAudioAndTorchLocked() {
-        strobeJob?.cancel()
-        strobeJob = null
+    private fun stopAudioLocked() {
+        val handle = stopAudioHandle
+        stopAudioHandle = null
+        if (handle != null) {
+            runCatching { handle.invoke() }
+        }
+    }
 
+    private fun turnOffActiveTorchLocked() {
         val cameraId = activeTorchCameraId
         activeTorchCameraId = null
         if (cameraId != null) {
-            val cameraManager = context.getSystemService(CameraManager::class.java)
-            if (cameraManager != null) {
-                runCatching { cameraManager.setTorchMode(cameraId, false) }
+            synchronized(torchLock) {
+                runCatching { hardwarePort.setTorchMode(cameraId, false) }
             }
-        }
-
-        val track = audioTrack
-        audioTrack = null
-        if (track != null) {
-            runCatching { track.pause() }
-            runCatching { track.stop() }
-            runCatching { track.flush() }
-            runCatching { track.release() }
         }
     }
 
-    private fun resolveFlashCameraId(cameraManager: CameraManager): String? {
-        val ids = runCatching { cameraManager.cameraIdList }.getOrDefault(emptyArray())
-        val rearWithFlash = ids.firstOrNull { id ->
-            runCatching {
-                val chars = cameraManager.getCameraCharacteristics(id)
-                chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
-                    chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
-            }.getOrDefault(false)
-        }
-        if (rearWithFlash != null) return rearWithFlash
+    private class AndroidSirenHardwarePort(
+        private val context: Context,
+    ) : SirenHardwarePort {
 
-        return ids.firstOrNull { id ->
+        override fun getAlarmVolume(): Int? =
+            context.getSystemService(AudioManager::class.java)
+                ?.getStreamVolume(AudioManager.STREAM_ALARM)
+
+        override fun getMaxAlarmVolume(): Int? =
+            context.getSystemService(AudioManager::class.java)
+                ?.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+
+        override fun setAlarmVolume(volume: Int) {
+            context.getSystemService(AudioManager::class.java)
+                ?.setStreamVolume(AudioManager.STREAM_ALARM, volume, 0)
+        }
+
+        override fun isNotificationPolicyAccessGranted(): Boolean =
+            context.getSystemService(NotificationManager::class.java)
+                ?.isNotificationPolicyAccessGranted == true
+
+        override fun getInterruptionFilter(): Int? =
+            context.getSystemService(NotificationManager::class.java)
+                ?.currentInterruptionFilter
+
+        override fun setInterruptionFilter(filter: Int) {
+            context.getSystemService(NotificationManager::class.java)
+                ?.setInterruptionFilter(filter)
+        }
+
+        override fun startLoopingSiren(pcmSamples: ShortArray, sampleRateHz: Int): (() -> Unit)? {
+            val bufferSizeBytes = pcmSamples.size * 2
+            val attributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+            val format = AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRateHz)
+                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                .build()
+
+            val track = runCatching {
+                AudioTrack.Builder()
+                    .setAudioAttributes(attributes)
+                    .setAudioFormat(format)
+                    .setBufferSizeInBytes(bufferSizeBytes)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+            }.getOrNull() ?: return null
+
+            val written = runCatching {
+                track.write(pcmSamples, 0, pcmSamples.size)
+            }.getOrDefault(0)
+
+            if (written <= 0) {
+                runCatching { track.release() }
+                return null
+            }
+
             runCatching {
-                cameraManager.getCameraCharacteristics(id)
-                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            }.getOrDefault(false)
+                track.setLoopPoints(0, pcmSamples.size, -1)
+                track.play()
+            }
+            return {
+                runCatching { track.pause() }
+                runCatching { track.stop() }
+                runCatching { track.flush() }
+                runCatching { track.release() }
+            }
+        }
+
+        override fun resolveFlashCameraId(): String? {
+            val cameraManager = context.getSystemService(CameraManager::class.java) ?: return null
+            val ids = runCatching { cameraManager.cameraIdList }.getOrDefault(emptyArray())
+            val rearWithFlash = ids.firstOrNull { id ->
+                runCatching {
+                    val chars = cameraManager.getCameraCharacteristics(id)
+                    chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true &&
+                        chars.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+                }.getOrDefault(false)
+            }
+            if (rearWithFlash != null) return rearWithFlash
+
+            return ids.firstOrNull { id ->
+                runCatching {
+                    cameraManager.getCameraCharacteristics(id)
+                        .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                }.getOrDefault(false)
+            }
+        }
+
+        override fun setTorchMode(cameraId: String, enabled: Boolean) {
+            val cameraManager = context.getSystemService(CameraManager::class.java) ?: return
+            cameraManager.setTorchMode(cameraId, enabled)
         }
     }
 

@@ -1,5 +1,6 @@
 package com.camnam.app.compat
 
+import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
 import android.service.quicksettings.Tile
@@ -15,6 +16,7 @@ object TileCompat {
 
     private const val DEFAULT_TILE_REQUEST_CODE = 4101
 
+    @SuppressLint("StartActivityAndCollapseDeprecated")
     fun startActivityAndCollapseCompat(
         tileService: TileService,
         intent: Intent,

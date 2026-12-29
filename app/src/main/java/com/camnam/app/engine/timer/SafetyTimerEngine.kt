@@ -10,7 +10,6 @@ import com.camnam.app.R
 import com.camnam.app.compat.CompatLayer
 import com.camnam.app.compat.NotificationCompatExt
 import com.camnam.app.receiver.SafetyTimerAlarmReceiver
-import com.camnam.app.service.AlarmService
 import com.camnam.app.ui.MainActivity
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -109,6 +108,7 @@ class SafetyTimerEngine internal constructor(
     companion object {
         const val ACTION_MAIN_EXPIRED = "com.camnam.app.timer.ACTION_MAIN_EXPIRED"
         const val ACTION_GRACE_EXPIRED = "com.camnam.app.timer.ACTION_GRACE_EXPIRED"
+        const val GRACE_CHANNEL_ID = "camnam_timer_grace_channel"
 
         const val REQUEST_CODE_MAIN = 2001
         const val REQUEST_CODE_GRACE = 2002
@@ -165,15 +165,15 @@ private class AndroidSafetyTimerAlarmPort(
     override fun postGraceCheckInNotification() {
         NotificationCompatExt.ensureChannel(
             context = context,
-            channelId = AlarmService.CHANNEL_ID,
-            name = context.getString(R.string.notif_channel_alarm_name),
-            description = context.getString(R.string.notif_channel_alarm_desc),
+            channelId = SafetyTimerEngine.GRACE_CHANNEL_ID,
+            name = context.getString(R.string.notif_channel_timer_grace_name),
+            description = context.getString(R.string.notif_channel_timer_grace_desc),
             importance = NotificationManager.IMPORTANCE_HIGH,
             silent = false,
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
         )
 
-        val notification = NotificationCompat.Builder(context, AlarmService.CHANNEL_ID)
+        val notification = NotificationCompat.Builder(context, SafetyTimerEngine.GRACE_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(context.getString(R.string.notif_timer_grace_title))
             .setContentText(context.getString(R.string.notif_timer_grace_text))

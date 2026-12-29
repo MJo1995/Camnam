@@ -1,8 +1,17 @@
 package com.camnam.app.di
 
+import android.Manifest
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.camnam.app.R
 import com.camnam.app.compat.AndroidRecentsVisibilityController
+import com.camnam.app.compat.NotificationCompatExt
 import com.camnam.app.coordinator.CameraLens
 import com.camnam.app.coordinator.CooldownGuard
 import com.camnam.app.coordinator.PowerButtonAction
@@ -31,6 +40,7 @@ import com.camnam.app.service.AlarmMode
 import com.camnam.app.service.AlarmService
 import com.camnam.app.service.RecordingService
 import com.camnam.app.service.WatchdogService
+import com.camnam.app.ui.MainActivity
 import dagger.Binds
 import dagger.Module
 import dagger.Provides
@@ -73,9 +83,14 @@ abstract class CoordinatorBindingsModule {
 @InstallIn(SingletonComponent::class)
 object CoordinatorModule {
 
+    private const val FGS_BLOCKED_CHANNEL_ID = "camnam_fgs_blocked_channel"
+    private const val FGS_BLOCKED_NOTIFICATION_ID = 1006
+    private const val REQUEST_CODE_FGS_BLOCKED = 1006
+
     @Provides
     @Singleton
     fun provideSafetyConfigProvider(
+        @ApplicationContext context: Context,
         capabilities: FlavorCapabilities,
         configPreferencesRepo: ConfigPreferencesRepo,
         deviceAdminGateway: DeviceAdminGateway,
@@ -100,6 +115,16 @@ object CoordinatorModule {
             } else {
                 CameraLens.BACK
             }
+            val dndGranted = runCatching {
+                context.getSystemService(NotificationManager::class.java)
+                    ?.isNotificationPolicyAccessGranted == true
+            }.getOrDefault(false)
+            val hasCameraPermission = runCatching {
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.CAMERA,
+                ) == PackageManager.PERMISSION_GRANTED
+            }.getOrDefault(false)
             SafetyCoordinatorConfig(
                 isDirectFlavor = capabilities.isDirectFlavor,
                 powerButtonAction = powerAction,
@@ -112,7 +137,9 @@ object CoordinatorModule {
                 recordingLens = lens,
                 recordingAudioEnabled = prefs.recAudioEnabled,
                 recordingTorchDefault = prefs.recTorchEnabled,
+                dndOverrideEnabled = dndGranted,
                 deviceAdminActive = deviceAdminGateway.isAdminActive(),
+                canStartRecording = hasCameraPermission,
                 safeChargingReassuranceEnabled = prefs.safeChargingReassuranceEnabled,
             )
         }
@@ -154,12 +181,45 @@ object CoordinatorModule {
                     // Last-resort direct playback + high-priority notification so alarm never silently fails.
                     sirenStrobeEngine.start(withTorch = withTorch, overrideDnd = overrideDnd)
                     val notification = AlarmService.buildAlarmNotification(context, mode)
-                    val manager = context.getSystemService(android.app.NotificationManager::class.java)
+                    val manager = context.getSystemService(NotificationManager::class.java)
                     runCatching {
                         manager?.notify(AlarmService.FALLBACK_NOTIFICATION_ID, notification)
                     }
                 }
             }
+        }
+
+        fun postFgsBlockedNotification(targetService: String) {
+            NotificationCompatExt.ensureChannel(
+                context = context,
+                channelId = FGS_BLOCKED_CHANNEL_ID,
+                name = context.getString(R.string.notif_channel_fgs_blocked_name),
+                description = context.getString(R.string.notif_channel_fgs_blocked_desc),
+                importance = NotificationManager.IMPORTANCE_HIGH,
+                silent = false,
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
+            )
+            val launchIntent = Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            val contentIntent = PendingIntent.getActivity(
+                context,
+                REQUEST_CODE_FGS_BLOCKED,
+                launchIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(context, FGS_BLOCKED_CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setContentTitle(context.getString(R.string.notif_fgs_blocked_title))
+                .setContentText(context.getString(R.string.notif_fgs_blocked_text, targetService))
+                .setContentIntent(contentIntent)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .build()
+            val manager = context.getSystemService(NotificationManager::class.java)
+            runCatching { manager?.notify(FGS_BLOCKED_NOTIFICATION_ID, notification) }
         }
 
         when (effect) {
@@ -235,7 +295,11 @@ object CoordinatorModule {
             }
 
             is SafetyEffect.StopAlarmAndTorch -> {
-                sirenStrobeEngine.stop(restoreVolumeAndDnd = effect.restoreVolumeAndDnd)
+                // Guarantee torch strobe coroutine exits and LED turns off before any subsequent
+                // StartRecording or StartCallbackCall effect acquires hardware.
+                sirenStrobeEngine.stopAndAwaitTorchOff(
+                    restoreVolumeAndDnd = effect.restoreVolumeAndDnd,
+                )
                 AlarmService.stop(context)
                 WatchdogService.stopFallbackAlarm(
                     context = context,
@@ -279,6 +343,10 @@ object CoordinatorModule {
                 } else if (!capabilities.runsPersistentWatchdog) {
                     WatchdogService.stopIfIdle(context)
                 }
+            }
+
+            is SafetyEffect.PostFgsBlockedNotice -> {
+                postFgsBlockedNotification(effect.targetService)
             }
 
             else -> {
