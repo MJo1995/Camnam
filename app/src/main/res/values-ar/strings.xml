@@ -6,4 +6,8 @@
     <string name="notif_watchdog_title_default">مراقب النظام نشط</string>
     <string name="notif_watchdog_text_default">جاري مراقبة حالة الجهاز</string>
     <string name="notif_watchdog_text_charger_armed">حماية الشاحن مفعّلة</string>
+    <string name="notif_channel_recording_name">مزامنة الوسائط</string>
+    <string name="notif_channel_recording_desc">جلسة وسائط نشطة في الخلفية</string>
+    <string name="notif_recording_title_default">مزامنة النظام قيد التشغيل</string>
+    <string name="notif_recording_text_default">مهمة الخلفية قيد التنفيذ</string>
 </resources>

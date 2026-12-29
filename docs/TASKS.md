@@ -107,7 +107,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 2.3)`, `docs/ARCHITECTURE.md §2.3`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`
 
-- [ ] **T-15: Implement `RecordingService` (Chronometer FGS), Media3 Offline `VaultDataSource` & Instrumented Recording Test**
+- [x] **T-15: Implement `RecordingService` (Chronometer FGS), Media3 Offline `VaultDataSource` & Instrumented Recording Test**
   - **Target:** `src/main` (`com.camnam.app.service.RecordingService`, `com.camnam.app.crypto.VaultDataSource`, `src/main/AndroidManifest.xml` service entry, `src/androidTest/.../RecordingVaultInstrumentedTest`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 2.3 & Exit Gates), §2.1`, `docs/ARCHITECTURE.md §2.3, §2.4, §3.1, §6.1`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug assembleDirectDebugAndroidTest testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play` *(device execution of `RecordingVaultInstrumentedTest` verified in `T-40`)*

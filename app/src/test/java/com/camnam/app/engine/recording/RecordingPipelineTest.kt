@@ -218,6 +218,31 @@ class RecordingPipelineTest {
         assertEquals(1, unregisteredCount.get())
     }
 
+    @Test
+    fun recordingServiceResolveFgsType_narrowsToCameraWhenAudioDisabledOrUngranted() {
+        assertEquals(
+            com.camnam.app.compat.CamNamFgsType.CAMERA_AND_MICROPHONE,
+            com.camnam.app.service.RecordingService.resolveFgsType(
+                audioEnabled = true,
+                hasRecordAudioPermission = true,
+            ),
+        )
+        assertEquals(
+            com.camnam.app.compat.CamNamFgsType.CAMERA,
+            com.camnam.app.service.RecordingService.resolveFgsType(
+                audioEnabled = false,
+                hasRecordAudioPermission = true,
+            ),
+        )
+        assertEquals(
+            com.camnam.app.compat.CamNamFgsType.CAMERA,
+            com.camnam.app.service.RecordingService.resolveFgsType(
+                audioEnabled = true,
+                hasRecordAudioPermission = false,
+            ),
+        )
+    }
+
     private class InMemoryVaultKeyProvider : VaultKeyProvider {
         private val kekBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
         private val random = SecureRandom()
