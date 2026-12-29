@@ -146,7 +146,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 3.4), §2.1`, `docs/ARCHITECTURE.md §2.1, §5.4`, `docs/STATE_AND_INTERACTIONS.md §2–§4`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.coordinator.SafetyCoordinatorTest" && ./gradlew testDirectDebugUnitTest --tests "com.camnam.app.direct.sms.SimulationSmsDecoratorTest" && ./gradlew assembleDirectDebug assemblePlayDebug`
 
-- [ ] **T-22: Implement `DirectSimMonitorGateway` (`OnSubscriptionsChangedListener`) & Two-Stage `BatteryAlertReceiver` / `DirectBatteryAlertGateway`**
+- [x] **T-22: Implement `DirectSimMonitorGateway` (`OnSubscriptionsChangedListener`) & Two-Stage `BatteryAlertReceiver` / `DirectBatteryAlertGateway`**
   - **Target:** `src/direct` (`com.camnam.app.direct.sim.DirectSimMonitorGateway` — zero static `SIM_STATE_CHANGED`; `com.camnam.app.direct.battery.BatteryAlertReceiver` & `DirectBatteryAlertGateway` — two-stage `ACTION_BATTERY_LOW` gate for `5–15%` threshold; `FlavorBindingsModule` bindings)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 3.5), §2.1`, `docs/ARCHITECTURE.md §3.1, §4.1`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`

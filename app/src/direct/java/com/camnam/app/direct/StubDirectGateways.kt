@@ -1,36 +1,19 @@
 package com.camnam.app.direct
 
-import android.content.Context
-import com.camnam.app.gateway.BatteryAlertGateway
 import com.camnam.app.gateway.RemoteGpsGateway
 import com.camnam.app.gateway.RemoteGpsResult
-import com.camnam.app.gateway.SimMonitorGateway
 import com.camnam.app.gateway.TrampolineLaunchGateway
 import com.camnam.app.gateway.TrampolineLaunchResult
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Clean temporary direct-flavor gateway stubs bound during Phase 1–2.
- * Each binding is replaced one-by-one by its real Phase 3 implementation (T-18 through T-23).
+ * Clean temporary direct-flavor gateway stubs remaining until T-23 replaces them.
  */
-@Singleton
-class StubDirectSimMonitorGateway @Inject constructor() : SimMonitorGateway {
-    override fun startMonitoring(context: Context) = Unit
-    override fun stopMonitoring() = Unit
-    override suspend fun verifyActiveSims(): Boolean = true
-}
-
 @Singleton
 class StubDirectTrampolineLaunchGateway @Inject constructor() : TrampolineLaunchGateway {
     override suspend fun launchFromLockScreen(actionToken: String): TrampolineLaunchResult =
         TrampolineLaunchResult.FallbackNotificationPosted
-}
-
-@Singleton
-class StubDirectBatteryAlertGateway @Inject constructor() : BatteryAlertGateway {
-    override fun register(context: Context) = Unit
-    override fun unregister(context: Context) = Unit
 }
 
 @Singleton

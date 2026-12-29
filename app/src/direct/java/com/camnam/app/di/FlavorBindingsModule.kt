@@ -10,9 +10,7 @@ import com.camnam.app.direct.DirectCapabilities
 import com.camnam.app.direct.DirectSafetyEffectGateway
 import com.camnam.app.direct.DirectTelemetryPort
 import com.camnam.app.direct.DirectTrackingServicePort
-import com.camnam.app.direct.StubDirectBatteryAlertGateway
 import com.camnam.app.direct.StubDirectRemoteGpsGateway
-import com.camnam.app.direct.StubDirectSimMonitorGateway
 import com.camnam.app.direct.StubDirectTrampolineLaunchGateway
 import com.camnam.app.direct.admin.AndroidDevicePolicyPort
 import com.camnam.app.direct.admin.AndroidIntruderCameraPort
@@ -21,9 +19,15 @@ import com.camnam.app.direct.admin.DirectDeviceAdminGateway
 import com.camnam.app.direct.admin.IntruderCameraPort
 import com.camnam.app.direct.admin.RecoveryLockLauncher
 import com.camnam.app.direct.admin.UnwiredRecoveryLockLauncher
+import com.camnam.app.direct.battery.AndroidBatteryReceiverPort
+import com.camnam.app.direct.battery.BatteryReceiverPort
+import com.camnam.app.direct.battery.DirectBatteryAlertGateway
 import com.camnam.app.direct.call.AndroidPlatformCallPlacer
 import com.camnam.app.direct.call.DirectCallDispatchGateway
 import com.camnam.app.direct.call.PlatformCallPlacer
+import com.camnam.app.direct.sim.AndroidSimSubscriptionPort
+import com.camnam.app.direct.sim.DirectSimMonitorGateway
+import com.camnam.app.direct.sim.SimSubscriptionPort
 import com.camnam.app.direct.sms.AndroidPlatformSmsSender
 import com.camnam.app.direct.sms.PlatformSmsSender
 import com.camnam.app.direct.sms.SimulationSmsDecorator
@@ -110,17 +114,25 @@ abstract class FlavorBindingsModule {
 
     @Binds
     @Singleton
-    abstract fun bindSimMonitorGateway(impl: StubDirectSimMonitorGateway): SimMonitorGateway
+    abstract fun bindSimSubscriptionPort(impl: AndroidSimSubscriptionPort): SimSubscriptionPort
+
+    @Binds
+    @Singleton
+    abstract fun bindSimMonitorGateway(impl: DirectSimMonitorGateway): SimMonitorGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindBatteryReceiverPort(impl: AndroidBatteryReceiverPort): BatteryReceiverPort
+
+    @Binds
+    @Singleton
+    abstract fun bindBatteryAlertGateway(impl: DirectBatteryAlertGateway): BatteryAlertGateway
 
     @Binds
     @Singleton
     abstract fun bindTrampolineLaunchGateway(
         impl: StubDirectTrampolineLaunchGateway,
     ): TrampolineLaunchGateway
-
-    @Binds
-    @Singleton
-    abstract fun bindBatteryAlertGateway(impl: StubDirectBatteryAlertGateway): BatteryAlertGateway
 
     @Binds
     @Singleton
