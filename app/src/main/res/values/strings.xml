@@ -29,4 +29,5 @@
     <string name="notif_channel_tracking_desc">Periodic background location updates</string>
     <string name="notif_tracking_title_default">Location Sync Active</string>
     <string name="notif_tracking_text_default">Periodic updates in progress</string>
+    <string name="device_admin_disable_warning">Disabling device administrator stops remote lock, failed-unlock intruder alerts, and uninstall protection.</string>
 </resources>

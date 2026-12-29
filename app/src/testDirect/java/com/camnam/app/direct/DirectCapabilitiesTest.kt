@@ -1,6 +1,6 @@
 package com.camnam.app.direct
 
-import com.camnam.app.gateway.DeviceAdminResult
+import com.camnam.app.gateway.RemoteGpsResult
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -26,7 +26,7 @@ class DirectCapabilitiesTest {
 
     @Test
     fun temporaryDirectStubsAreSafeNonThrowing() = runTest {
-        val adminStub = StubDirectDeviceAdminGateway()
-        assertEquals(DeviceAdminResult.NotActive, adminStub.lockDeviceNow())
+        val gpsStub = StubDirectRemoteGpsGateway()
+        assertEquals(RemoteGpsResult.PermissionUnavailable, gpsStub.ensureLocationEnabled())
     }
 }

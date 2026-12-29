@@ -6,10 +6,16 @@ import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.data.SimulationLogStore
 import com.camnam.app.direct.DirectCapabilities
 import com.camnam.app.direct.StubDirectBatteryAlertGateway
-import com.camnam.app.direct.StubDirectDeviceAdminGateway
 import com.camnam.app.direct.StubDirectRemoteGpsGateway
 import com.camnam.app.direct.StubDirectSimMonitorGateway
 import com.camnam.app.direct.StubDirectTrampolineLaunchGateway
+import com.camnam.app.direct.admin.AndroidDevicePolicyPort
+import com.camnam.app.direct.admin.AndroidIntruderCameraPort
+import com.camnam.app.direct.admin.DevicePolicyPort
+import com.camnam.app.direct.admin.DirectDeviceAdminGateway
+import com.camnam.app.direct.admin.IntruderCameraPort
+import com.camnam.app.direct.admin.RecoveryLockLauncher
+import com.camnam.app.direct.admin.UnwiredRecoveryLockLauncher
 import com.camnam.app.direct.call.AndroidPlatformCallPlacer
 import com.camnam.app.direct.call.DirectCallDispatchGateway
 import com.camnam.app.direct.call.PlatformCallPlacer
@@ -66,7 +72,19 @@ abstract class FlavorBindingsModule {
 
     @Binds
     @Singleton
-    abstract fun bindDeviceAdminGateway(impl: StubDirectDeviceAdminGateway): DeviceAdminGateway
+    abstract fun bindDeviceAdminGateway(impl: DirectDeviceAdminGateway): DeviceAdminGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindDevicePolicyPort(impl: AndroidDevicePolicyPort): DevicePolicyPort
+
+    @Binds
+    @Singleton
+    abstract fun bindIntruderCameraPort(impl: AndroidIntruderCameraPort): IntruderCameraPort
+
+    @Binds
+    @Singleton
+    abstract fun bindRecoveryLockLauncher(impl: UnwiredRecoveryLockLauncher): RecoveryLockLauncher
 
     @Binds
     @Singleton

@@ -2,8 +2,6 @@ package com.camnam.app.direct
 
 import android.content.Context
 import com.camnam.app.gateway.BatteryAlertGateway
-import com.camnam.app.gateway.DeviceAdminGateway
-import com.camnam.app.gateway.DeviceAdminResult
 import com.camnam.app.gateway.RemoteGpsGateway
 import com.camnam.app.gateway.RemoteGpsResult
 import com.camnam.app.gateway.SimMonitorGateway
@@ -16,21 +14,6 @@ import javax.inject.Singleton
  * Clean temporary direct-flavor gateway stubs bound during Phase 1–2.
  * Each binding is replaced one-by-one by its real Phase 3 implementation (T-18 through T-23).
  */
-@Singleton
-class StubDirectDeviceAdminGateway @Inject constructor() : DeviceAdminGateway {
-    override fun isAdminActive(): Boolean = false
-
-    override suspend fun lockDeviceNow(): DeviceAdminResult = DeviceAdminResult.NotActive
-
-    override suspend fun launchRecoveryOverlay(
-        message: String,
-        callbackNumber: String?,
-    ): DeviceAdminResult = DeviceAdminResult.Simulated
-
-    override suspend fun captureIntruderPhoto(sessionId: String): DeviceAdminResult =
-        DeviceAdminResult.Simulated
-}
-
 @Singleton
 class StubDirectSimMonitorGateway @Inject constructor() : SimMonitorGateway {
     override fun startMonitoring(context: Context) = Unit
