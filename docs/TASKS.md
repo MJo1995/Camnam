@@ -92,7 +92,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 2.1), §2.1`, `docs/ARCHITECTURE.md §2.2`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.engine.location.FixQualityScorerTest" --tests "com.camnam.app.engine.location.LocationEngineTest" && ./gradlew assembleDirectDebug assemblePlayDebug`
 
-- [ ] **T-12: Implement Pure-Kotlin `PowerTriggerEngine` (Zero Android Imports)**
+- [x] **T-12: Implement Pure-Kotlin `PowerTriggerEngine` (Zero Android Imports)**
   - **Target:** `src/main` (`com.camnam.app.engine.power.PowerTriggerEngine`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 2.4), §2.1`, `docs/ARCHITECTURE.md §2.6`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.engine.power.PowerTriggerEngineTest" && ./gradlew assembleDirectDebug assemblePlayDebug`
