@@ -1,0 +1,266 @@
+package com.camnam.app.engine.location
+
+import com.camnam.app.gateway.FlavorCapabilities
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class LocationEngineTest {
+
+    @Test
+    fun earlyExitTriggersImmediatelyOnFresh15mFixAndRemovesUpdates() = runTest {
+        val source = FakePlatformLocationSource(
+            emitScript = { emit ->
+                delay(1_000L)
+                emit(fix(accuracy = 45f, ageMs = 0L, provider = "fused"))
+                delay(1_000L)
+                emit(fix(accuracy = 12f, ageMs = 500L, provider = "gps"))
+                delay(20_000L) // Should never wait this long
+            },
+        )
+        val engine = createEngine(source)
+
+        val outcome = engine.acquireBestFix(windowMs = 15_000L)
+
+        assertTrue(outcome is LocationOutcome.Coordinates)
+        val coords = outcome as LocationOutcome.Coordinates
+        assertEquals(12f, coords.accuracyMeters, 0.01f)
+        assertEquals("gps", coords.provider)
+        assertFalse(coords.isLastKnownFallback)
+        assertEquals(2_000L, currentTime)
+        assertEquals(1, source.registeredCount)
+        assertEquals(1, source.removedCount)
+    }
+
+    @Test
+    fun earlyExitTriggersAt6SecondsForPreviouslyReceived20mFix() = runTest {
+        val source = FakePlatformLocationSource(
+            emitScript = { emit ->
+                delay(2_000L)
+                emit(fix(accuracy = 19.5f, ageMs = 0L, provider = "fused"))
+                delay(20_000L)
+            },
+        )
+        val engine = createEngine(source)
+
+        val outcome = engine.acquireBestFix(windowMs = 15_000L)
+
+        assertTrue(outcome is LocationOutcome.Coordinates)
+        val coords = outcome as LocationOutcome.Coordinates
+        assertEquals(19.5f, coords.accuracyMeters, 0.01f)
+        assertEquals(6_000L, currentTime)
+        assertEquals(1, source.removedCount)
+    }
+
+    @Test
+    fun rejectsStaleLiveFixesOlderThan30SecondsAndFallsBackToRecentLastKnown() = runTest {
+        val clock = TestLocationClock(this)
+        val source = FakePlatformLocationSource(
+            clock = clock,
+            emitScript = { emit ->
+                delay(1_000L)
+                emit(fix(accuracy = 5f, ageMs = 35_000L, provider = "gps")) // Rejected (> 30s)
+                delay(20_000L)
+            },
+            lastKnownProvider = { nowNanos ->
+                listOf(
+                    LocationFix(
+                        latitude = 30.050000,
+                        longitude = 31.240000,
+                        accuracyMeters = 35f,
+                        provider = "network",
+                        elapsedRealtimeNanos = nowNanos - 120_000L * 1_000_000L, // 2 min old (<= 10 min)
+                    ),
+                )
+            },
+        )
+        val engine = createEngine(source, clock = clock)
+
+        val outcome = engine.acquireBestFix(windowMs = 12_000L)
+
+        assertTrue(outcome is LocationOutcome.Coordinates)
+        val coords = outcome as LocationOutcome.Coordinates
+        assertTrue(coords.isLastKnownFallback)
+        assertEquals("network", coords.provider)
+        assertEquals(35f, coords.accuracyMeters, 0.01f)
+        assertEquals(120_000L, coords.ageMs)
+        assertEquals(12_000L, currentTime)
+        assertEquals(1, source.removedCount)
+    }
+
+    @Test
+    fun selectsBestCompositeScoreOnWindowTimeoutAndRemovesUpdates() = runTest {
+        val clock = TestLocationClock(this)
+        val source = FakePlatformLocationSource(
+            clock = clock,
+            emitScript = { emit ->
+                delay(1_000L)
+                emit(fix(accuracy = 30f, ageMs = 0L, provider = "fused")) // at t=1s, score=30
+                delay(4_000L)
+                emit(fix(accuracy = 24f, ageMs = 0L, provider = "gps")) // at t=5s, score=24
+                delay(20_000L)
+            },
+        )
+        val engine = createEngine(source, clock = clock)
+
+        val outcome = engine.acquireBestFix(windowMs = 12_000L)
+
+        assertTrue(outcome is LocationOutcome.Coordinates)
+        val coords = outcome as LocationOutcome.Coordinates
+        assertEquals("gps", coords.provider)
+        assertEquals(24f, coords.accuracyMeters, 0.01f)
+        assertFalse(coords.isLastKnownFallback)
+        assertEquals(12_000L, currentTime)
+        assertEquals(1, source.removedCount)
+    }
+
+    @Test
+    fun fallsBackToCellTowerWhenLiveAndLastKnownUnavailableOrStale() = runTest {
+        val clock = TestLocationClock(this)
+        val expectedCells = listOf(
+            LocationOutcome.CellTowerFallback("NR", "602", "01", 1001, 550001L, -82),
+            LocationOutcome.CellTowerFallback("LTE", "602", "02", 2002, 660002L, -91),
+            LocationOutcome.CellTowerFallback("WCDMA", "602", "03", 3003, 770003L, -95),
+            LocationOutcome.CellTowerFallback("GSM", "602", "01", 4004, 880004L, -99),
+        )
+
+        for (cell in expectedCells) {
+            val source = FakePlatformLocationSource(
+                clock = clock,
+                emitScript = { delay(20_000L) },
+                lastKnownProvider = { nowNanos ->
+                    listOf(
+                        LocationFix(
+                            latitude = 30.0,
+                            longitude = 31.0,
+                            accuracyMeters = 10f,
+                            provider = "gps",
+                            elapsedRealtimeNanos = nowNanos - 600_001L * 1_000_000L, // > 10 min stale
+                        ),
+                    )
+                },
+            )
+            val engine = createEngine(
+                source = source,
+                cellReader = FakeCellTowerReader(cell),
+                clock = clock,
+            )
+
+            val outcome = engine.acquireBestFix(windowMs = 12_000L)
+
+            assertEquals(cell, outcome)
+            assertEquals(1, source.removedCount)
+        }
+    }
+
+    @Test
+    fun playFlavorReturnsUnavailableWithoutRegisteringListeners() = runTest {
+        val clock = TestLocationClock(this)
+        val source = FakePlatformLocationSource(clock = clock, emitScript = { delay(5_000L) })
+        val engine = createEngine(
+            source = source,
+            supportsLocation = false,
+            clock = clock,
+        )
+
+        val outcome = engine.acquireBestFix()
+
+        assertTrue(outcome is LocationOutcome.Unavailable)
+        assertEquals(0, source.registeredCount)
+        assertEquals(0, source.removedCount)
+    }
+
+    private fun TestScope.createEngine(
+        source: FakePlatformLocationSource,
+        cellReader: CellTowerReader = FakeCellTowerReader(null),
+        supportsLocation: Boolean = true,
+        clock: LocationClock = TestLocationClock(this),
+    ): LocationEngine = LocationEngine(
+        capabilities = FakeCapabilities(supportsLocation = supportsLocation),
+        locationSource = source,
+        cellTowerReader = cellReader,
+        scorer = FixQualityScorer(),
+        clock = clock,
+    )
+
+    private fun TestScope.fix(
+        accuracy: Float,
+        ageMs: Long,
+        provider: String,
+    ): LocationFix = LocationFix(
+        latitude = 30.044420,
+        longitude = 31.235712,
+        accuracyMeters = accuracy,
+        provider = provider,
+        elapsedRealtimeNanos = ((BASE_ELAPSED_MS + currentTime) - ageMs) * 1_000_000L,
+    )
+
+    private class TestLocationClock(private val scope: TestScope) : LocationClock {
+        override fun elapsedRealtimeMs(): Long = BASE_ELAPSED_MS + scope.currentTime
+        override fun elapsedRealtimeNanos(): Long = elapsedRealtimeMs() * 1_000_000L
+    }
+
+    private class FakeCellTowerReader(
+        private val result: LocationOutcome.CellTowerFallback?,
+    ) : CellTowerReader {
+        override suspend fun readServingCell(timeoutMs: Long): LocationOutcome.CellTowerFallback? = result
+    }
+
+    private class FakePlatformLocationSource(
+        private val clock: LocationClock? = null,
+        private val hasPermission: Boolean = true,
+        private val providers: List<String> = listOf("fused", "gps"),
+        private val emitScript: suspend (emit: (LocationFix) -> Unit) -> Unit = {},
+        private val lastKnownProvider: (nowNanos: Long) -> List<LocationFix> = { emptyList() },
+    ) : PlatformLocationSource {
+
+        var registeredCount = 0
+        var removedCount = 0
+
+        override fun hasLocationPermission(): Boolean = hasPermission
+
+        override fun availableRaceProviders(): List<String> = providers
+
+        override fun liveLocationFlow(providers: List<String>): Flow<LocationFix> = callbackFlow {
+            registeredCount++
+            val producer = launch {
+                emitScript { fix -> trySend(fix) }
+            }
+            awaitClose {
+                producer.cancel()
+                removedCount++
+            }
+        }
+
+        override fun getLastKnownFixes(): List<LocationFix> =
+            lastKnownProvider(clock?.elapsedRealtimeNanos() ?: (BASE_ELAPSED_MS * 1_000_000L))
+    }
+
+    private class FakeCapabilities(override val supportsLocation: Boolean) : FlavorCapabilities {
+        override val isDirectFlavor: Boolean = supportsLocation
+        override val supportsSms: Boolean = supportsLocation
+        override val supportsCall: Boolean = supportsLocation
+        override val supportsDeviceAdmin: Boolean = supportsLocation
+        override val supportsSimMonitor: Boolean = supportsLocation
+        override val supportsTrampoline: Boolean = supportsLocation
+        override val supportsPowerTrigger: Boolean = supportsLocation
+        override val supportsBatteryAlerts: Boolean = supportsLocation
+        override val supportsShizuku: Boolean = supportsLocation
+        override val runsPersistentWatchdog: Boolean = supportsLocation
+    }
+
+    companion object {
+        private const val BASE_ELAPSED_MS = 10_000_000L
+    }
+}

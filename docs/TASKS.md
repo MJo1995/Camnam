@@ -87,7 +87,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
 
 ## Phase 2 — Core Shared Engines & Passive Watchdog
 
-- [ ] **T-11: Implement Unified Offline `LocationEngine`, `FixQualityScorer` & `CellTowerReader`**
+- [x] **T-11: Implement Unified Offline `LocationEngine`, `FixQualityScorer` & `CellTowerReader`**
   - **Target:** `src/main` (`com.camnam.app.engine.location.LocationEngine`, `LocationFix`, `FixQualityScorer`, `CellTowerReader`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 2.1), §2.1`, `docs/ARCHITECTURE.md §2.2`
   - **Done Gate:** `./gradlew testDirectDebugUnitTest testPlayDebugUnitTest --tests "com.camnam.app.engine.location.FixQualityScorerTest" --tests "com.camnam.app.engine.location.LocationEngineTest" && ./gradlew assembleDirectDebug assemblePlayDebug`
