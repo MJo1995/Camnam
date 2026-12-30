@@ -23,6 +23,8 @@ data class SecurityPreferences(
     val licenseDeviceCode: String = "",
     val licenseSignatureB64: String = "",
     val licenseVerifiedTier: String = "",
+    val vaultPinFailedAttempts: Int = 0,
+    val vaultPinLockoutUntilEpochMs: Long = 0L,
 ) {
     val hasVaultPin: Boolean
         get() = vaultPinHashB64.isNotBlank() && vaultPinSaltB64.isNotBlank()

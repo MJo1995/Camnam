@@ -89,9 +89,12 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.camnam.app.R
+import com.camnam.app.ui.components.SecureFlagEffect
 import com.camnam.app.ui.onboarding.LicenseActivationScreen
 import com.camnam.app.ui.onboarding.OnboardingLicenseViewModel
 import com.camnam.app.ui.onboarding.OnboardingScreen
+import com.camnam.app.ui.onboarding.VaultPinSetupScreen
+import com.camnam.app.ui.onboarding.VaultPinSetupViewModel
 import com.camnam.app.ui.theme.CamNamColors
 import com.camnam.app.ui.theme.CamNamShapes
 import com.camnam.app.ui.theme.CamNamSpacing
@@ -227,6 +230,19 @@ fun MainShell(
             }
         }
     }
+
+    val isSecureRoute = remember(currentDestination, startGate.startRoute) {
+        if (currentDestination == null) {
+            startGate.startRoute is CamNamRoute.VaultPinSetup ||
+                startGate.startRoute is CamNamRoute.Vault ||
+                startGate.startRoute is CamNamRoute.VaultPlayer
+        } else {
+            currentDestination.hasRoute<CamNamRoute.VaultPinSetup>() ||
+                currentDestination.hasRoute<CamNamRoute.Vault>() ||
+                currentDestination.hasRoute<CamNamRoute.VaultPlayer>()
+        }
+    }
+    SecureFlagEffect(enabled = isSecureRoute)
 
     val isRemoteWipeActive = uiState.banners.safetyBanner is ActiveSafetyBanner.RemoteWipe
     val showShellChrome = !isInitialOnboardingRoute
@@ -368,12 +384,27 @@ fun MainShell(
                             }
                             composable<CamNamRoute.VaultPinSetup> { entry ->
                                 val route = entry.toRoute<CamNamRoute.VaultPinSetup>()
-                                CamNamRoutePlaceholder(
-                                    titleResId = R.string.screen_title_pin_setup,
-                                    subtitleResId = R.string.shell_module_ready_subtitle,
-                                    showTopBar = true,
-                                    showBackButton = route.isChangeFlow,
+                                val pinVm: VaultPinSetupViewModel = hiltViewModel()
+                                VaultPinSetupScreen(
+                                    viewModel = pinVm,
+                                    showBackButton = route.isChangeFlow || navController.previousBackStackEntry != null,
+                                    applyTopInset = !hasAnyTopBanner,
                                     onBack = actions.navigateBack,
+                                    onCompleted = {
+                                        if (route.isChangeFlow) {
+                                            if (!navController.popBackStack()) {
+                                                navController.navigate(CamNamRoute.RecordDashboard) {
+                                                    popUpTo(navController.graph.id) { inclusive = true }
+                                                    launchSingleTop = true
+                                                }
+                                            }
+                                        } else {
+                                            navController.navigate(CamNamRoute.RecordDashboard) {
+                                                popUpTo(navController.graph.id) { inclusive = true }
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                    },
                                 )
                             }
                             composable<CamNamRoute.RecordDashboard> {

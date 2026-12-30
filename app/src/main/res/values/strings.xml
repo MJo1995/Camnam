@@ -152,6 +152,35 @@
     <string name="license_verified_summary_title">Offline License Active</string>
     <string name="license_verified_summary_body">Tier %1$s verified locally with Ed25519 signature matching this device code.</string>
 
+    <!-- S03: Vault PIN & Biometric Setup + Shared Keypad (T-27) -->
+    <string name="pin_dots_content_desc">%1$d of %2$d digits entered</string>
+    <string name="pin_keypad_backspace_desc">Delete last digit</string>
+    <string name="pin_setup_title_change">Change Vault PIN</string>
+    <string name="pin_step_verify_current">Verify Current Vault PIN</string>
+    <string name="pin_step_create">Step 1 of 2: Create 6-Digit PIN</string>
+    <string name="pin_step_confirm">Step 2 of 2: Confirm PIN</string>
+    <string name="pin_step_biometric">Optional Biometric Unlock</string>
+    <string name="pin_offline_warning" formatted="false">100% offline — Your PIN is stored locally and cannot be recovered if forgotten.</string>
+    <string name="pin_error_current_incorrect">Current PIN is incorrect. Try again.</string>
+    <string name="pin_error_locked_out">Too many attempts. Try again in %1$ss.</string>
+    <string name="pin_error_too_predictable">Choose a less predictable 6-digit PIN</string>
+    <string name="pin_error_mismatch">PINs do not match. Try again.</string>
+    <string name="pin_error_biometric_failed">Biometric verification failed. Please try again.</string>
+    <string name="pin_error_storage">Unable to save your PIN locally. Please try again.</string>
+    <string name="pin_verify_with_biometric">Verify with Biometrics</string>
+    <string name="pin_verify_biometric_title">Verify Identity</string>
+    <string name="pin_verify_biometric_subtitle">Confirm your identity to change the Vault PIN</string>
+    <string name="pin_use_pin_instead">Use PIN Instead</string>
+    <string name="pin_confirmed_badge">Vault PIN confirmed</string>
+    <string name="pin_biometric_switch_label">Unlock Vault with Fingerprint / Face</string>
+    <string name="pin_biometric_helper_available">Verify your biometric now before enabling quick unlock.</string>
+    <string name="pin_biometric_helper_none_enrolled">No biometric enrolled in Android Settings</string>
+    <string name="pin_biometric_helper_unavailable">Biometric hardware is unavailable on this device.</string>
+    <string name="pin_biometric_prompt_title">Enable Biometric Unlock</string>
+    <string name="pin_biometric_prompt_subtitle">Verify your fingerprint or face to unlock the Private Vault</string>
+    <string name="pin_finish_setup_cta">Finish Setup</string>
+    <string name="pin_save_cta">Save PIN</string>
+
     <!-- Shared Bilingual Plurals (2 EN forms / 6 AR CLDR forms) -->
     <plurals name="banner_state_sos_active">
         <item quantity="one">SOS ACTIVE • %1$d contact</item>

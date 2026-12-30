@@ -1,5 +1,7 @@
 package com.camnam.app.di
 
+import com.camnam.app.ui.components.AndroidBiometricCapabilityProvider
+import com.camnam.app.ui.components.BiometricCapabilityProvider
 import com.camnam.app.ui.navigation.AndroidReadinessSummaryProvider
 import com.camnam.app.ui.navigation.ReadinessSummaryProvider
 import dagger.Binds
@@ -17,4 +19,10 @@ abstract class UiModule {
     abstract fun bindReadinessSummaryProvider(
         impl: AndroidReadinessSummaryProvider,
     ): ReadinessSummaryProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindBiometricCapabilityProvider(
+        impl: AndroidBiometricCapabilityProvider,
+    ): BiometricCapabilityProvider
 }

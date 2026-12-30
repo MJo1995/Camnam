@@ -150,6 +150,35 @@
     <string name="license_verified_summary_title">الترخيص المحلي نشط</string>
     <string name="license_verified_summary_body">تم التحقق محلياً من الفئة \u2066%1$s\u2069 عبر توقيع \u2066Ed25519\u2069 المطابق لرمز هذا الجهاز.</string>
 
+    <!-- S03: Vault PIN & Biometric Setup + Shared Keypad (T-27) -->
+    <string name="pin_dots_content_desc">تم إدخال \u2066%1$d\u2069 من أصل \u2066%2$d\u2069 أرقام</string>
+    <string name="pin_keypad_backspace_desc">حذف الرقم الأخير</string>
+    <string name="pin_setup_title_change">تغيير رمز الخزنة</string>
+    <string name="pin_step_verify_current">التحقق من رمز الخزنة الحالي</string>
+    <string name="pin_step_create">الخطوة \u20661\u2069 من \u20662\u2069: إنشاء رمز من \u20666\u2069 أرقام</string>
+    <string name="pin_step_confirm">الخطوة \u20662\u2069 من \u20662\u2069: تأكيد الرمز</string>
+    <string name="pin_step_biometric">الفتح الاختياري بالبصمة</string>
+    <string name="pin_offline_warning" formatted="false">دون إنترنت \u2066100%\u2069 — يُحفظ رمزك محلياً ولا يمكن استعادته إذا نُسِي.</string>
+    <string name="pin_error_current_incorrect">الرمز الحالي غير صحيح. حاول مجدداً.</string>
+    <string name="pin_error_locked_out">محاولات كثيرة. حاول مجدداً خلال \u2066%1$s\u2069 ث.</string>
+    <string name="pin_error_too_predictable">اختر رمزاً من \u20666\u2069 أرقام يصعب تخمينه</string>
+    <string name="pin_error_mismatch">الرمزان غير متطابقين. حاول مجدداً.</string>
+    <string name="pin_error_biometric_failed">فشل التحقق البيومتري. يرجى المحاولة مجدداً.</string>
+    <string name="pin_error_storage">تعذّر حفظ الرمز محلياً. يرجى المحاولة مجدداً.</string>
+    <string name="pin_verify_with_biometric">التحقق بالبصمة</string>
+    <string name="pin_verify_biometric_title">التحقق من الهوية</string>
+    <string name="pin_verify_biometric_subtitle">أكّد هويتك لتغيير رمز الخزنة</string>
+    <string name="pin_use_pin_instead">استخدم الرمز بدلاً من ذلك</string>
+    <string name="pin_confirmed_badge">تم تأكيد رمز الخزنة</string>
+    <string name="pin_biometric_switch_label">فتح الخزنة ببصمة الإصبع / الوجه</string>
+    <string name="pin_biometric_helper_available">تحقّق من بصمتك الآن قبل تفعيل الفتح السريع.</string>
+    <string name="pin_biometric_helper_none_enrolled">لا توجد بصمة مسجّلة في إعدادات أندرويد</string>
+    <string name="pin_biometric_helper_unavailable">أداة التحقق البيومتري غير متوفرة على هذا الجهاز.</string>
+    <string name="pin_biometric_prompt_title">تفعيل الفتح البيومتري</string>
+    <string name="pin_biometric_prompt_subtitle">تحقّق من بصمة الإصبع أو الوجه لفتح الخزنة الخاصة</string>
+    <string name="pin_finish_setup_cta">إنهاء الإعداد</string>
+    <string name="pin_save_cta">حفظ الرمز</string>
+
     <!-- Shared Bilingual Plurals (6 Arabic CLDR forms) -->
     <plurals name="banner_state_sos_active">
         <item quantity="zero">الطوارئ نشطة • لا توجد جهات اتصال</item>

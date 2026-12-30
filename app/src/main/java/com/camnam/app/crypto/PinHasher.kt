@@ -125,6 +125,36 @@ class PinHasher @Inject constructor() {
         }
     }
 
+    /**
+     * Constant-time [CharArray] comparison avoiding immutable JVM `String` copies
+     * of sensitive PIN material; zeroes encoded UTF-8 byte buffers and digests in `finally`.
+     */
+    fun constantTimeEquals(first: CharArray, second: CharArray): Boolean {
+        val firstBytes = encodeCharsUtf8(first)
+        val secondBytes = encodeCharsUtf8(second)
+        val digest = MessageDigest.getInstance("SHA-256")
+        val firstHash = digest.digest(firstBytes)
+        val secondHash = digest.digest(secondBytes)
+        return try {
+            MessageDigest.isEqual(firstHash, secondHash)
+        } finally {
+            Arrays.fill(firstBytes, 0)
+            Arrays.fill(secondBytes, 0)
+            Arrays.fill(firstHash, 0)
+            Arrays.fill(secondHash, 0)
+        }
+    }
+
+    private fun encodeCharsUtf8(chars: CharArray): ByteArray {
+        val encoded = Charsets.UTF_8.encode(java.nio.CharBuffer.wrap(chars))
+        val bytes = ByteArray(encoded.remaining())
+        encoded.get(bytes)
+        if (encoded.hasArray()) {
+            Arrays.fill(encoded.array(), 0)
+        }
+        return bytes
+    }
+
     private fun deriveKey(
         pinChars: CharArray,
         salt: ByteArray,

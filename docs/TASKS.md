@@ -175,7 +175,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/UI_UX_SPEC.md §2.1, §3 (S01, S02)`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && ./gradlew lintDirectDebug lintPlayDebug`
 
-- [ ] **T-27: Build Vault PIN & Biometric Setup (`S03`)**
+- [x] **T-27: Build Vault PIN & Biometric Setup (`S03`)**
   - **Target:** `src/main` (`com.camnam.app.ui.onboarding.VaultPinSetupScreen` — `FLAG_SECURE`, custom LTR 6-digit keypad, `BiometricPrompt` enrollment, EN/AR strings)
   - **Refs:** `docs/UI_UX_SPEC.md §2.1, §3 (S03)`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && ./gradlew lintDirectDebug lintPlayDebug`
