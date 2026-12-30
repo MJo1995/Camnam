@@ -6,7 +6,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
@@ -59,6 +58,7 @@ class BiometricVerificationLauncher internal constructor(
     private val prompt: BiometricPrompt?,
     private val canLaunch: () -> Boolean,
     private val onLaunchStarted: () -> Unit,
+    private val onLaunchFailed: () -> Unit = {},
 ) {
     fun launch(
         title: CharSequence,
@@ -74,7 +74,11 @@ class BiometricVerificationLauncher internal constructor(
             .setNegativeButtonText(negativeButtonText)
             .setAllowedAuthenticators(VaultAuthGate.ALLOWED_BIOMETRIC_AUTHENTICATORS)
             .build()
-        activePrompt.authenticate(promptInfo)
+        try {
+            activePrompt.authenticate(promptInfo)
+        } catch (_: Throwable) {
+            onLaunchFailed()
+        }
     }
 }
 
@@ -89,7 +93,7 @@ fun rememberBiometricVerificationLauncher(
     onResult: (BiometricAuthResult) -> Unit,
 ): BiometricVerificationLauncher {
     val currentOnResult by rememberUpdatedState(onResult)
-    var inFlight by rememberSaveable { mutableStateOf(false) }
+    var inFlight by remember { mutableStateOf(false) }
 
     val prompt = remember(activity) {
         if (activity == null) {
@@ -108,7 +112,8 @@ fun rememberBiometricVerificationLauncher(
                     override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
                         inFlight = false
                         if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
-                            errorCode == BiometricPrompt.ERROR_USER_CANCELED
+                            errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                            errorCode == BiometricPrompt.ERROR_CANCELED
                         ) {
                             currentOnResult(BiometricAuthResult.FallbackToPin)
                         } else {
@@ -125,6 +130,42 @@ fun rememberBiometricVerificationLauncher(
             prompt = prompt,
             canLaunch = { !inFlight },
             onLaunchStarted = { inFlight = true },
+            onLaunchFailed = { inFlight = false },
+        )
+    }
+}
+
+/**
+ * Unconditionally registers [BiometricPrompt] via [VaultAuthGate.createBiometricPrompt] during
+ * composition so vault biometric unlock callbacks survive rotation / Android 16 resizability
+ * and cannot deadlock after process kill restoration.
+ */
+@Composable
+fun rememberVaultBiometricUnlockLauncher(
+    activity: FragmentActivity?,
+    vaultAuthGate: VaultAuthGate,
+    onResult: (BiometricAuthResult) -> Unit,
+): BiometricVerificationLauncher {
+    val currentOnResult by rememberUpdatedState(onResult)
+    var inFlight by remember { mutableStateOf(false) }
+
+    val prompt = remember(activity, vaultAuthGate) {
+        if (activity == null) {
+            null
+        } else {
+            vaultAuthGate.createBiometricPrompt(activity) { result ->
+                inFlight = false
+                currentOnResult(result)
+            }
+        }
+    }
+
+    return remember(prompt) {
+        BiometricVerificationLauncher(
+            prompt = prompt,
+            canLaunch = { !inFlight },
+            onLaunchStarted = { inFlight = true },
+            onLaunchFailed = { inFlight = false },
         )
     }
 }

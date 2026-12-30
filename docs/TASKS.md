@@ -185,7 +185,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S04), §5.1`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`
 
-- [ ] **T-29: Build Encrypted Private Vault & Secure Media3 Player (`S05`, `VaultPlayer`)**
+- [x] **T-29: Build Encrypted Private Vault & Secure Media3 Player (`S05`, `VaultPlayer`)**
   - **Target:** `src/main` (`com.camnam.app.ui.vault.*` — `S05`, `VaultLockGate`, `VaultMediaViewer` backed by Media3 `ExoPlayer` + `VaultDataSource`, SAF export, EN/AR strings)
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S05), §5.1`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`

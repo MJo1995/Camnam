@@ -221,6 +221,41 @@
     <string name="record_power4x_mode_off">Off</string>
     <string name="record_power4x_conflict_guide">OS Conflict Guide</string>
 
+    <!-- S05: Encrypted Private Vault & VaultMediaViewer (T-29) -->
+    <string name="vault_locked_title">Private Vault Locked</string>
+    <string name="vault_unlock_biometric_cta">Unlock with Biometrics</string>
+    <string name="vault_biometric_prompt_title">Unlock Private Vault</string>
+    <string name="vault_biometric_prompt_subtitle">Verify your identity to access encrypted recordings</string>
+    <string name="vault_pin_incorrect">Incorrect Vault PIN. Try again.</string>
+    <string name="vault_pin_locked_out">PIN pad locked for %1$ss. Vault contents remain safe.</string>
+    <string name="vault_filter_all">All</string>
+    <string name="vault_filter_videos">Videos</string>
+    <string name="vault_filter_intruder_photos">Intruder Photos</string>
+    <string name="vault_error_load_index">Unable to read encrypted vault index.</string>
+    <string name="vault_exporting_progress">Decrypting &amp; exporting selected file…</string>
+    <string name="vault_empty_title">Vault is empty</string>
+    <string name="vault_empty_body_direct">Recordings and intruder photos are encrypted with AES-256-GCM and hidden from your Gallery.</string>
+    <string name="vault_empty_body_play">Recordings are encrypted with AES-256-GCM and hidden from your Gallery.</string>
+    <string name="vault_empty_cta_record">Go to Stealth Record</string>
+    <string name="vault_item_decrypt_error">Unable to decrypt file</string>
+    <string name="vault_item_intruder_photo">Intruder Photo</string>
+    <string name="vault_lens_unknown">Unknown lens</string>
+    <string name="vault_badge_recovered">Recovered</string>
+    <string name="vault_menu_more_desc">More options</string>
+    <string name="vault_action_play">Play</string>
+    <string name="vault_action_view">View</string>
+    <string name="vault_action_export_unencrypted">Export Unencrypted…</string>
+    <string name="vault_delete_dialog_title">Delete Encrypted Media?</string>
+    <string name="vault_export_dialog_title">Export Unencrypted Copy?</string>
+    <string name="vault_export_dialog_confirm">Export Unencrypted</string>
+    <string name="vault_wiped_snackbar">Vault wiped</string>
+    <string name="vault_export_failed_snackbar">Unable to export file.</string>
+    <string name="vault_delete_failed_snackbar">Unable to delete one or more items.</string>
+    <string name="vault_player_play">Play</string>
+    <string name="vault_player_pause">Pause</string>
+    <string name="vault_player_mute">Mute</string>
+    <string name="vault_player_unmute">Unmute</string>
+
     <!-- Shared Bilingual Plurals (2 EN forms / 6 AR CLDR forms) -->
     <plurals name="banner_state_sos_active">
         <item quantity="one">SOS ACTIVE • %1$d contact</item>
@@ -257,5 +292,17 @@
     <plurals name="plural_selected_items">
         <item quantity="one">%1$d selected</item>
         <item quantity="other">%1$d selected</item>
+    </plurals>
+    <plurals name="vault_delete_dialog_body">
+        <item quantity="one">Permanently delete %1$d encrypted item from your vault? This cannot be undone.</item>
+        <item quantity="other">Permanently delete %1$d encrypted items from your vault? This cannot be undone.</item>
+    </plurals>
+    <plurals name="vault_export_dialog_body">
+        <item quantity="one">This will write %1$d unencrypted copy to the folder you choose. Other apps and cloud backup services may be able to read it.</item>
+        <item quantity="other">This will write %1$d unencrypted copies to the folders you choose. Other apps and cloud backup services may be able to read them.</item>
+    </plurals>
+    <plurals name="vault_export_success_snackbar">
+        <item quantity="one">Exported %1$d unencrypted copy</item>
+        <item quantity="other">Exported %1$d unencrypted copies</item>
     </plurals>
 </resources>

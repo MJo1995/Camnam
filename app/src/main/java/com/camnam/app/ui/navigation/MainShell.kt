@@ -97,6 +97,10 @@ import com.camnam.app.ui.onboarding.VaultPinSetupScreen
 import com.camnam.app.ui.onboarding.VaultPinSetupViewModel
 import com.camnam.app.ui.record.RecordDashboardScreen
 import com.camnam.app.ui.record.RecordDashboardViewModel
+import com.camnam.app.ui.vault.VaultPlayerScreen
+import com.camnam.app.ui.vault.VaultPlayerViewModel
+import com.camnam.app.ui.vault.VaultScreen
+import com.camnam.app.ui.vault.VaultViewModel
 import com.camnam.app.ui.theme.CamNamColors
 import com.camnam.app.ui.theme.CamNamShapes
 import com.camnam.app.ui.theme.CamNamSpacing
@@ -233,18 +237,26 @@ fun MainShell(
         }
     }
 
-    val isSecureRoute = remember(currentDestination, startGate.startRoute) {
-        if (currentDestination == null) {
+    var lastRouteWasSecure by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf(
             startGate.startRoute is CamNamRoute.VaultPinSetup ||
                 startGate.startRoute is CamNamRoute.Vault ||
-                startGate.startRoute is CamNamRoute.VaultPlayer
-        } else {
-            currentDestination.hasRoute<CamNamRoute.VaultPinSetup>() ||
-                currentDestination.hasRoute<CamNamRoute.Vault>() ||
-                currentDestination.hasRoute<CamNamRoute.VaultPlayer>()
+                startGate.startRoute is CamNamRoute.VaultPlayer,
+        )
+    }
+    val currentIsSecure = if (currentDestination != null) {
+        currentDestination.hasRoute<CamNamRoute.VaultPinSetup>() ||
+            currentDestination.hasRoute<CamNamRoute.Vault>() ||
+            currentDestination.hasRoute<CamNamRoute.VaultPlayer>()
+    } else {
+        lastRouteWasSecure
+    }
+    LaunchedEffect(currentDestination) {
+        if (currentDestination != null) {
+            lastRouteWasSecure = currentIsSecure
         }
     }
-    SecureFlagEffect(enabled = isSecureRoute)
+    SecureFlagEffect(enabled = currentIsSecure)
 
     val showHealthNoticeBanner = remember(currentDestination, startGate.startRoute) {
         if (currentDestination == null) {
@@ -426,18 +438,31 @@ fun MainShell(
                                 )
                             }
                             composable<CamNamRoute.Vault> {
-                                CamNamRoutePlaceholder(
-                                    titleResId = R.string.screen_title_vault,
-                                    subtitleResId = R.string.shell_module_ready_subtitle,
+                                val vaultVm: VaultViewModel = hiltViewModel()
+                                VaultScreen(
+                                    viewModel = vaultVm,
+                                    onOpenMedia = { fileId ->
+                                        navController.navigate(CamNamRoute.VaultPlayer(fileId = fileId)) {
+                                            launchSingleTop = true
+                                        }
+                                    },
+                                    onGoToStealthRecord = {
+                                        onTabSelected(MainNavTabId.RECORD)
+                                    },
                                 )
                             }
                             composable<CamNamRoute.VaultPlayer> {
-                                CamNamRoutePlaceholder(
-                                    titleResId = R.string.screen_title_vault_player,
-                                    subtitleResId = R.string.shell_module_ready_subtitle,
-                                    showTopBar = true,
-                                    showBackButton = true,
-                                    onBack = actions.navigateBack,
+                                val playerVm: VaultPlayerViewModel = hiltViewModel()
+                                VaultPlayerScreen(
+                                    viewModel = playerVm,
+                                    applyTopInset = !hasAnyTopBanner,
+                                    onBack = {
+                                        if (navController.currentBackStackEntry?.destination
+                                                ?.hasRoute<CamNamRoute.VaultPlayer>() == true
+                                        ) {
+                                            navController.popBackStack()
+                                        }
+                                    },
                                 )
                             }
                             composable<CamNamRoute.SafetyTimer> {

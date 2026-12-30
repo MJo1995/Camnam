@@ -219,6 +219,41 @@
     <string name="record_power4x_mode_off">متوقف</string>
     <string name="record_power4x_conflict_guide">دليل تعارض النظام</string>
 
+    <!-- S05: Encrypted Private Vault & VaultMediaViewer (T-29) -->
+    <string name="vault_locked_title">الخزنة الخاصة مقفلة</string>
+    <string name="vault_unlock_biometric_cta">فتح بالبصمة</string>
+    <string name="vault_biometric_prompt_title">فتح الخزنة الخاصة</string>
+    <string name="vault_biometric_prompt_subtitle">تحقّق من هويتك للوصول إلى التسجيلات المشفّرة</string>
+    <string name="vault_pin_incorrect">رمز الخزنة غير صحيح. حاول مجدداً.</string>
+    <string name="vault_pin_locked_out">تم قفل لوحة الأرقام لمدة \u2066%1$s\u2069 ث. محتويات الخزنة آمنة.</string>
+    <string name="vault_filter_all">الكل</string>
+    <string name="vault_filter_videos">الفيديوهات</string>
+    <string name="vault_filter_intruder_photos">صور المتطفلين</string>
+    <string name="vault_error_load_index">تعذّرت قراءة فهرس الخزنة المشفّر.</string>
+    <string name="vault_exporting_progress">جاري فك تشفير وتصدير الملف المحدد…</string>
+    <string name="vault_empty_title">الخزنة فارغة</string>
+    <string name="vault_empty_body_direct">تُشفَّر التسجيلات وصور المتطفلين باستخدام \u2066AES-256-GCM\u2069 وتبقى مخفية عن المعرض.</string>
+    <string name="vault_empty_body_play">تُشفَّر التسجيلات باستخدام \u2066AES-256-GCM\u2069 وتبقى مخفية عن المعرض.</string>
+    <string name="vault_empty_cta_record">الانتقال إلى التسجيل السري</string>
+    <string name="vault_item_decrypt_error">تعذّر فك تشفير الملف</string>
+    <string name="vault_item_intruder_photo">صورة متطفل</string>
+    <string name="vault_lens_unknown">عدسة غير معروفة</string>
+    <string name="vault_badge_recovered">مستعاد</string>
+    <string name="vault_menu_more_desc">خيارات إضافية</string>
+    <string name="vault_action_play">تشغيل</string>
+    <string name="vault_action_view">عرض</string>
+    <string name="vault_action_export_unencrypted">تصدير غير مشفّر…</string>
+    <string name="vault_delete_dialog_title">حذف الوسائط المشفّرة؟</string>
+    <string name="vault_export_dialog_title">تصدير نسخة غير مشفّرة؟</string>
+    <string name="vault_export_dialog_confirm">تصدير دون تشفير</string>
+    <string name="vault_wiped_snackbar">تم مسح الخزنة</string>
+    <string name="vault_export_failed_snackbar">تعذّر تصدير الملف.</string>
+    <string name="vault_delete_failed_snackbar">تعذّر حذف عنصر أو أكثر.</string>
+    <string name="vault_player_play">تشغيل</string>
+    <string name="vault_player_pause">إيقاف مؤقت</string>
+    <string name="vault_player_mute">كتم الصوت</string>
+    <string name="vault_player_unmute">إلغاء كتم الصوت</string>
+
     <!-- Shared Bilingual Plurals (6 Arabic CLDR forms) -->
     <plurals name="banner_state_sos_active">
         <item quantity="zero">الطوارئ نشطة • لا توجد جهات اتصال</item>
@@ -291,5 +326,29 @@
         <item quantity="few">تم تحديد \u2066%1$d\u2069 عناصر</item>
         <item quantity="many">تم تحديد \u2066%1$d\u2069 عنصراً</item>
         <item quantity="other">تم تحديد \u2066%1$d\u2069 عنصر</item>
+    </plurals>
+    <plurals name="vault_delete_dialog_body">
+        <item quantity="zero">لا توجد عناصر محددة للحذف.</item>
+        <item quantity="one">هل تريد حذف عنصر مشفّر واحد نهائياً من الخزنة؟ لا يمكن التراجع عن هذا الإجراء.</item>
+        <item quantity="two">هل تريد حذف عنصرين مشفّرين نهائياً من الخزنة؟ لا يمكن التراجع عن هذا الإجراء.</item>
+        <item quantity="few">هل تريد حذف \u2066%1$d\u2069 عناصر مشفّرة نهائياً من الخزنة؟ لا يمكن التراجع عن هذا الإجراء.</item>
+        <item quantity="many">هل تريد حذف \u2066%1$d\u2069 عنصراً مشفّراً نهائياً من الخزنة؟ لا يمكن التراجع عن هذا الإجراء.</item>
+        <item quantity="other">هل تريد حذف \u2066%1$d\u2069 عنصر مشفّر نهائياً من الخزنة؟ لا يمكن التراجع عن هذا الإجراء.</item>
+    </plurals>
+    <plurals name="vault_export_dialog_body">
+        <item quantity="zero">لا توجد عناصر محددة للتصدير.</item>
+        <item quantity="one">سيؤدي ذلك إلى حفظ نسخة واحدة غير مشفّرة في المجلد الذي تختاره، وقد تتمكن تطبيقات أخرى أو النسخ السحابي من قراءتها.</item>
+        <item quantity="two">سيؤدي ذلك إلى حفظ نسختين غير مشفّرتين في المجلدات التي تختارها، وقد تتمكن تطبيقات أخرى أو النسخ السحابي من قراءتهما.</item>
+        <item quantity="few">سيؤدي ذلك إلى حفظ \u2066%1$d\u2069 نسخ غير مشفّرة في المجلدات التي تختارها، وقد تتمكن تطبيقات أخرى أو النسخ السحابي من قراءتها.</item>
+        <item quantity="many">سيؤدي ذلك إلى حفظ \u2066%1$d\u2069 نسخة غير مشفّرة في المجلدات التي تختارها، وقد تتمكن تطبيقات أخرى أو النسخ السحابي من قراءتها.</item>
+        <item quantity="other">سيؤدي ذلك إلى حفظ \u2066%1$d\u2069 نسخة غير مشفّرة في المجلدات التي تختارها، وقد تتمكن تطبيقات أخرى أو النسخ السحابي من قراءتها.</item>
+    </plurals>
+    <plurals name="vault_export_success_snackbar">
+        <item quantity="zero">لم يتم تصدير أي نسخة</item>
+        <item quantity="one">تم تصدير نسخة واحدة غير مشفّرة</item>
+        <item quantity="two">تم تصدير نسختين غير مشفّرتين</item>
+        <item quantity="few">تم تصدير \u2066%1$d\u2069 نسخ غير مشفّرة</item>
+        <item quantity="many">تم تصدير \u2066%1$d\u2069 نسخة غير مشفّرة</item>
+        <item quantity="other">تم تصدير \u2066%1$d\u2069 نسخة غير مشفّرة</item>
     </plurals>
 </resources>

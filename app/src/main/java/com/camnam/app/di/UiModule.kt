@@ -6,6 +6,8 @@ import com.camnam.app.ui.navigation.AndroidReadinessSummaryProvider
 import com.camnam.app.ui.navigation.ReadinessSummaryProvider
 import com.camnam.app.ui.record.AndroidRecordEnvironmentProvider
 import com.camnam.app.ui.record.RecordEnvironmentProvider
+import com.camnam.app.ui.vault.AndroidVaultMediaPreviewPort
+import com.camnam.app.ui.vault.VaultMediaPreviewPort
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -33,4 +35,10 @@ abstract class UiModule {
     abstract fun bindRecordEnvironmentProvider(
         impl: AndroidRecordEnvironmentProvider,
     ): RecordEnvironmentProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindVaultMediaPreviewPort(
+        impl: AndroidVaultMediaPreviewPort,
+    ): VaultMediaPreviewPort
 }

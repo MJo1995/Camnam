@@ -64,6 +64,7 @@ class VaultAuthGate internal constructor(
 
     private val lifecycleAttached = AtomicBoolean(false)
     private val stateLock = Any()
+    private var authGeneration: Long = 0L
     private var lastActivityElapsedMs: Long = 0L
     private var inactivityTimerJob: Job? = null
 
@@ -119,6 +120,8 @@ class VaultAuthGate internal constructor(
         }
     }
 
+    fun currentAuthGeneration(): Long = synchronized(stateLock) { authGeneration }
+
     suspend fun hasPinConfigured(): Boolean = securityPreferencesRepo.current().hasVaultPin
 
     /**
@@ -135,9 +138,11 @@ class VaultAuthGate internal constructor(
     }
 
     /**
-     * Verifies [candidatePin] against the stored PBKDF2 hash in constant time and unlocks on match.
+     * Verifies [candidatePin] against the stored PBKDF2 hash in constant time and unlocks on match
+     * only if no `lockNow()` / `ON_STOP` intervened while PBKDF2 ran.
      */
     suspend fun verifyPinAndUnlock(candidatePin: String): Boolean {
+        val genBefore = currentAuthGeneration()
         val prefs = securityPreferencesRepo.current()
         if (!prefs.hasVaultPin) return false
         val matches = withContext(defaultDispatcher) {
@@ -148,15 +153,65 @@ class VaultAuthGate internal constructor(
                 iterations = prefs.vaultPinIterations,
             )
         }
-        if (matches) {
-            markUnlocked()
+        return if (matches) markUnlockedIfGenerationMatches(genBefore) else false
+    }
+
+    /**
+     * Verifies [candidatePinChars] without creating immutable JVM `String` copies.
+     * Caller owns zeroing [candidatePinChars] after completion.
+     * Returns `true` only when the hash matched AND no `lockNow()` / `ON_STOP` intervened.
+     */
+    suspend fun verifyPinAndUnlock(candidatePinChars: CharArray): Boolean {
+        val genBefore = currentAuthGeneration()
+        val prefs = securityPreferencesRepo.current()
+        if (!prefs.hasVaultPin) return false
+        val matches = withContext(defaultDispatcher) {
+            pinHasher.verify(
+                candidatePinChars = candidatePinChars,
+                expectedHashBase64 = prefs.vaultPinHashB64,
+                saltBase64 = prefs.vaultPinSaltB64,
+                iterations = prefs.vaultPinIterations,
+            )
         }
-        return matches
+        return if (matches) markUnlockedIfGenerationMatches(genBefore) else false
     }
 
     fun canAuthenticateBiometric(context: Context): Boolean {
         val status = BiometricManager.from(context).canAuthenticate(ALLOWED_BIOMETRIC_AUTHENTICATORS)
         return status == BiometricManager.BIOMETRIC_SUCCESS
+    }
+
+    /**
+     * Creates a [BiometricPrompt] bound to [activity] that unlocks this [VaultAuthGate] on success.
+     * Call unconditionally during Compose startup (via `rememberVaultBiometricUnlockLauncher`) so
+     * surviving system prompts re-attach cleanly across rotation / Android 16 resizability.
+     */
+    fun createBiometricPrompt(
+        activity: FragmentActivity,
+        onResult: (BiometricAuthResult) -> Unit,
+    ): BiometricPrompt {
+        val executor = ContextCompat.getMainExecutor(activity)
+        return BiometricPrompt(
+            activity,
+            executor,
+            object : BiometricPrompt.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
+                    markUnlocked()
+                    onResult(BiometricAuthResult.Succeeded)
+                }
+
+                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
+                    if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON ||
+                        errorCode == BiometricPrompt.ERROR_USER_CANCELED ||
+                        errorCode == BiometricPrompt.ERROR_CANCELED
+                    ) {
+                        onResult(BiometricAuthResult.FallbackToPin)
+                    } else {
+                        onResult(BiometricAuthResult.Failed(errorCode, errString.toString()))
+                    }
+                }
+            },
+        )
     }
 
     /**
@@ -170,25 +225,7 @@ class VaultAuthGate internal constructor(
         negativeButtonText: CharSequence,
         onResult: (BiometricAuthResult) -> Unit,
     ) {
-        val executor = ContextCompat.getMainExecutor(activity)
-        val prompt = BiometricPrompt(
-            activity,
-            executor,
-            object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) {
-                    markUnlocked()
-                    onResult(BiometricAuthResult.Succeeded)
-                }
-
-                override fun onAuthenticationError(errorCode: Int, errString: CharSequence) {
-                    if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON) {
-                        onResult(BiometricAuthResult.FallbackToPin)
-                    } else {
-                        onResult(BiometricAuthResult.Failed(errorCode, errString.toString()))
-                    }
-                }
-            },
-        )
+        val prompt = createBiometricPrompt(activity, onResult)
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
@@ -206,6 +243,14 @@ class VaultAuthGate internal constructor(
         }
     }
 
+    private fun markUnlockedIfGenerationMatches(expectedGeneration: Long): Boolean = synchronized(stateLock) {
+        if (authGeneration != expectedGeneration) return false
+        lastActivityElapsedMs = clockElapsedMs()
+        _isUnlocked.value = true
+        scheduleInactivityAutoLockLocked()
+        true
+    }
+
     private fun scheduleInactivityAutoLockLocked() {
         inactivityTimerJob?.cancel()
         val expectedActivityMs = lastActivityElapsedMs
@@ -213,6 +258,7 @@ class VaultAuthGate internal constructor(
             delay(INACTIVITY_TIMEOUT_MS)
             synchronized(stateLock) {
                 if (_isUnlocked.value && lastActivityElapsedMs == expectedActivityMs) {
+                    authGeneration += 1L
                     _isUnlocked.value = false
                     lastActivityElapsedMs = 0L
                     inactivityTimerJob = null
@@ -222,6 +268,7 @@ class VaultAuthGate internal constructor(
     }
 
     private fun lockLocked() {
+        authGeneration += 1L
         inactivityTimerJob?.cancel()
         inactivityTimerJob = null
         _isUnlocked.value = false
