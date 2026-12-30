@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import com.camnam.app.R
+import com.camnam.app.compat.BalCompat
+import com.camnam.app.compat.BalStartMode
 import com.camnam.app.compat.CompatLayer
 import com.camnam.app.compat.NotificationCompatExt
 import com.camnam.app.receiver.SafetyTimerAlarmReceiver
@@ -108,12 +110,14 @@ class SafetyTimerEngine internal constructor(
     companion object {
         const val ACTION_MAIN_EXPIRED = "com.camnam.app.timer.ACTION_MAIN_EXPIRED"
         const val ACTION_GRACE_EXPIRED = "com.camnam.app.timer.ACTION_GRACE_EXPIRED"
+        const val ACTION_CANCEL_FROM_NOTIFICATION = "com.camnam.app.timer.ACTION_CANCEL_FROM_NOTIFICATION"
         const val GRACE_CHANNEL_ID = "camnam_timer_grace_channel"
 
         const val REQUEST_CODE_MAIN = 2001
         const val REQUEST_CODE_GRACE = 2002
         const val REQUEST_CODE_SHOW_APP = 2003
-        const val GRACE_NOTIFICATION_ID = 1005
+        const val REQUEST_CODE_CANCEL_GRACE = 2004
+        const val GRACE_NOTIFICATION_ID = NotificationCompatExt.NotificationIds.SAFETY_TIMER_GRACE
     }
 }
 
@@ -173,11 +177,21 @@ private class AndroidSafetyTimerAlarmPort(
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
         )
 
+        val imSafePendingIntent = buildReceiverPendingIntent(
+            action = SafetyTimerEngine.ACTION_CANCEL_FROM_NOTIFICATION,
+            requestCode = SafetyTimerEngine.REQUEST_CODE_CANCEL_GRACE,
+        )
+
         val notification = NotificationCompat.Builder(context, SafetyTimerEngine.GRACE_CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_neutral_shield)
             .setContentTitle(context.getString(R.string.notif_timer_grace_title))
             .setContentText(context.getString(R.string.notif_timer_grace_text))
             .setContentIntent(buildShowAppPendingIntent())
+            .addAction(
+                0,
+                context.getString(R.string.action_im_safe),
+                imSafePendingIntent,
+            )
             .setAutoCancel(true)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
@@ -189,19 +203,20 @@ private class AndroidSafetyTimerAlarmPort(
     }
 
     override fun cancelGraceCheckInNotification() {
-        val manager = context.getSystemService(NotificationManager::class.java) ?: return
-        runCatching { manager.cancel(SafetyTimerEngine.GRACE_NOTIFICATION_ID) }
+        NotificationCompatExt.cancelNotification(
+            context = context,
+            notificationId = SafetyTimerEngine.GRACE_NOTIFICATION_ID,
+        )
     }
 
     private fun buildReceiverPendingIntent(action: String, requestCode: Int): PendingIntent {
         val intent = Intent(context, SafetyTimerAlarmReceiver::class.java).apply {
             this.action = action
         }
-        return PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        return BalCompat.createImmutableBroadcastPendingIntent(
+            context = context,
+            requestCode = requestCode,
+            intent = intent,
         )
     }
 
@@ -209,11 +224,11 @@ private class AndroidSafetyTimerAlarmPort(
         val intent = Intent(context, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        return PendingIntent.getActivity(
-            context,
-            SafetyTimerEngine.REQUEST_CODE_SHOW_APP,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        return NotificationCompatExt.createContentActivityPendingIntent(
+            context = context,
+            requestCode = SafetyTimerEngine.REQUEST_CODE_SHOW_APP,
+            intent = intent,
+            mode = BalStartMode.ALLOW_IF_VISIBLE,
         )
     }
 }

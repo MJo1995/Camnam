@@ -225,7 +225,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S12)`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`
 
-- [ ] **T-37: Build Lock-Screen Overlays (`RecoveryLockActivity`, `ChargerAlarmActivity`) & Neutral FGS Notifications**
+- [x] **T-37: Build Lock-Screen Overlays (`RecoveryLockActivity`, `ChargerAlarmActivity`) & Neutral FGS Notifications**
   - **Target:** `src/main` | `src/direct` (`com.camnam.app.direct.admin.RecoveryLockActivity` + wire `RecoveryLockLauncher`, `com.camnam.app.ui.alarm.ChargerAlarmActivity`, `NotificationCompatExt`, manifest entries in `src/main` & `src/direct`, EN/AR strings)
   - **Refs:** `docs/UI_UX_SPEC.md §4.1, §4.2, §4.4`, `docs/ARCHITECTURE.md §3.1, §6.1, §6.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`

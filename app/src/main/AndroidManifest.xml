@@ -50,6 +50,17 @@
             </intent-filter>
         </activity>
 
+        <!-- Lock-Screen Charger Unplug Alarm Overlay (Authenticated Dismissal Required) -->
+        <activity
+            android:name=".ui.alarm.ChargerAlarmActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
         <!-- Lightweight Event-Driven Passive Watchdog (Zero Polling, No 6h Timeout) -->
         <service
             android:name=".service.WatchdogService"

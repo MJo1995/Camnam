@@ -3,7 +3,6 @@ package com.camnam.app.service
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -13,6 +12,7 @@ import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.camnam.app.R
+import com.camnam.app.compat.BalStartMode
 import com.camnam.app.compat.CamNamFgsType
 import com.camnam.app.compat.NotificationCompatExt
 import com.camnam.app.compat.NotificationCompatExt.configureChronometerRecording
@@ -20,6 +20,7 @@ import com.camnam.app.compat.ServiceCompatExt
 import com.camnam.app.coordinator.CameraLens
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.coordinator.SafetyEvent
+import com.camnam.app.coordinator.SafetyState
 import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.di.ApplicationScope
 import com.camnam.app.di.IoDispatcher
@@ -33,18 +34,24 @@ import javax.inject.Inject
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
  * Headless Stealth Recording Foreground Service (`foregroundServiceType="camera|microphone"`,
  * dynamically narrowed to `camera` only when audio is disabled or `RECORD_AUDIO` is ungranted).
  *
- * Invariants (`ARCHITECTURE.md §2.3, §3.1`, `BUILD_AND_TEST_PLAN.md §1 Phase 2.3`):
+ * Invariants (`ARCHITECTURE.md §2.3, §3.1`, `BUILD_AND_TEST_PLAN.md §1 Phase 2.3`, `UI_UX_SPEC.md §4.4`):
  * - Promotes synchronously inside `onStartCommand` within the 5-second FGS SLA.
- * - Uses a SINGLE ongoing chronometer notification (`setUsesChronometer(true)`, `setWhen(startMs)`,
- *   `setOnlyAlertOnce(true)`) with **zero** 1-second `notify()` or `file.length()` polling loops.
+ * - Uses a SINGLE ongoing neutral chronometer notification (`setUsesChronometer(true)`, `setWhen(startMs)`,
+ *   `setOnlyAlertOnce(true)`) with **zero** 1-second `notify()` or `file.length()` polling loops, plus a
+ *   single neutral `"Stop"` action dispatching [SafetyEvent.UiStopStealthRecord].
  * - Owns the headless [RecordingEngine] session so recording survives screen-off and Doze.
  * - Routes all hardware faults, `< 250 MB` storage cutoffs, `<= 3%` battery cutoffs, and FGS blocks
  *   back to [SafetyCoordinator].
@@ -70,6 +77,11 @@ class RecordingService : Service() {
     lateinit var ioDispatcher: CoroutineDispatcher
 
     private val serviceScope by lazy { CoroutineScope(SupervisorJob() + ioDispatcher) }
+    private val notificationLock = Any()
+    private var neutralPrefsObserverJob: Job? = null
+
+    @Volatile
+    private var isFlushingOrStopped: Boolean = false
 
     @Volatile
     private var activeStartWallClockMs: Long = 0L
@@ -85,6 +97,20 @@ class RecordingService : Service() {
                 val enabled = intent.getBooleanExtra(EXTRA_TORCH_ENABLED, false)
                 if (sessionId.isNotBlank()) {
                     recordingEngine.setTorchEnabled(sessionId, enabled)
+                }
+            }
+
+            ACTION_STOP_FROM_NOTIFICATION -> {
+                safetyCoordinator.dispatch(
+                    SafetyEvent.UiStopStealthRecord(elapsedMs = SystemClock.elapsedRealtime()),
+                )
+                val currentState = safetyCoordinator.snapshot.value.state
+                if (recordingEngine.activeSessionId.value == null &&
+                    currentState !is SafetyState.StealthRecord &&
+                    currentState !is SafetyState.FlushingMedia
+                ) {
+                    ServiceCompatExt.stopForegroundCompat(this, removeNotification = true)
+                    stopSelf()
                 }
             }
 
@@ -107,6 +133,11 @@ class RecordingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
+        neutralPrefsObserverJob?.cancel()
+        neutralPrefsObserverJob = null
+        synchronized(notificationLock) {
+            isFlushingOrStopped = true
+        }
         val danglingSessionId = recordingEngine.activeSessionId.value
         if (danglingSessionId != null) {
             applicationScope.launch(ioDispatcher) {
@@ -157,12 +188,16 @@ class RecordingService : Service() {
         val startWallClockMs = System.currentTimeMillis()
         activeStartWallClockMs = startWallClockMs
         activeFgsType = fgsType
+        synchronized(notificationLock) {
+            isFlushingOrStopped = false
+        }
 
         // Synchronously promote to foreground before any async I/O (5-second FGS SLA).
         val promoted = promoteToForeground(
             startWallClockMs = startWallClockMs,
             fgsType = fgsType,
             customTitle = null,
+            iconId = 0,
         )
         if (!promoted) {
             completeStartConfirmation(confirmId, false)
@@ -178,9 +213,11 @@ class RecordingService : Service() {
         }
 
         completeStartConfirmation(confirmId, true)
+        observeNeutralPresenceUpdates(sessionId)
 
         serviceScope.launch {
             if (!isSessionActiveInCoordinator(sessionId)) {
+                synchronized(notificationLock) { isFlushingOrStopped = true }
                 ServiceCompatExt.stopForegroundCompat(this@RecordingService, removeNotification = true)
                 stopSelf()
                 return@launch
@@ -188,18 +225,19 @@ class RecordingService : Service() {
 
             val prefs = runCatching { configPreferencesRepo.current() }.getOrNull()
             if (!isSessionActiveInCoordinator(sessionId)) {
+                synchronized(notificationLock) { isFlushingOrStopped = true }
                 ServiceCompatExt.stopForegroundCompat(this@RecordingService, removeNotification = true)
                 stopSelf()
                 return@launch
             }
 
-            val customTitle = prefs?.neutralNotificationTitle?.takeIf { it.isNotBlank() }
-            if (customTitle != null) {
-                // Single one-time neutral title refresh preserving the original chronometer base.
-                promoteToForeground(
+            if (prefs != null) {
+                // Apply configured neutral title & monochrome icon via notify() preserving original chronometer base.
+                updateRecordingNotification(
+                    sessionId = sessionId,
                     startWallClockMs = activeStartWallClockMs,
-                    fgsType = activeFgsType,
-                    customTitle = customTitle,
+                    customTitle = prefs.neutralNotificationTitle,
+                    iconId = prefs.neutralNotificationIconId,
                 )
             }
 
@@ -260,22 +298,46 @@ class RecordingService : Service() {
             )
 
             if (!started) {
+                synchronized(notificationLock) { isFlushingOrStopped = true }
                 ServiceCompatExt.stopForegroundCompat(this@RecordingService, removeNotification = true)
                 stopSelf()
             }
         }
     }
 
+    private fun observeNeutralPresenceUpdates(sessionId: String) {
+        neutralPrefsObserverJob?.cancel()
+        neutralPrefsObserverJob = serviceScope.launch {
+            configPreferencesRepo.data
+                .map { prefs -> prefs.neutralNotificationTitle to prefs.neutralNotificationIconId }
+                .catch { emit("" to 0) }
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { (title, iconId) ->
+                    updateRecordingNotification(
+                        sessionId = sessionId,
+                        startWallClockMs = activeStartWallClockMs,
+                        customTitle = title,
+                        iconId = iconId,
+                    )
+                }
+        }
+    }
+
     private fun isSessionActiveInCoordinator(sessionId: String): Boolean {
         val state = safetyCoordinator.snapshot.value.state
-        return state is com.camnam.app.coordinator.SafetyState.StealthRecord &&
-            state.sessionId == sessionId
+        return state is SafetyState.StealthRecord && state.sessionId == sessionId
     }
 
     private fun handleFlushAndStop(
         sessionId: String?,
         discardStaging: Boolean,
     ) {
+        neutralPrefsObserverJob?.cancel()
+        neutralPrefsObserverJob = null
+        synchronized(notificationLock) {
+            isFlushingOrStopped = true
+        }
         if (sessionId.isNullOrBlank()) {
             ServiceCompatExt.stopForegroundCompat(this, removeNotification = true)
             stopSelf()
@@ -300,11 +362,11 @@ class RecordingService : Service() {
         }
     }
 
-    private fun promoteToForeground(
+    private fun buildRecordingNotification(
         startWallClockMs: Long,
-        fgsType: CamNamFgsType,
         customTitle: String?,
-    ): Boolean {
+        iconId: Int,
+    ): Notification {
         NotificationCompatExt.ensureChannel(
             context = this,
             channelId = CHANNEL_ID,
@@ -315,29 +377,56 @@ class RecordingService : Service() {
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
         )
 
-        val title = customTitle ?: getString(R.string.notif_recording_title_default)
+        val title = NotificationCompatExt.resolveNeutralTitle(this, customTitle)
+        val smallIconRes = NotificationCompatExt.resolveNeutralIconResId(iconId)
         val text = getString(R.string.notif_recording_text_default)
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            REQUEST_CODE_OPEN_APP,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        val contentIntent = NotificationCompatExt.createContentActivityPendingIntent(
+            context = this,
+            requestCode = REQUEST_CODE_OPEN_APP,
+            intent = launchIntent,
+            mode = BalStartMode.ALLOW_IF_VISIBLE,
         )
 
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+        val stopIntent = Intent(this, RecordingService::class.java).apply {
+            action = ACTION_STOP_FROM_NOTIFICATION
+        }
+        val stopActionIntent = NotificationCompatExt.createServiceActionPendingIntent(
+            context = this,
+            requestCode = REQUEST_CODE_STOP_ACTION,
+            intent = stopIntent,
+        )
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(smallIconRes)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(contentIntent)
+            .addAction(
+                0,
+                getString(R.string.action_stop),
+                stopActionIntent,
+            )
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .configureChronometerRecording(startWallClockMs)
             .build()
+    }
 
+    private fun promoteToForeground(
+        startWallClockMs: Long,
+        fgsType: CamNamFgsType,
+        customTitle: String?,
+        iconId: Int,
+    ): Boolean {
+        val notification = buildRecordingNotification(
+            startWallClockMs = startWallClockMs,
+            customTitle = customTitle,
+            iconId = iconId,
+        )
         return try {
             ServiceCompatExt.startForegroundTyped(
                 service = this,
@@ -358,15 +447,36 @@ class RecordingService : Service() {
         }
     }
 
+    private fun updateRecordingNotification(
+        sessionId: String,
+        startWallClockMs: Long,
+        customTitle: String?,
+        iconId: Int,
+    ) {
+        synchronized(notificationLock) {
+            if (isFlushingOrStopped || !isSessionActiveInCoordinator(sessionId)) return
+            val notification = buildRecordingNotification(
+                startWallClockMs = startWallClockMs,
+                customTitle = customTitle,
+                iconId = iconId,
+            )
+            val manager = getSystemService(NotificationManager::class.java)
+            runCatching { manager?.notify(NOTIFICATION_ID, notification) }
+        }
+    }
+
     companion object {
         const val SERVICE_NAME = "RecordingService"
         const val CHANNEL_ID = "camnam_recording_channel"
-        const val NOTIFICATION_ID = 1002
+        const val NOTIFICATION_ID = NotificationCompatExt.NotificationIds.RECORDING
         private const val REQUEST_CODE_OPEN_APP = 1002
+        private const val REQUEST_CODE_STOP_ACTION = 1012
 
         const val ACTION_START = "com.camnam.app.service.RecordingService.ACTION_START"
         const val ACTION_TOGGLE_TORCH = "com.camnam.app.service.RecordingService.ACTION_TOGGLE_TORCH"
         const val ACTION_FLUSH_AND_STOP = "com.camnam.app.service.RecordingService.ACTION_FLUSH_AND_STOP"
+        const val ACTION_STOP_FROM_NOTIFICATION =
+            "com.camnam.app.service.RecordingService.ACTION_STOP_FROM_NOTIFICATION"
 
         const val EXTRA_SESSION_ID = "extra_session_id"
         const val EXTRA_LENS_FACING = "extra_lens_facing"

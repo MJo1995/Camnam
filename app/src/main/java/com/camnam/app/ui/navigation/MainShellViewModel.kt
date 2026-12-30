@@ -41,6 +41,7 @@ data class MainShellUiState(
     val isDirectFlavor: Boolean = false,
     val activeSosCountdownSessionId: String? = null,
     val activeSosActiveSessionId: String? = null,
+    val activeChargerAlarmTriggeredAtElapsedMs: Long? = null,
 )
 
 /**
@@ -129,6 +130,7 @@ class MainShellViewModel internal constructor(
                         readinessLevel = readinessLevel,
                         activeSosCountdownSessionId = (state as? com.camnam.app.coordinator.SafetyState.SosCountdown)?.sessionId,
                         activeSosActiveSessionId = (state as? com.camnam.app.coordinator.SafetyState.SosActive)?.sessionId,
+                        activeChargerAlarmTriggeredAtElapsedMs = (state as? com.camnam.app.coordinator.SafetyState.ChargerAlarm)?.triggeredAtElapsedMs,
                     )
                 }
             }

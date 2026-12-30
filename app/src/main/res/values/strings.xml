@@ -3,8 +3,8 @@
     <string name="app_name">CamNam</string>
     <string name="notif_channel_watchdog_name">Background Sync</string>
     <string name="notif_channel_watchdog_desc">Passive system monitor service</string>
-    <string name="notif_watchdog_title_default">System Monitor Active</string>
-    <string name="notif_watchdog_text_default">Monitoring device status</string>
+    <string name="notif_watchdog_title_default">System Sync</string>
+    <string name="notif_watchdog_text_default">Active</string>
     <string name="notif_watchdog_text_charger_armed">Power connection guard active</string>
     <string name="notif_channel_recording_name">Media Sync</string>
     <string name="notif_channel_recording_desc">Ongoing background media session</string>
@@ -19,11 +19,11 @@
     <string name="notif_alarm_text_tap_open">Tap to open CamNam and silence alarm</string>
     <string name="notif_channel_timer_grace_name">Safety Timer Check-In</string>
     <string name="notif_channel_timer_grace_desc">Audible check-in reminder before safety timer escalation</string>
-    <string name="notif_timer_grace_title">Safety Timer Check-In</string>
+    <string name="notif_timer_grace_title">Safety Check-In Required</string>
     <string name="notif_timer_grace_text">Tap now to confirm you are safe before escalation</string>
     <string name="notif_channel_fgs_blocked_name">Action Required Alerts</string>
     <string name="notif_channel_fgs_blocked_desc">Alerts when Android blocks a background safety service start</string>
-    <string name="notif_fgs_blocked_title">Action Required: Tap to Resume Protection</string>
+    <string name="notif_fgs_blocked_title">Action Required — Tap to Start</string>
     <string name="notif_fgs_blocked_text">Android restricted background start for %1$s. Tap to open CamNam.</string>
     <string name="notif_channel_tracking_name">Location Sync</string>
     <string name="notif_channel_tracking_desc">Periodic background location updates</string>
@@ -40,6 +40,7 @@
     <string name="action_back">Back</string>
     <string name="action_exit">Exit</string>
     <string name="action_stop">Stop</string>
+    <string name="action_verify">Verify</string>
     <string name="action_cancel">Cancel</string>
     <string name="action_dismiss">Dismiss</string>
     <string name="action_im_safe">I\'m Safe</string>
@@ -663,4 +664,15 @@
     <string name="settings_about_build_version">Version</string>
     <string name="settings_about_build_flavor">Flavor</string>
     <string name="settings_about_build_api">Android API</string>
+
+    <!-- T-37: Lock-Screen Charger Alarm Overlay & Notifications -->
+    <string name="notif_alarm_text_charger_tap_verify">Charger Unplugged — Tap to Verify &amp; Silence</string>
+    <string name="charger_alarm_header">CHARGER UNPLUGGED</string>
+    <string name="charger_alarm_siren_indicator">Volume-Locked Alarm Siren Active</string>
+    <string name="charger_alarm_siren_subtitle">Verify your identity to silence the alarm.</string>
+    <string name="charger_alarm_verify_cta">Verify Identity to Silence</string>
+    <string name="charger_alarm_pin_prompt">Enter your 6-digit Vault PIN</string>
+    <string name="charger_alarm_pin_missing">No Vault PIN configured. Open CamNam to set a PIN or use Biometrics.</string>
+    <string name="charger_alarm_biometric_title">Silence Charger Alarm</string>
+    <string name="charger_alarm_biometric_subtitle">Verify your identity to stop the siren.</string>
 </resources>

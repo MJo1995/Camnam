@@ -136,4 +136,26 @@
         <item quantity="many">يرسل رسالتَي \u2066SMS\u2069 قصيرتين (تنبيه + إحداثيات خام بدون روابط) بنسبة البطارية وآخر موقع إلى \u2066%1$d\u2069 جهة اتصال طوارئ.</item>
         <item quantity="other">يرسل رسالتَي \u2066SMS\u2069 قصيرتين (تنبيه + إحداثيات خام بدون روابط) بنسبة البطارية وآخر موقع إلى \u2066%1$d\u2069 جهة اتصال طوارئ.</item>
     </plurals>
+
+    <!-- T-37: Recovery Lock Overlay & SOS Tracking Notification (direct only) -->
+    <string name="notif_channel_recovery_lock_name">قفل استرداد الجهاز</string>
+    <string name="notif_channel_recovery_lock_desc">شاشة استرداد بملء الشاشة عند قفل الجهاز عن بُعد بواسطة المالك</string>
+    <string name="notif_recovery_lock_text_contact">اتصل بالمالك: \u2066%1$s\u2069</string>
+    <string name="recovery_lock_title">الجهاز مقفل بواسطة المالك</string>
+    <string name="recovery_lock_notice">تم قفل هذا الجهاز عن بُعد لأسباب أمنية. إذا وجدته، يرجى الاتصال بالمالك باستخدام الزر أدناه.</string>
+    <string name="recovery_lock_call_owner_cta">الاتصال بالمالك</string>
+    <string name="recovery_lock_call_initiated">جارٍ الاتصال بالمالك…</string>
+    <string name="recovery_lock_call_simulated">المحاكاة الآمنة نشطة — تمت محاكاة المكالمة دون اتصال حقيقي.</string>
+    <string name="recovery_lock_call_unavailable">تعذّر إجراء المكالمة الآن. يرجى طلب رقم المالك أعلاه.</string>
+    <string name="notif_sos_tracking_title">الطوارئ نشطة</string>
+    <string name="notif_sos_tracking_subtitle_active">التتبع نشط</string>
+
+    <plurals name="notif_sos_tracking_subtitle">
+        <item quantity="zero">التتبع نشط</item>
+        <item quantity="one">التتبع نشط (تم إبلاغ جهة اتصال واحدة)</item>
+        <item quantity="two">التتبع نشط (تم إبلاغ جهتَي اتصال)</item>
+        <item quantity="few">التتبع نشط (تم إبلاغ \u2066%1$d\u2069 جهات اتصال)</item>
+        <item quantity="many">التتبع نشط (تم إبلاغ \u2066%1$d\u2069 جهة اتصال)</item>
+        <item quantity="other">التتبع نشط (تم إبلاغ \u2066%1$d\u2069 جهة اتصال)</item>
+    </plurals>
 </resources>

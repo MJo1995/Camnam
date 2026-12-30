@@ -2,18 +2,22 @@ package com.camnam.app.service
 
 import android.app.Notification
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import com.camnam.app.R
+import com.camnam.app.compat.BalCompat
+import com.camnam.app.compat.BalStartMode
 import com.camnam.app.compat.CamNamFgsType
 import com.camnam.app.compat.NotificationCompatExt
 import com.camnam.app.compat.ServiceCompatExt
 import com.camnam.app.engine.alarm.SirenStrobeEngine
+import com.camnam.app.gateway.FlavorCapabilities
+import com.camnam.app.gateway.FullScreenIntentGateway
 import com.camnam.app.ui.MainActivity
+import com.camnam.app.ui.alarm.ChargerAlarmActivity
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -40,6 +44,12 @@ class AlarmService : Service() {
     @Inject
     lateinit var sirenStrobeEngine: SirenStrobeEngine
 
+    @Inject
+    lateinit var capabilities: FlavorCapabilities
+
+    @Inject
+    lateinit var fullScreenIntentGateway: FullScreenIntentGateway
+
     @Volatile
     private var ownedGeneration: Long? = null
 
@@ -62,9 +72,16 @@ class AlarmService : Service() {
                     )
                     if (!hostedInWatchdog) {
                         sirenStrobeEngine.start(withTorch = withTorch, overrideDnd = overrideDnd)
-                        val notification = buildAlarmNotification(this, mode)
+                        val notification = buildAlarmNotification(
+                            context = this,
+                            mode = mode,
+                            isDirectFlavor = capabilities.isDirectFlavor,
+                            fullScreenIntentGateway = fullScreenIntentGateway,
+                        )
                         val manager = getSystemService(NotificationManager::class.java)
-                        runCatching { manager?.notify(FALLBACK_NOTIFICATION_ID, notification) }
+                        runCatching {
+                            manager?.notify(notificationIdFor(mode, isFallback = true), notification)
+                        }
                     }
                     stopSelf()
                     return START_NOT_STICKY
@@ -80,6 +97,8 @@ class AlarmService : Service() {
                 val gen = ownedGeneration
                 ownedGeneration = null
                 sirenStrobeEngine.stop(restoreVolumeAndDnd = restore, expectedGeneration = gen)
+                NotificationCompatExt.cancelNotification(this, CHARGER_NOTIFICATION_ID)
+                NotificationCompatExt.cancelNotification(this, FALLBACK_NOTIFICATION_ID)
                 ServiceCompatExt.stopForegroundCompat(this, removeNotification = true)
                 stopSelf()
             }
@@ -101,15 +120,21 @@ class AlarmService : Service() {
         if (gen != null) {
             sirenStrobeEngine.stop(restoreVolumeAndDnd = true, expectedGeneration = gen)
         }
+        NotificationCompatExt.cancelNotification(this, CHARGER_NOTIFICATION_ID)
         super.onDestroy()
     }
 
     private fun promoteToForeground(mode: AlarmMode): Boolean {
-        val notification = buildAlarmNotification(this, mode)
+        val notification = buildAlarmNotification(
+            context = this,
+            mode = mode,
+            isDirectFlavor = capabilities.isDirectFlavor,
+            fullScreenIntentGateway = fullScreenIntentGateway,
+        )
         return try {
             ServiceCompatExt.startForegroundTyped(
                 service = this,
-                notificationId = NOTIFICATION_ID,
+                notificationId = notificationIdFor(mode, isFallback = false),
                 notification = notification,
                 type = CamNamFgsType.MEDIA_PLAYBACK,
             )
@@ -129,9 +154,12 @@ class AlarmService : Service() {
     companion object {
         const val SERVICE_NAME = "AlarmService"
         const val CHANNEL_ID = "camnam_alarm_channel"
-        const val NOTIFICATION_ID = 1003
-        const val FALLBACK_NOTIFICATION_ID = 1004
+        const val NOTIFICATION_ID = NotificationCompatExt.NotificationIds.ALARM
+        const val FALLBACK_NOTIFICATION_ID = NotificationCompatExt.NotificationIds.ALARM_FALLBACK
+        const val CHARGER_NOTIFICATION_ID = NotificationCompatExt.NotificationIds.CHARGER_ALARM
         private const val REQUEST_CODE_OPEN_ALARM = 1003
+        private const val REQUEST_CODE_OPEN_CHARGER_ALARM = 1009
+        private const val REQUEST_CODE_FSI_CHARGER_ALARM = 1019
 
         const val ACTION_START_ALARM = "com.camnam.app.service.AlarmService.ACTION_START_ALARM"
         const val ACTION_STOP_ALARM = "com.camnam.app.service.AlarmService.ACTION_STOP_ALARM"
@@ -140,6 +168,12 @@ class AlarmService : Service() {
         const val EXTRA_WITH_TORCH = "extra_with_torch"
         const val EXTRA_OVERRIDE_DND = "extra_override_dnd"
         const val EXTRA_RESTORE_VOLUME_AND_DND = "extra_restore_volume_and_dnd"
+
+        fun notificationIdFor(mode: AlarmMode, isFallback: Boolean): Int = when {
+            mode == AlarmMode.CHARGER_ALARM -> CHARGER_NOTIFICATION_ID
+            isFallback -> FALLBACK_NOTIFICATION_ID
+            else -> NOTIFICATION_ID
+        }
 
         fun start(
             context: Context,
@@ -157,6 +191,7 @@ class AlarmService : Service() {
         }
 
         fun stop(context: Context) {
+            NotificationCompatExt.cancelNotification(context, CHARGER_NOTIFICATION_ID)
             val intent = Intent(context, AlarmService::class.java)
             runCatching { context.stopService(intent) }
         }
@@ -164,6 +199,8 @@ class AlarmService : Service() {
         fun buildAlarmNotification(
             context: Context,
             mode: AlarmMode,
+            isDirectFlavor: Boolean = false,
+            fullScreenIntentGateway: FullScreenIntentGateway? = null,
         ): Notification {
             NotificationCompatExt.ensureChannel(
                 context = context,
@@ -182,20 +219,38 @@ class AlarmService : Service() {
                 AlarmMode.ANTI_THEFT_ALARM_FLASH -> R.string.notif_alarm_title_antitheft
             }
 
-            val launchIntent = Intent(context, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            val isChargerMode = mode == AlarmMode.CHARGER_ALARM
+            val launchIntent = if (isChargerMode) {
+                Intent(context, ChargerAlarmActivity::class.java).apply {
+                    addFlags(
+                        Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP,
+                    )
+                }
+            } else {
+                Intent(context, MainActivity::class.java).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                }
             }
-            val contentIntent = PendingIntent.getActivity(
-                context,
-                REQUEST_CODE_OPEN_ALARM,
-                launchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+
+            val contentIntent = NotificationCompatExt.createContentActivityPendingIntent(
+                context = context,
+                requestCode = if (isChargerMode) REQUEST_CODE_OPEN_CHARGER_ALARM else REQUEST_CODE_OPEN_ALARM,
+                intent = launchIntent,
+                mode = BalStartMode.ALLOW_IF_VISIBLE,
             )
 
-            return NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            val contentText = if (isChargerMode) {
+                context.getString(R.string.notif_alarm_text_charger_tap_verify)
+            } else {
+                context.getString(R.string.notif_alarm_text_tap_open)
+            }
+
+            val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_neutral_shield)
                 .setContentTitle(context.getString(titleRes))
-                .setContentText(context.getString(R.string.notif_alarm_text_tap_open))
+                .setContentText(contentText)
                 .setContentIntent(contentIntent)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
@@ -203,7 +258,24 @@ class AlarmService : Service() {
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
-                .build()
+
+            // Flavor-clean FSI: delegated through FullScreenIntentGateway so `play` bytecode
+            // contains ZERO calls to `setFullScreenIntent(...)` and never requests USE_FULL_SCREEN_INTENT.
+            if (isChargerMode && isDirectFlavor && fullScreenIntentGateway != null) {
+                val fsiPendingIntent = BalCompat.createImmutableActivityPendingIntent(
+                    context = context,
+                    requestCode = REQUEST_CODE_FSI_CHARGER_ALARM,
+                    intent = launchIntent,
+                    mode = BalStartMode.ALLOWED,
+                )
+                fullScreenIntentGateway.attachFullScreenIntentIfSupported(
+                    builder = builder,
+                    fullScreenIntent = fsiPendingIntent,
+                    highPriority = true,
+                )
+            }
+
+            return builder.build()
         }
 
         fun parseMode(raw: String?): AlarmMode = when (raw?.uppercase()) {

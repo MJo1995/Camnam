@@ -34,6 +34,17 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|uiMode|density|locale|layoutDirection|fontScale|keyboard|keyboardHidden"
             android:theme="@style/Theme.CamNam.Trampoline" />
 
+        <!-- Lock-Screen Anti-Theft Recovery Overlay (Direct Flavor Only, Zero Keyguard Dismissal) -->
+        <activity
+            android:name=".direct.admin.RecoveryLockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleInstance"
+            android:taskAffinity=""
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:theme="@android:style/Theme.Material.NoActionBar" />
+
         <!-- SOS & Anti-Theft Periodic Location Tracking Service -->
         <service
             android:name=".direct.sos.SosTrackingService"

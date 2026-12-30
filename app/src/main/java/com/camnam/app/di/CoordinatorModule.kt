@@ -2,7 +2,6 @@ package com.camnam.app.di
 
 import android.Manifest
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,6 +10,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.camnam.app.R
 import com.camnam.app.compat.AndroidRecentsVisibilityController
+import com.camnam.app.compat.BalStartMode
 import com.camnam.app.compat.CompatLayer
 import com.camnam.app.compat.NotificationCompatExt
 import com.camnam.app.coordinator.CameraLens
@@ -33,6 +33,7 @@ import com.camnam.app.engine.timer.SafetyTimerEngine
 import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.FlavorCapabilities
 import com.camnam.app.gateway.FlavorSafetyEffectGateway
+import com.camnam.app.gateway.FullScreenIntentGateway
 import com.camnam.app.gateway.SimMonitorGateway
 import com.camnam.app.gateway.TrampolineLaunchGateway
 import com.camnam.app.gateway.TrampolineLaunchResult
@@ -90,8 +91,8 @@ abstract class CoordinatorBindingsModule {
 object CoordinatorModule {
 
     private const val FGS_BLOCKED_CHANNEL_ID = "camnam_fgs_blocked_channel"
-    private const val FGS_BLOCKED_NOTIFICATION_ID = 1006
-    private const val REQUEST_CODE_FGS_BLOCKED = 1006
+    private const val FGS_BLOCKED_NOTIFICATION_ID = NotificationCompatExt.NotificationIds.FGS_BLOCKED
+    private const val REQUEST_CODE_FGS_BLOCKED = NotificationCompatExt.NotificationIds.FGS_BLOCKED
 
     @Provides
     @Singleton
@@ -163,6 +164,7 @@ object CoordinatorModule {
         simMonitorGateway: SimMonitorGateway,
         trampolineLaunchGateway: TrampolineLaunchGateway,
         flavorSafetyEffectGateway: FlavorSafetyEffectGateway,
+        fullScreenIntentGateway: FullScreenIntentGateway,
         watchdogLauncher: WatchdogLauncher,
         recordingEngine: RecordingEngine,
         sirenStrobeEngine: SirenStrobeEngine,
@@ -192,10 +194,16 @@ object CoordinatorModule {
                 if (!hostedInWatchdog) {
                     // Last-resort direct playback + high-priority notification so alarm never silently fails.
                     sirenStrobeEngine.start(withTorch = withTorch, overrideDnd = overrideDnd)
-                    val notification = AlarmService.buildAlarmNotification(context, mode)
+                    val notification = AlarmService.buildAlarmNotification(
+                        context = context,
+                        mode = mode,
+                        isDirectFlavor = capabilities.isDirectFlavor,
+                        fullScreenIntentGateway = fullScreenIntentGateway,
+                    )
                     val manager = context.getSystemService(NotificationManager::class.java)
+                    val notificationId = AlarmService.notificationIdFor(mode, isFallback = true)
                     runCatching {
-                        manager?.notify(AlarmService.FALLBACK_NOTIFICATION_ID, notification)
+                        manager?.notify(notificationId, notification)
                     }
                 }
             }
@@ -214,14 +222,14 @@ object CoordinatorModule {
             val launchIntent = Intent(context, MainActivity::class.java).apply {
                 addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
             }
-            val contentIntent = PendingIntent.getActivity(
-                context,
-                REQUEST_CODE_FGS_BLOCKED,
-                launchIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            val contentIntent = NotificationCompatExt.createContentActivityPendingIntent(
+                context = context,
+                requestCode = REQUEST_CODE_FGS_BLOCKED,
+                intent = launchIntent,
+                mode = BalStartMode.ALLOW_IF_VISIBLE,
             )
             val notification = NotificationCompat.Builder(context, FGS_BLOCKED_CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_sys_warning)
+                .setSmallIcon(R.drawable.ic_neutral_shield)
                 .setContentTitle(context.getString(R.string.notif_fgs_blocked_title))
                 .setContentText(context.getString(R.string.notif_fgs_blocked_text, targetService))
                 .setContentIntent(contentIntent)
@@ -356,6 +364,8 @@ object CoordinatorModule {
                     context = context,
                     restoreVolumeAndDnd = effect.restoreVolumeAndDnd,
                 )
+                NotificationCompatExt.cancelNotification(context, AlarmService.FALLBACK_NOTIFICATION_ID)
+                NotificationCompatExt.cancelNotification(context, AlarmService.CHARGER_NOTIFICATION_ID)
             }
 
             is SafetyEffect.ScheduleSafetyTimer -> {

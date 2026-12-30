@@ -1,9 +1,11 @@
 package com.camnam.app.play
 
+import android.app.PendingIntent
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import androidx.core.app.NotificationCompat
 import com.camnam.app.coordinator.SafetyEffect
 import com.camnam.app.gateway.BatteryAlertGateway
 import com.camnam.app.gateway.CallDispatchGateway
@@ -11,6 +13,7 @@ import com.camnam.app.gateway.CallDispatchResult
 import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.DeviceAdminResult
 import com.camnam.app.gateway.FlavorSafetyEffectGateway
+import com.camnam.app.gateway.FullScreenIntentGateway
 import com.camnam.app.gateway.RemoteGpsGateway
 import com.camnam.app.gateway.RemoteGpsResult
 import com.camnam.app.gateway.SimMonitorGateway
@@ -130,4 +133,17 @@ class NoOpRemoteGpsGateway @Inject constructor() : RemoteGpsGateway {
 @Singleton
 class NoOpFlavorSafetyEffectGateway @Inject constructor() : FlavorSafetyEffectGateway {
     override suspend fun execute(effect: SafetyEffect) = Unit
+}
+
+/**
+ * Play-flavor strict no-op: never calls `setFullScreenIntent(...)` so `play` flavor remains
+ * 100% free of `USE_FULL_SCREEN_INTENT` and FSI API calls.
+ */
+@Singleton
+class NoOpFullScreenIntentGateway @Inject constructor() : FullScreenIntentGateway {
+    override fun attachFullScreenIntentIfSupported(
+        builder: NotificationCompat.Builder,
+        fullScreenIntent: PendingIntent,
+        highPriority: Boolean,
+    ): Boolean = false
 }
