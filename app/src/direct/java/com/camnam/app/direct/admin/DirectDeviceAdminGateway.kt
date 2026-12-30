@@ -3,6 +3,7 @@ package com.camnam.app.direct.admin
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.data.SimulationCategory
@@ -42,6 +43,8 @@ class UnwiredRecoveryLockLauncher @Inject constructor() : RecoveryLockLauncher {
 interface DevicePolicyPort {
     fun isAdminActive(): Boolean
     fun lockNow()
+    fun createActivateAdminIntent(explanation: String): Intent? = null
+    fun removeActiveAdmin(): Boolean = false
 }
 
 @Singleton
@@ -63,6 +66,22 @@ class AndroidDevicePolicyPort @Inject constructor(
     override fun lockNow() {
         val manager = policyManager ?: throw IllegalStateException("DevicePolicyManager unavailable")
         manager.lockNow()
+    }
+
+    override fun createActivateAdminIntent(explanation: String): Intent =
+        Intent(DevicePolicyManager.ACTION_ADD_DEVICE_ADMIN).apply {
+            putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, adminComponent)
+            putExtra(DevicePolicyManager.EXTRA_ADD_EXPLANATION, explanation)
+        }
+
+    override fun removeActiveAdmin(): Boolean {
+        val manager = policyManager ?: return false
+        return runCatching {
+            if (manager.isAdminActive(adminComponent)) {
+                manager.removeActiveAdmin(adminComponent)
+            }
+            true
+        }.getOrDefault(false)
     }
 }
 
@@ -167,4 +186,10 @@ class DirectDeviceAdminGateway internal constructor(
     override suspend fun abortIntruderCapture(sessionId: String?) {
         intruderPhotoCapture.abortActiveCaptureAndAwait(sessionId)
     }
+
+    override fun createActivateAdminIntent(explanation: String): Intent? =
+        runCatching { devicePolicyPort.createActivateAdminIntent(explanation) }.getOrNull()
+
+    override fun removeAdmin(): Boolean =
+        runCatching { devicePolicyPort.removeActiveAdmin() }.getOrDefault(false)
 }

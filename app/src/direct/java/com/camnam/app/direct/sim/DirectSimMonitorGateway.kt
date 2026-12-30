@@ -405,6 +405,8 @@ class DirectSimMonitorGateway internal constructor(
         false
     }
 
+    override suspend fun trustCurrentSims(): List<SimFingerprint> = captureCurrentBaseline()
+
     /**
      * Captures and persists the current active SIM inventory as the trusted baseline
      * (used by UI `S08` when the user enables SIM change monitoring or replaces a SIM).

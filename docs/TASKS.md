@@ -200,12 +200,12 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S07), §5.1, §5.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`
 
-- [ ] **T-32: Build Anti-Theft Control Center (`S08`)**
+- [x] **T-32: Build Anti-Theft Control Center (`S08`)**
   - **Target:** `src/main` (`com.camnam.app.ui.antitheft.*` — `S08` shared Charger/Siren/Diagnostics + `FlavorCapabilities`-gated SMS/Admin/SIM/Shizuku sections, EN/AR strings)
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S08)`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest` (confirming restricted cards omitted in `play`)
 
-- [ ] **T-33: Build Battery & Safe-Charging Alerts Screen (`S09`, `direct` only)**
+- [x] **T-33: Build Battery & Safe-Charging Alerts Screen (`S09`, `direct` only)**
   - **Target:** `src/direct` (`com.camnam.app.ui.antitheft.BatteryAlertsScreen` — `S09` with `5%–15%` slider & Zero-URL 2-SMS delivery copy, EN/AR strings)
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S09)`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest` (confirming `S09` route omitted in `play`)
