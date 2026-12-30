@@ -180,7 +180,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/UI_UX_SPEC.md §2.1, §3 (S03)`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && ./gradlew lintDirectDebug lintPlayDebug`
 
-- [ ] **T-28: Build Home / Stealth Record Dashboard (`S04`)**
+- [x] **T-28: Build Home / Stealth Record Dashboard (`S04`)**
   - **Target:** `src/main` (`com.camnam.app.ui.record.*` — `S04`, EN/AR strings)
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S04), §5.1`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`

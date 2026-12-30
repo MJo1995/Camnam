@@ -181,6 +181,46 @@
     <string name="pin_finish_setup_cta">Finish Setup</string>
     <string name="pin_save_cta">Save PIN</string>
 
+    <!-- S04: Home / Stealth Record Dashboard (T-28) -->
+    <string name="record_status_recording">Recording</string>
+    <string name="record_status_checking">Checking device…</string>
+    <string name="record_cta_start">Start Stealth Recording</string>
+    <string name="record_cta_stop_encrypt">Stop &amp; Encrypt Recording</string>
+    <string name="record_cta_grant_camera">Grant Camera Permission</string>
+    <string name="record_cta_grant_mic">Grant Microphone Permission</string>
+    <string name="record_hidden_from_recents_note">Hidden from Recents while active</string>
+    <string name="record_torch_label">Recording Flashlight (Camera2)</string>
+    <string name="record_torch_unavailable_hint">Available only with Rear lens and flash hardware.</string>
+    <string name="record_config_title">Quick Capture Configuration</string>
+    <string name="record_config_locked_caption">Stop recording to change settings</string>
+    <string name="record_lens_label">Camera Lens</string>
+    <string name="record_lens_rear">Rear</string>
+    <string name="record_lens_front">Front</string>
+    <string name="record_resolution_label">Resolution</string>
+    <string name="record_resolution_unsupported">%1$s (Unsupported)</string>
+    <string name="record_audio_label">Record Audio</string>
+    <string name="record_audio_mode_with_mic">Uses camera + microphone service mode</string>
+    <string name="record_audio_mode_camera_only">Uses camera-only service mode</string>
+    <string name="record_segment_label">Segment Duration</string>
+    <string name="record_segment_helper">Splits recordings into encrypted MP4 chunks to protect video headers.</string>
+    <string name="record_segment_option_minutes">%1$s min</string>
+    <string name="record_telemetry_storage_label">Free Storage</string>
+    <string name="record_telemetry_storage_min_hint">Requires 250 MB min</string>
+    <string name="record_telemetry_battery_label">Battery Level</string>
+    <string name="record_telemetry_battery_cutoff_hint" formatted="false">Auto-saves at 3%</string>
+    <string name="record_blocked_low_storage">Free storage is below 250 MB. Free up space before recording.</string>
+    <string name="record_blocked_low_battery" formatted="false">Battery is at or below 3%. Charge your device before recording.</string>
+    <string name="record_blocked_storage_and_battery" formatted="false">Free storage is below 250 MB and battery is at or below 3%.</string>
+    <string name="record_blocked_higher_priority">Paused while higher-priority safety mode is active.</string>
+    <string name="record_notice_fgs_blocked_direct">Lock-screen recording start was blocked by Android. Allow Display Over Other Apps in Readiness Shield.</string>
+    <string name="record_notice_fgs_blocked_play">Background recording start was restricted by Android. Open CamNam and tap Start to begin recording.</string>
+    <string name="record_power4x_title">4x Power Button Shortcut</string>
+    <string name="record_power4x_body">Current lock-screen trigger action: %1$s</string>
+    <string name="record_power4x_mode_record">Stealth Record</string>
+    <string name="record_power4x_mode_sos">Emergency SOS</string>
+    <string name="record_power4x_mode_off">Off</string>
+    <string name="record_power4x_conflict_guide">OS Conflict Guide</string>
+
     <!-- Shared Bilingual Plurals (2 EN forms / 6 AR CLDR forms) -->
     <plurals name="banner_state_sos_active">
         <item quantity="one">SOS ACTIVE • %1$d contact</item>

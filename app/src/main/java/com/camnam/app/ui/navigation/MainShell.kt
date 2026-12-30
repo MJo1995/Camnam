@@ -95,6 +95,8 @@ import com.camnam.app.ui.onboarding.OnboardingLicenseViewModel
 import com.camnam.app.ui.onboarding.OnboardingScreen
 import com.camnam.app.ui.onboarding.VaultPinSetupScreen
 import com.camnam.app.ui.onboarding.VaultPinSetupViewModel
+import com.camnam.app.ui.record.RecordDashboardScreen
+import com.camnam.app.ui.record.RecordDashboardViewModel
 import com.camnam.app.ui.theme.CamNamColors
 import com.camnam.app.ui.theme.CamNamShapes
 import com.camnam.app.ui.theme.CamNamSpacing
@@ -244,6 +246,13 @@ fun MainShell(
     }
     SecureFlagEffect(enabled = isSecureRoute)
 
+    val showHealthNoticeBanner = remember(currentDestination, startGate.startRoute) {
+        if (currentDestination == null) {
+            startGate.startRoute != CamNamRoute.RecordDashboard
+        } else {
+            !currentDestination.hasRoute<CamNamRoute.RecordDashboard>()
+        }
+    }
     val isRemoteWipeActive = uiState.banners.safetyBanner is ActiveSafetyBanner.RemoteWipe
     val showShellChrome = !isInitialOnboardingRoute
     val showTopChrome = showShellChrome && isTopLevelTab
@@ -251,7 +260,7 @@ fun MainShell(
         uiState.banners.showSimulationBanner ||
             uiState.banners.safetyBanner != null ||
             uiState.banners.timerBanner != null ||
-            uiState.banners.healthNotice != null
+            (showHealthNoticeBanner && uiState.banners.healthNotice != null)
         )
 
     BoxWithConstraints(
@@ -266,6 +275,7 @@ fun MainShell(
                 GlobalPinnedBanners(
                     banners = uiState.banners,
                     applyTopInset = true,
+                    showHealthNoticeBanner = showHealthNoticeBanner,
                     currentElapsedMsProvider = viewModel::currentElapsedMs,
                     onOpenSafeSimulation = actions.openSafeSimulation,
                     onOpenSafetyTimer = actions.openSafetyTimer,
@@ -408,9 +418,11 @@ fun MainShell(
                                 )
                             }
                             composable<CamNamRoute.RecordDashboard> {
-                                CamNamRoutePlaceholder(
-                                    titleResId = R.string.screen_title_record,
-                                    subtitleResId = R.string.shell_module_ready_subtitle,
+                                val recordVm: RecordDashboardViewModel = hiltViewModel()
+                                RecordDashboardScreen(
+                                    viewModel = recordVm,
+                                    onOpenReadinessShield = actions.openReadinessShield,
+                                    onOpenSettings = actions.openSettings,
                                 )
                             }
                             composable<CamNamRoute.Vault> {
@@ -664,6 +676,7 @@ private fun ReadinessShieldPill(
 private fun GlobalPinnedBanners(
     banners: GlobalBannersState,
     applyTopInset: Boolean,
+    showHealthNoticeBanner: Boolean,
     currentElapsedMsProvider: () -> Long,
     onOpenSafeSimulation: () -> Unit,
     onOpenSafetyTimer: () -> Unit,
@@ -1011,7 +1024,7 @@ private fun GlobalPinnedBanners(
 
         // 4. Localized Dismissible Health Notice Banner (§5.2)
         val healthNotice = banners.healthNotice
-        if (healthNotice != null) {
+        if (showHealthNoticeBanner && healthNotice != null) {
             val noticeText = when (healthNotice) {
                 HealthNoticeBanner.BatteryEmergency3Pct ->
                     stringResource(R.string.health_notice_battery_3pct)

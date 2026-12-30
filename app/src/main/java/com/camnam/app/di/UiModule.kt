@@ -4,6 +4,8 @@ import com.camnam.app.ui.components.AndroidBiometricCapabilityProvider
 import com.camnam.app.ui.components.BiometricCapabilityProvider
 import com.camnam.app.ui.navigation.AndroidReadinessSummaryProvider
 import com.camnam.app.ui.navigation.ReadinessSummaryProvider
+import com.camnam.app.ui.record.AndroidRecordEnvironmentProvider
+import com.camnam.app.ui.record.RecordEnvironmentProvider
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -25,4 +27,10 @@ abstract class UiModule {
     abstract fun bindBiometricCapabilityProvider(
         impl: AndroidBiometricCapabilityProvider,
     ): BiometricCapabilityProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindRecordEnvironmentProvider(
+        impl: AndroidRecordEnvironmentProvider,
+    ): RecordEnvironmentProvider
 }

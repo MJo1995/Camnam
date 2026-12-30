@@ -179,6 +179,46 @@
     <string name="pin_finish_setup_cta">إنهاء الإعداد</string>
     <string name="pin_save_cta">حفظ الرمز</string>
 
+    <!-- S04: Home / Stealth Record Dashboard (T-28) -->
+    <string name="record_status_recording">جاري التسجيل</string>
+    <string name="record_status_checking">جاري فحص الجهاز…</string>
+    <string name="record_cta_start">بدء التسجيل السري</string>
+    <string name="record_cta_stop_encrypt">إيقاف وتشفير التسجيل</string>
+    <string name="record_cta_grant_camera">منح صلاحية الكاميرا</string>
+    <string name="record_cta_grant_mic">منح صلاحية الميكروفون</string>
+    <string name="record_hidden_from_recents_note">مخفي من التطبيقات الأخيرة أثناء التشغيل</string>
+    <string name="record_torch_label">فلاش التسجيل (\u2066Camera2\u2069)</string>
+    <string name="record_torch_unavailable_hint">متاح فقط مع العدسة الخلفية وتوفر الفلاش.</string>
+    <string name="record_config_title">إعدادات الالتقاط السريع</string>
+    <string name="record_config_locked_caption">أوقف التسجيل لتغيير الإعدادات</string>
+    <string name="record_lens_label">عدسة الكاميرا</string>
+    <string name="record_lens_rear">الخلفية</string>
+    <string name="record_lens_front">الأمامية</string>
+    <string name="record_resolution_label">الدقة</string>
+    <string name="record_resolution_unsupported">\u2066%1$s\u2069 (غير مدعوم)</string>
+    <string name="record_audio_label">تسجيل الصوت</string>
+    <string name="record_audio_mode_with_mic">يستخدم وضع خدمة الكاميرا + الميكروفون</string>
+    <string name="record_audio_mode_camera_only">يستخدم وضع خدمة الكاميرا فقط</string>
+    <string name="record_segment_label">مدة المقطع</string>
+    <string name="record_segment_helper">يقسّم التسجيلات إلى مقاطع \u2066MP4\u2069 مشفّرة لحماية ترويسة الفيديو.</string>
+    <string name="record_segment_option_minutes">\u2066%1$s\u2069 د</string>
+    <string name="record_telemetry_storage_label">المساحة المتاحة</string>
+    <string name="record_telemetry_storage_min_hint">الحد الأدنى \u2066250 MB\u2069</string>
+    <string name="record_telemetry_battery_label">مستوى البطارية</string>
+    <string name="record_telemetry_battery_cutoff_hint" formatted="false">حفظ تلقائي عند \u20663%\u2069</string>
+    <string name="record_blocked_low_storage">المساحة المتاحة أقل من \u2066250 MB\u2069. فرّغ مساحة قبل التسجيل.</string>
+    <string name="record_blocked_low_battery" formatted="false">البطارية عند \u20663%\u2069 أو أقل. اشحن الجهاز قبل التسجيل.</string>
+    <string name="record_blocked_storage_and_battery" formatted="false">المساحة أقل من \u2066250 MB\u2069 والبطارية عند \u20663%\u2069 أو أقل.</string>
+    <string name="record_blocked_higher_priority">متوقف مؤقتاً أثناء نشاط وضع أمان ذي أولوية أعلى.</string>
+    <string name="record_notice_fgs_blocked_direct">حظر أندرويد بدء التسجيل من شاشة القفل. فعّل العرض فوق التطبيقات الأخرى في درع الجاهزية.</string>
+    <string name="record_notice_fgs_blocked_play">قيّد أندرويد بدء التسجيل في الخلفية. افتح كام نام واضغط على بدء للتسجيل.</string>
+    <string name="record_power4x_title">اختصار \u20664x\u2069 لزر الطاقة</string>
+    <string name="record_power4x_body">إجراء شاشة القفل الحالي: %1$s</string>
+    <string name="record_power4x_mode_record">التسجيل السري</string>
+    <string name="record_power4x_mode_sos">طوارئ \u2066SOS\u2069</string>
+    <string name="record_power4x_mode_off">متوقف</string>
+    <string name="record_power4x_conflict_guide">دليل تعارض النظام</string>
+
     <!-- Shared Bilingual Plurals (6 Arabic CLDR forms) -->
     <plurals name="banner_state_sos_active">
         <item quantity="zero">الطوارئ نشطة • لا توجد جهات اتصال</item>
