@@ -215,12 +215,12 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S10)`, `docs/ARCHITECTURE.md §4.1, §4.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`
 
-- [ ] **T-35: Build Safe Simulation Mode & Event Log (`S11`)**
+- [x] **T-35: Build Safe Simulation Mode & Event Log (`S11`)**
   - **Target:** `src/main` (`com.camnam.app.ui.simulation.*` — `S11`, flavor-filtered trigger grid, simulated SMS bottom sheet picker, live `SimulationLogStore` feed, EN/AR strings)
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S11), §5.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`
 
-- [ ] **T-36: Build Settings & Neutral Presence (`S12`)**
+- [x] **T-36: Build Settings & Neutral Presence (`S12`)**
   - **Target:** `src/main` (`com.camnam.app.ui.settings.*` — `S12`, live bilingual switcher, neutral notification title/icon preview, `direct`-only 4x Power selector, Vault security, 0% Internet box, EN/AR strings)
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S12)`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`

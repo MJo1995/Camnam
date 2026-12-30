@@ -99,6 +99,10 @@ import com.camnam.app.ui.readiness.ReadinessShieldScreen
 import com.camnam.app.ui.readiness.ReadinessViewModel
 import com.camnam.app.ui.record.RecordDashboardScreen
 import com.camnam.app.ui.record.RecordDashboardViewModel
+import com.camnam.app.ui.simulation.SafeSimulationScreen
+import com.camnam.app.ui.simulation.SafeSimulationViewModel
+import com.camnam.app.ui.settings.SettingsScreen
+import com.camnam.app.ui.settings.SettingsViewModel
 import com.camnam.app.ui.timer.SafetyTimerScreen
 import com.camnam.app.ui.timer.SafetyTimerViewModel
 import com.camnam.app.ui.vault.VaultPlayerScreen
@@ -584,21 +588,49 @@ fun MainShell(
                                 )
                             }
                             composable<CamNamRoute.SafeSimulation> {
-                                CamNamRoutePlaceholder(
-                                    titleResId = R.string.screen_title_simulation,
-                                    subtitleResId = R.string.shell_module_ready_subtitle,
-                                    showTopBar = true,
-                                    showBackButton = true,
-                                    onBack = actions.navigateBack,
+                                val simulationVm: SafeSimulationViewModel = hiltViewModel()
+                                SafeSimulationScreen(
+                                    viewModel = simulationVm,
+                                    applyTopInset = !hasAnyTopBanner,
+                                    onBack = {
+                                        if (navController.currentBackStackEntry?.destination
+                                                ?.hasRoute<CamNamRoute.SafeSimulation>() == true
+                                        ) {
+                                            navController.popBackStack()
+                                        }
+                                    },
+                                    onOpenReadinessShield = actions.openReadinessShield,
+                                    onOpenSettings = actions.openSettings,
                                 )
                             }
                             composable<CamNamRoute.Settings> {
-                                CamNamRoutePlaceholder(
-                                    titleResId = R.string.screen_title_settings,
-                                    subtitleResId = R.string.shell_module_ready_subtitle,
-                                    showTopBar = true,
-                                    showBackButton = true,
-                                    onBack = actions.navigateBack,
+                                val settingsVm: SettingsViewModel = hiltViewModel()
+                                SettingsScreen(
+                                    viewModel = settingsVm,
+                                    applyTopInset = !hasAnyTopBanner,
+                                    onBack = {
+                                        if (navController.currentBackStackEntry?.destination
+                                                ?.hasRoute<CamNamRoute.Settings>() == true
+                                        ) {
+                                            navController.popBackStack()
+                                        }
+                                    },
+                                    onSelectLanguage = onSelectLanguage,
+                                    onOpenReadinessShield = actions.openReadinessShield,
+                                    onOpenChangeVaultPin = {
+                                        navController.navigate(
+                                            CamNamRoute.VaultPinSetup(isChangeFlow = true),
+                                        ) {
+                                            launchSingleTop = true
+                                        }
+                                    },
+                                    onOpenLicenseActivation = {
+                                        navController.navigate(
+                                            CamNamRoute.LicenseActivation(fromSettings = true),
+                                        ) {
+                                            launchSingleTop = true
+                                        }
+                                    },
                                 )
                             }
                             contributor.registerFlavorRoutes(
