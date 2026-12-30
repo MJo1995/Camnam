@@ -123,8 +123,8 @@ object OemReadinessRegistry {
         }
     }
 
-    fun resolveProfile(manufacturer: String = Build.MANUFACTURER): OemReadinessProfile =
-        when (resolveFamily(manufacturer)) {
+    fun profileForFamily(family: OemFamily): OemReadinessProfile =
+        when (family) {
             OemFamily.SAMSUNG -> samsungProfile()
             OemFamily.XIAOMI -> xiaomiProfile()
             OemFamily.ONEPLUS_OPPO -> onePlusOppoProfile()
@@ -132,6 +132,9 @@ object OemReadinessRegistry {
             OemFamily.MOTOROLA -> motorolaProfile()
             OemFamily.GOOGLE_AOSP -> googleAospProfile()
         }
+
+    fun resolveProfile(manufacturer: String = Build.MANUFACTURER): OemReadinessProfile =
+        profileForFamily(resolveFamily(manufacturer))
 
     /**
      * Picks the first resolvable OEM settings activity from [item.deepLinkCandidates],

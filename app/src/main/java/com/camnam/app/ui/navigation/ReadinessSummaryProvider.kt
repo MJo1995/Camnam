@@ -1,47 +1,38 @@
 package com.camnam.app.ui.navigation
 
-import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
-import androidx.core.content.ContextCompat
-import com.camnam.app.compat.CompatLayer
-import com.camnam.app.compat.NotificationCompatExt
+import com.camnam.app.data.ConfigPreferences
 import com.camnam.app.gateway.FlavorCapabilities
-import dagger.hilt.android.qualifiers.ApplicationContext
+import com.camnam.app.ui.readiness.ReadinessEnvironmentProvider
+import com.camnam.app.ui.readiness.ReadinessPolicy
 import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * Provides a lightweight traffic-light readiness badge level for the global Top App Bar pill.
- * Delegates all OS version checks to [CompatLayer] and [NotificationCompatExt].
+ * Provides a single-source traffic-light readiness badge level for the global Top App Bar pill.
+ * Delegates all OS evaluation to [ReadinessEnvironmentProvider] + [ReadinessPolicy] with zero disk I/O.
  */
 fun interface ReadinessSummaryProvider {
     fun evaluateBaselineReadiness(): ReadinessBadgeLevel
+
+    fun evaluateReadiness(configPrefs: ConfigPreferences): ReadinessBadgeLevel =
+        evaluateBaselineReadiness()
 }
 
 @Singleton
 class AndroidReadinessSummaryProvider @Inject constructor(
-    @ApplicationContext private val context: Context,
+    private val environmentProvider: ReadinessEnvironmentProvider,
     private val capabilities: FlavorCapabilities,
 ) : ReadinessSummaryProvider {
 
-    override fun evaluateBaselineReadiness(): ReadinessBadgeLevel {
-        val hasCamera = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.CAMERA,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (!hasCamera) {
-            return ReadinessBadgeLevel.ERROR
-        }
+    override fun evaluateBaselineReadiness(): ReadinessBadgeLevel =
+        evaluateReadiness(ConfigPreferences())
 
-        val hasNotifications = NotificationCompatExt.hasPostNotificationsPermission(context)
-        val hasExactAlarm = CompatLayer.canScheduleExactAlarms(context)
-        val needsDirectOverlayWarning = capabilities.supportsTrampoline &&
-            !CompatLayer.canDrawOverlays(context)
-        return if (!hasNotifications || !hasExactAlarm || needsDirectOverlayWarning) {
-            ReadinessBadgeLevel.WARNING
-        } else {
-            ReadinessBadgeLevel.READY
-        }
+    override fun evaluateReadiness(configPrefs: ConfigPreferences): ReadinessBadgeLevel {
+        val snapshot = environmentProvider.captureSnapshot()
+        return ReadinessPolicy.evaluate(
+            snapshot = snapshot,
+            capabilities = capabilities,
+            config = configPrefs,
+        ).badgeLevel
     }
 }

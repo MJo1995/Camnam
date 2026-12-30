@@ -2,6 +2,7 @@ package com.camnam.app.compat
 
 import android.app.AlarmManager
 import android.app.KeyguardManager
+import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -42,6 +43,10 @@ object CompatLayer {
 
     fun currentSdkInt(): Int = Build.VERSION.SDK_INT
 
+    fun deviceManufacturer(): String = Build.MANUFACTURER.orEmpty()
+
+    fun androidVersionRelease(): String = Build.VERSION.RELEASE.orEmpty()
+
     fun apiTier(sdkInt: Int = Build.VERSION.SDK_INT): ApiTier = when {
         sdkInt >= SDK_ANDROID_14 -> ApiTier.API_34_36
         sdkInt >= SDK_ANDROID_12 -> ApiTier.API_31_33
@@ -49,6 +54,9 @@ object CompatLayer {
     }
 
     fun supportsGetCurrentLocation(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
+        sdkInt >= SDK_ANDROID_11
+
+    fun requiresTwoStepBackgroundLocation(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
         sdkInt >= SDK_ANDROID_11
 
     fun supportsFusedLocationProvider(sdkInt: Int = Build.VERSION.SDK_INT): Boolean =
@@ -92,6 +100,15 @@ object CompatLayer {
 
     fun canDrawOverlays(context: Context): Boolean =
         runCatching { Settings.canDrawOverlays(context) }.getOrDefault(false)
+
+    fun isDeviceSecure(context: Context): Boolean = runCatching {
+        context.getSystemService(KeyguardManager::class.java)?.isDeviceSecure == true
+    }.getOrDefault(false)
+
+    fun isNotificationPolicyAccessGranted(context: Context): Boolean = runCatching {
+        context.getSystemService(NotificationManager::class.java)
+            ?.isNotificationPolicyAccessGranted == true
+    }.getOrDefault(false)
 
     fun isDeviceLockedOrScreenOff(context: Context): Boolean {
         val keyguardLocked = runCatching {
@@ -165,6 +182,27 @@ object CompatLayer {
 
     fun createBatteryOptimizationSettingsIntent(): Intent =
         Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    fun createSecuritySettingsIntent(): Intent =
+        Intent(Settings.ACTION_SECURITY_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    fun createNotificationPolicySettingsIntent(): Intent =
+        Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    fun createOverlaySettingsIntent(packageName: String): Intent =
+        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION).apply {
+            data = Uri.fromParts("package", packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+
+    fun createGesturesSettingsIntent(): Intent =
+        Intent(Settings.ACTION_SETTINGS).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
 

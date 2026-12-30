@@ -22,6 +22,9 @@ class CompatLayerAndOemRegistryTest {
     fun `versioned capability flags align with API 29-36 matrix`() {
         assertFalse(CompatLayer.supportsGetCurrentLocation(29))
         assertTrue(CompatLayer.supportsGetCurrentLocation(30))
+        assertFalse(CompatLayer.requiresTwoStepBackgroundLocation(29))
+        assertTrue(CompatLayer.requiresTwoStepBackgroundLocation(30))
+        assertTrue(CompatLayer.requiresTwoStepBackgroundLocation(36))
 
         assertFalse(CompatLayer.supportsFusedLocationProvider(30))
         assertTrue(CompatLayer.supportsFusedLocationProvider(31))
@@ -114,6 +117,12 @@ class CompatLayerAndOemRegistryTest {
         val playXiaomi = xiaomi.itemsForFlavor(supportsPowerTrigger = false, supportsTrampoline = false)
         assertEquals(3, playXiaomi.size)
         assertTrue(playXiaomi.none { it.directPowerTriggerOnly || it.directOverlayOnly })
+
+        for (family in OemFamily.entries) {
+            val profile = OemReadinessRegistry.profileForFamily(family)
+            assertEquals(family, profile.family)
+            assertTrue(profile.items.isNotEmpty())
+        }
     }
 
     @Test

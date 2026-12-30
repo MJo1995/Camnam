@@ -95,6 +95,8 @@ import com.camnam.app.ui.onboarding.OnboardingLicenseViewModel
 import com.camnam.app.ui.onboarding.OnboardingScreen
 import com.camnam.app.ui.onboarding.VaultPinSetupScreen
 import com.camnam.app.ui.onboarding.VaultPinSetupViewModel
+import com.camnam.app.ui.readiness.ReadinessShieldScreen
+import com.camnam.app.ui.readiness.ReadinessViewModel
 import com.camnam.app.ui.record.RecordDashboardScreen
 import com.camnam.app.ui.record.RecordDashboardViewModel
 import com.camnam.app.ui.timer.SafetyTimerScreen
@@ -566,12 +568,19 @@ fun MainShell(
                                 )
                             }
                             composable<CamNamRoute.ReadinessShield> {
-                                CamNamRoutePlaceholder(
-                                    titleResId = R.string.screen_title_readiness,
-                                    subtitleResId = R.string.shell_module_ready_subtitle,
-                                    showTopBar = true,
-                                    showBackButton = true,
-                                    onBack = actions.navigateBack,
+                                val readinessVm: ReadinessViewModel = hiltViewModel()
+                                ReadinessShieldScreen(
+                                    viewModel = readinessVm,
+                                    applyTopInset = !hasAnyTopBanner,
+                                    onBack = {
+                                        if (navController.currentBackStackEntry?.destination
+                                                ?.hasRoute<CamNamRoute.ReadinessShield>() == true
+                                        ) {
+                                            navController.popBackStack()
+                                        }
+                                    },
+                                    onOpenSafeSimulation = actions.openSafeSimulation,
+                                    onReadinessChanged = viewModel::refreshReadiness,
                                 )
                             }
                             composable<CamNamRoute.SafeSimulation> {

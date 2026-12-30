@@ -484,4 +484,140 @@
         <item quantity="many">تم اعتماد ⁦%1$d⁩ شريحة نشطة</item>
         <item quantity="other">تم اعتماد ⁦%1$d⁩ شريحة نشطة</item>
     </plurals>
+
+    <!-- S10: Readiness Shield Dashboard (T-34) -->
+    <string name="readiness_action_recheck">إعادة الفحص</string>
+    <string name="readiness_rechecked_snackbar">تم تحديث فحوصات الجاهزية.</string>
+    <string name="readiness_progress_fraction">⁦%1$d / %2$d⁩ جاهز</string>
+    <string name="readiness_action_fix">إصلاح</string>
+    <string name="readiness_action_open">فتح</string>
+    <string name="readiness_status_ready_cd">جاهز</string>
+    <string name="readiness_status_warning_cd">تحذير</string>
+    <string name="readiness_status_blocker_cd">عائق حرج</string>
+    <string name="readiness_settings_open_failed">تعذّر فتح إعدادات الجهاز.</string>
+    <string name="readiness_dialog_cancel">إلغاء</string>
+    <string name="readiness_dialog_continue">متابعة</string>
+    <string name="readiness_dialog_open_app_info">فتح معلومات التطبيق</string>
+
+    <string name="readiness_group_runtime_title">صلاحيات التشغيل</string>
+    <string name="readiness_check_camera_title">الكاميرا</string>
+    <string name="readiness_check_camera_subtitle">مطلوبة لتسجيل الفيديو الصامت في الخلفية.</string>
+    <string name="readiness_check_mic_title">الميكروفون</string>
+    <string name="readiness_check_mic_subtitle_required">مطلوب طالما أن تسجيل الصوت مفعّل.</string>
+    <string name="readiness_check_mic_subtitle_optional">اختياري طالما أن تسجيل الصوت متوقف.</string>
+    <string name="readiness_check_notifications_title">الإشعارات</string>
+    <string name="readiness_check_notifications_subtitle">مطلوبة لعرض حالة الخدمة الأمامية وتنبيهات الأمان.</string>
+    <string name="readiness_check_location_title">الموقع الجغرافي (طوال الوقت)</string>
+    <string name="readiness_check_location_subtitle_fg">الخطوة ⁦1⁩ من ⁦2⁩: امنح صلاحية الموقع الدقيق أثناء الاستخدام أولاً.</string>
+    <string name="readiness_check_location_subtitle_bg">الخطوة ⁦2⁩ من ⁦2⁩: اسمح بالموقع طوال الوقت لتتبع الطوارئ ومكافحة السرقة والشاشة مغلقة.</string>
+    <string name="readiness_check_location_subtitle_ready">تم منح الموقع الدقيق وفي الخلفية لتتبع ⁦GPS⁩ دون إنترنت.</string>
+    <string name="readiness_check_sms_title">إرسال واستقبال رسائل ⁦SMS⁩</string>
+    <string name="readiness_check_sms_subtitle">مطلوبة لتنبيهات الطوارئ دون إنترنت وأوامر مكافحة السرقة عبر ⁦SMS⁩.</string>
+    <string name="readiness_check_phone_title">المكالمات وحالة شريحة ⁦SIM⁩</string>
+    <string name="readiness_check_phone_subtitle">تفعّل الاتصال التلقائي للطوارئ ومعاودة الاتصال وحماية تبديل الشريحة.</string>
+
+    <string name="readiness_bg_location_dialog_title">السماح بالموقع في الخلفية</string>
+    <string name="readiness_bg_location_dialog_body">تم منح الموقع أثناء الاستخدام. في الشاشة التالية، اختر «السماح طوال الوقت» حتى يتمكن ⁦CamNam⁩ من جلب موقع ⁦GPS⁩ دون إنترنت أثناء الطوارئ أو تتبع السرقة والشاشة مغلقة.</string>
+    <string name="readiness_perm_blocked_dialog_title">تتطلب الصلاحية فتح معلومات التطبيق</string>
+    <string name="readiness_perm_blocked_dialog_body">منع نظام أندرويد نافذة طلب الصلاحية. افتح معلومات التطبيق &gt; الأذونات لتفعيلها يدوياً.</string>
+    <string name="readiness_perm_blocked_sms_restricted_body">يقفل أندرويد ⁦15–16⁩ صلاحيات ⁦SMS⁩ للتطبيقات المثبتة خارج المتجر حتى يتم فتحها. افتح معلومات التطبيق، اضغط قائمة النقاط الثلاث، اختر «السماح بالإعدادات المقيدة»، ثم امنح صلاحية ⁦SMS⁩ من الأذونات.</string>
+    <string name="readiness_perm_blocked_location_precise_body">تم منح الموقع التقريبي فقط، بينما يلزم الموقع الدقيق للحصول على إحداثيات ⁦GPS⁩ دقيقة دون إنترنت. افتح معلومات التطبيق &gt; الأذونات &gt; الموقع وفعّل «استخدام الموقع الدقيق».</string>
+
+    <string name="readiness_group_special_title">الأمان والوصول الخاص للنظام</string>
+    <string name="readiness_check_lock_screen_title">قفل شاشة آمن</string>
+    <string name="readiness_check_lock_screen_subtitle">يحمي جهازك والخزنة برمز ⁦PIN⁩ أو نقش أو بصمة.</string>
+    <string name="readiness_check_exact_alarms_title">المنبهات الدقيقة</string>
+    <string name="readiness_check_exact_alarms_subtitle">تضمن عمل مؤقت الأمان التلقائي في موعده الدقيق أثناء السكون.</string>
+    <string name="readiness_check_dnd_title">تجاوز وضع عدم الإزعاج</string>
+    <string name="readiness_check_dnd_subtitle">يسمح لصفارات الطوارئ وإنذار الشاحن بالرنين رغم الوضع الصامت أو عدم الإزعاج.</string>
+    <string name="readiness_check_device_admin_title">مسؤول الجهاز</string>
+    <string name="readiness_check_device_admin_subtitle">يفعّل القفل عن بُعد والتقاط صورة المتطفل بعد ⁦3⁩ محاولات فاشلة ومنع الإزالة.</string>
+    <string name="readiness_check_overlay_title">العرض فوق التطبيقات الأخرى</string>
+    <string name="readiness_check_overlay_subtitle">مطلوب لتشغيل أداة تشغيل ⁦4x Power⁩ على شاشة القفل في أندرويد ⁦14–16⁩.</string>
+    <string name="readiness_check_fsi_title">تنبيهات ملء الشاشة</string>
+    <string name="readiness_check_fsi_subtitle">مطلوبة في أندرويد ⁦14+⁩ لعرض شاشات الإنذار العاجلة فوق شاشة القفل.</string>
+
+    <string name="readiness_restricted_guide_title">دليل فتح الإعدادات المقيدة</string>
+    <string name="readiness_restricted_guide_subtitle_api33">في أندرويد ⁦13+⁩ تُقفل صلاحية مسؤول الجهاز للتطبيقات المثبتة خارج المتجر حتى تُفعّل من معلومات التطبيق.</string>
+    <string name="readiness_restricted_guide_subtitle_api35">في أندرويد ⁦15–16⁩ تُقفل صلاحيتا مسؤول الجهاز و⁦SMS⁩ للتطبيقات المثبتة خارج المتجر حتى تُفعّلا من معلومات التطبيق.</string>
+    <string name="readiness_restricted_guide_step1">⁦1.⁩ اضغط على «فتح معلومات التطبيق» أدناه.</string>
+    <string name="readiness_restricted_guide_step2">⁦2.⁩ اضغط قائمة النقاط الثلاث في أعلى شاشة معلومات التطبيق.</string>
+    <string name="readiness_restricted_guide_step3">⁦3.⁩ اختر «السماح بالإعدادات المقيدة» وأكّد بقفل الشاشة.</string>
+    <string name="readiness_restricted_guide_expand_cd">توسيع الدليل</string>
+    <string name="readiness_restricted_guide_collapse_cd">طي الدليل</string>
+
+    <string name="readiness_group_power_title">دليل تعارض ضغطات زر الطاقة ⁦4x⁩</string>
+    <string name="readiness_power_bullet_disable_gestures">عطّل الضغط المزدوج على زر الطاقة لفتح الكاميرا أو المحفظة أو التطبيقات حتى لا تعترض اختصارات النظام الضغطات السريعة.</string>
+    <string name="readiness_power_bullet_timing">يستجيب ⁦CamNam⁩ لـ ⁦4⁩ ضغطات سريعة خلال ⁦5⁩ ثوانٍ — حافظ على فاصل زمني حتى لا تفعّل طوارئ أندرويد المدمجة (⁦5⁩ ضغطات).</string>
+    <string name="readiness_power_confirm_checkbox">عطّلت الإيماءات المتعارضة</string>
+    <string name="readiness_power_open_gestures">فتح إعدادات الإيماءات</string>
+    <string name="readiness_power_test_simulation">اختبار في المحاكاة الآمنة</string>
+
+    <string name="readiness_group_oem_title">دليل الاستمرارية في الخلفية حسب الشركة المصنّعة</string>
+    <string name="readiness_group_oem_subtitle">تم التحديد تلقائياً لجهازك. يمكنك تبديل التبويب إذا كان جهازك يستخدم واجهة مختلفة.</string>
+    <string name="readiness_oem_chip_samsung">سامسونج</string>
+    <string name="readiness_oem_chip_xiaomi">شاومي</string>
+    <string name="readiness_oem_chip_oneplus_oppo">ون بلس / أوبو</string>
+    <string name="readiness_oem_chip_realme">ريلمي</string>
+    <string name="readiness_oem_chip_motorola">موتورولا</string>
+    <string name="readiness_oem_chip_pixel">بيكسل</string>
+
+    <string name="readiness_oem_samsung_battery_title">ضبط البطارية على «غير مقيد»</string>
+    <string name="readiness_oem_samsung_battery_desc">معلومات التطبيق &gt; البطارية &gt; غير مقيد.</string>
+    <string name="readiness_oem_samsung_never_sleep_title">إضافة إلى التطبيقات التي لا تدخل السكون أبداً</string>
+    <string name="readiness_oem_samsung_never_sleep_desc">البطارية &gt; حدود استخدام الخلفية &gt; تطبيقات لا تدخل السكون تلقائياً أبداً &gt; أضف ⁦CamNam⁩.</string>
+    <string name="readiness_oem_samsung_side_button_title">تعطيل الضغط المزدوج للزر الجانبي</string>
+    <string name="readiness_oem_samsung_side_button_desc">الميزات المتقدمة &gt; الزر الجانبي &gt; عطّل الضغط المزدوج (تعارض الكاميرا/المحفظة).</string>
+    <string name="readiness_oem_samsung_recents_title">تثبيت التطبيق في التطبيقات الحديثة</string>
+    <string name="readiness_oem_samsung_recents_desc">افتح التطبيقات الحديثة &gt; اضغط أيقونة ⁦CamNam⁩ &gt; إبقاء مفتوحاً. يبقى ⁦CamNam⁩ ظاهراً في التطبيقات الحديثة أثناء الاستعداد خصيصاً لتتمكن من تثبيته.</string>
+
+    <string name="readiness_oem_xiaomi_autostart_title">تفعيل التشغيل التلقائي</string>
+    <string name="readiness_oem_xiaomi_autostart_desc">معلومات التطبيق &gt; التشغيل التلقائي &gt; فعّله لضمان استمرار الحماية بعد إعادة التشغيل.</string>
+    <string name="readiness_oem_xiaomi_battery_title">ضبط موفر البطارية على «بلا قيود»</string>
+    <string name="readiness_oem_xiaomi_battery_desc">معلومات التطبيق &gt; موفر البطارية &gt; بلا قيود.</string>
+    <string name="readiness_oem_xiaomi_popups_title">السماح بالنوافذ المنبثقة في الخلفية</string>
+    <string name="readiness_oem_xiaomi_popups_desc">معلومات التطبيق &gt; أذونات أخرى &gt; عرض النوافذ المنبثقة أثناء التشغيل في الخلفية.</string>
+    <string name="readiness_oem_xiaomi_power_title">تعطيل اختصار الضغط المزدوج لزر الطاقة</string>
+    <string name="readiness_oem_xiaomi_power_desc">الإعدادات الإضافية &gt; اختصارات الإيماءات &gt; عطّل الضغط المزدوج على زر الطاقة.</string>
+    <string name="readiness_oem_xiaomi_recents_title">قفل ⁦CamNam⁩ في التطبيقات الحديثة</string>
+    <string name="readiness_oem_xiaomi_recents_desc">افتح التطبيقات الحديثة &gt; اضغط مطولاً على بطاقة ⁦CamNam⁩ &gt; اختر قفل. يبقى ⁦CamNam⁩ ظاهراً في التطبيقات الحديثة أثناء الاستعداد خصيصاً لتتمكن من تثبيته.</string>
+
+    <string name="readiness_oem_oplus_bg_title">السماح بالنشاط في الخلفية</string>
+    <string name="readiness_oem_oplus_bg_desc">معلومات التطبيق &gt; استخدام البطارية &gt; السماح بالنشاط في الخلفية.</string>
+    <string name="readiness_oem_oplus_autolaunch_title">السماح بالتشغيل التلقائي</string>
+    <string name="readiness_oem_oplus_autolaunch_desc">معلومات التطبيق &gt; استخدام البطارية &gt; السماح بالتشغيل التلقائي.</string>
+    <string name="readiness_oem_oplus_pause_unused_title">تعطيل إيقاف نشاط التطبيق عند عدم الاستخدام</string>
+    <string name="readiness_oem_oplus_pause_unused_desc">معلومات التطبيق &gt; أوقف خيار «إيقاف نشاط التطبيق مؤقتاً إذا لم يُستخدم».</string>
+    <string name="readiness_oem_oplus_power_title">تعطيل اختصار الضغط المزدوج لزر الطاقة</string>
+    <string name="readiness_oem_oplus_power_desc">إعدادات النظام &gt; زر الطاقة &gt; عطّل النقر المزدوج للكاميرا أو المحفظة.</string>
+    <string name="readiness_oem_oplus_recents_title">قفل ⁦CamNam⁩ في التطبيقات الحديثة</string>
+    <string name="readiness_oem_oplus_recents_desc">افتح التطبيقات الحديثة &gt; قائمة النقاط الثلاث على ⁦CamNam⁩ &gt; قفل. يبقى ⁦CamNam⁩ ظاهراً في التطبيقات الحديثة أثناء الاستعداد خصيصاً لتتمكن من تثبيته.</string>
+
+    <string name="readiness_oem_realme_bg_autolaunch_title">السماح بالنشاط في الخلفية والتشغيل التلقائي</string>
+    <string name="readiness_oem_realme_bg_autolaunch_desc">إدارة التطبيقات &gt; استخدام البطارية &gt; السماح بالنشاط في المقدمة والخلفية والسماح بالتشغيل التلقائي.</string>
+    <string name="readiness_oem_realme_pause_unused_title">تعطيل إيقاف نشاط التطبيق عند عدم الاستخدام</string>
+    <string name="readiness_oem_realme_pause_unused_desc">معلومات التطبيق &gt; أوقف خيار «إيقاف نشاط التطبيق مؤقتاً إذا لم يُستخدم».</string>
+    <string name="readiness_oem_realme_power_title">تعطيل اختصار الضغط المزدوج لزر الطاقة</string>
+    <string name="readiness_oem_realme_power_desc">إعدادات النظام &gt; زر الطاقة &gt; عطّل اختصار الضغط المزدوج.</string>
+    <string name="readiness_oem_realme_recents_title">قفل ⁦CamNam⁩ في التطبيقات الحديثة</string>
+    <string name="readiness_oem_realme_recents_desc">افتح التطبيقات الحديثة &gt; قائمة بطاقة ⁦CamNam⁩ &gt; قفل. يبقى ⁦CamNam⁩ ظاهراً في التطبيقات الحديثة أثناء الاستعداد خصيصاً لتتمكن من تثبيته.</string>
+
+    <string name="readiness_oem_motorola_battery_title">ضبط بطارية التطبيق على «غير مقيد»</string>
+    <string name="readiness_oem_motorola_battery_desc">معلومات التطبيق &gt; استخدام البطارية &gt; غير مقيد.</string>
+    <string name="readiness_oem_motorola_power_title">تعطيل الضغط المزدوج لزر الطاقة</string>
+    <string name="readiness_oem_motorola_power_desc">الإعدادات &gt; الإيماءات &gt; عطّل الضغط المزدوج على زر الطاقة.</string>
+    <string name="readiness_oem_motorola_unused_title">تعطيل إدارة التطبيق عند عدم الاستخدام</string>
+    <string name="readiness_oem_motorola_unused_desc">معلومات التطبيق &gt; أوقف خيار «إدارة التطبيق في حال عدم استخدامه».</string>
+
+    <string name="readiness_oem_google_battery_title">السماح بالاستخدام غير المقيد في الخلفية</string>
+    <string name="readiness_oem_google_battery_desc">معلومات التطبيق &gt; استخدام البطارية &gt; السماح بالاستخدام في الخلفية &gt; غير مقيد.</string>
+    <string name="readiness_oem_google_pause_unused_title">تعطيل إيقاف نشاط التطبيق عند عدم الاستخدام</string>
+    <string name="readiness_oem_google_pause_unused_desc">معلومات التطبيق &gt; أوقف خيار «إيقاف نشاط التطبيق مؤقتاً إذا لم يُستخدم».</string>
+    <string name="readiness_oem_google_camera_title">تعطيل الفتح السريع للكاميرا</string>
+    <string name="readiness_oem_google_camera_desc">الإعدادات &gt; النظام &gt; الإيماءات &gt; عطّل الفتح السريع للكاميرا.</string>
+    <string name="readiness_oem_google_sos_timing_title">تأكيد فصل توقيت ⁦4⁩ ضغطات عن طوارئ ⁦5⁩ ضغطات</string>
+    <string name="readiness_oem_google_sos_timing_desc">الإعدادات &gt; الأمان والطوارئ: افصل بين ⁦4⁩ ضغطات سريعة لـ ⁦CamNam⁩ و⁦5⁩ ضغطات لطوارئ أندرويد.</string>
+
+    <string name="readiness_force_stop_title">تقييد «فرض الإيقاف» في أندرويد</string>
+    <string name="readiness_force_stop_body">الضغط يدوياً على «فرض الإيقاف» في معلومات التطبيق يوقف جميع مستقبلات الخلفية والمنبهات والمُشغّلات حتى تفتح ⁦CamNam⁩ يدوياً مرة أخرى.</string>
 </resources>

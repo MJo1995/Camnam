@@ -309,4 +309,78 @@ class MainShellViewModelTest {
             vm.uiState.first { it.banners.safetyBanner == null }.banners.safetyBanner,
         )
     }
+
+    @Test
+    fun `readinessLevel reacts to ConfigPreferences updates and refreshReadiness uses latestConfigPrefs`() =
+        runTest(testDispatcher) {
+            val configRepo = ConfigPreferencesRepo(
+                DataStoreFactory.create(
+                    serializer = EncryptedJsonSerializer(
+                        aeadProvider = { aead },
+                        associatedData = "TEST_SHELL_READINESS_CFG".encodeToByteArray(),
+                        kSerializer = ConfigPreferences.serializer(),
+                        defaultValue = ConfigPreferences(recAudioEnabled = true),
+                    ),
+                    scope = backgroundScope,
+                    produceFile = { File(tempFolder.root, "cfg_readiness.pb") },
+                ),
+            )
+            val securityRepo = SecurityPreferencesRepo(
+                DataStoreFactory.create(
+                    serializer = EncryptedJsonSerializer(
+                        aeadProvider = { aead },
+                        associatedData = "TEST_SHELL_READINESS_SEC".encodeToByteArray(),
+                        kSerializer = SecurityPreferences.serializer(),
+                        defaultValue = SecurityPreferences(),
+                    ),
+                    scope = backgroundScope,
+                    produceFile = { File(tempFolder.root, "sec_readiness.pb") },
+                ),
+            )
+            val coordinator = SafetyCoordinator(
+                scope = backgroundScope,
+                reducerDispatcher = testDispatcher,
+                effectDispatcher = testDispatcher,
+                configProvider = SafetyConfigProvider { SafetyCoordinatorConfig(isDirectFlavor = false) },
+                recentsVisibilityController = object : RecentsVisibilityController {
+                    override fun setExcludedFromRecents(excluded: Boolean) = Unit
+                },
+                effectExecutor = SafetyEffectExecutor { },
+            )
+            var lastEvaluatedConfig: ConfigPreferences? = null
+            val provider = object : ReadinessSummaryProvider {
+                override fun evaluateBaselineReadiness(): ReadinessBadgeLevel = ReadinessBadgeLevel.ERROR
+                override fun evaluateReadiness(configPrefs: ConfigPreferences): ReadinessBadgeLevel {
+                    lastEvaluatedConfig = configPrefs
+                    return if (configPrefs.recAudioEnabled) {
+                        ReadinessBadgeLevel.ERROR
+                    } else {
+                        ReadinessBadgeLevel.READY
+                    }
+                }
+            }
+
+            val vm = MainShellViewModel(
+                configPreferencesRepo = configRepo,
+                securityPreferencesRepo = securityRepo,
+                safetyCoordinator = coordinator,
+                capabilities = fakeCapabilities(isDirect = false),
+                flavorNavContributor = fakeContributor,
+                readinessSummaryProvider = provider,
+                elapsedClockMs = { 1_000L },
+            )
+
+            advanceUntilIdle()
+            assertEquals(ReadinessBadgeLevel.ERROR, vm.uiState.value.readinessLevel)
+
+            configRepo.update { it.copy(recAudioEnabled = false) }
+            val updatedState = vm.uiState.first { it.readinessLevel == ReadinessBadgeLevel.READY }
+            assertEquals(ReadinessBadgeLevel.READY, updatedState.readinessLevel)
+            assertEquals(false, lastEvaluatedConfig?.recAudioEnabled)
+
+            lastEvaluatedConfig = null
+            vm.refreshReadiness()
+            assertEquals(false, lastEvaluatedConfig?.recAudioEnabled)
+            assertEquals(ReadinessBadgeLevel.READY, vm.uiState.value.readinessLevel)
+        }
 }

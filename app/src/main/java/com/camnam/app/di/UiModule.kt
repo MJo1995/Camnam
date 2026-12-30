@@ -6,6 +6,8 @@ import com.camnam.app.ui.components.AndroidBiometricCapabilityProvider
 import com.camnam.app.ui.components.BiometricCapabilityProvider
 import com.camnam.app.ui.navigation.AndroidReadinessSummaryProvider
 import com.camnam.app.ui.navigation.ReadinessSummaryProvider
+import com.camnam.app.ui.readiness.AndroidReadinessEnvironmentProvider
+import com.camnam.app.ui.readiness.ReadinessEnvironmentProvider
 import com.camnam.app.ui.record.AndroidRecordEnvironmentProvider
 import com.camnam.app.ui.record.RecordEnvironmentProvider
 import com.camnam.app.ui.timer.AndroidSafetyTimerEnvironmentProvider
@@ -21,6 +23,12 @@ import javax.inject.Singleton
 @Module
 @InstallIn(SingletonComponent::class)
 abstract class UiModule {
+
+    @Binds
+    @Singleton
+    abstract fun bindReadinessEnvironmentProvider(
+        impl: AndroidReadinessEnvironmentProvider,
+    ): ReadinessEnvironmentProvider
 
     @Binds
     @Singleton
