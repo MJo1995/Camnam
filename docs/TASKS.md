@@ -190,7 +190,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S05), §5.1`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`
 
-- [ ] **T-30: Build Emergency SOS Dashboard, Countdown & Active Tracking Modals (`S06`, `direct` only)**
+- [x] **T-30: Build Emergency SOS Dashboard, Countdown & Active Tracking Modals (`S06`, `direct` only)**
   - **Target:** `src/direct` (`com.camnam.app.ui.sos.*` — `S06`, `SosCountdownScreen`, `SosActiveScreen`, custom `Intent.ACTION_PICK` `CommonDataKinds.Phone.CONTENT_TYPE` contact picker with zero `READ_CONTACTS`, EN/AR strings)
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S06), §5.1`, `docs/ARCHITECTURE.md §1.3`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play` (confirming `S06` routes omitted in `play` and zero `READ_CONTACTS`)

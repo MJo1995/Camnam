@@ -5,4 +5,108 @@
     <string name="screen_title_sos_countdown">العد التنازلي للطوارئ</string>
     <string name="screen_title_sos_active">الطوارئ نشطة</string>
     <string name="screen_title_battery_alerts">تنبيهات البطارية والشحن الآمن</string>
+
+    <!-- S06: Emergency SOS Dashboard (T-30) -->
+    <string name="sos_permission_missing_title">أذونات الطوارئ غير مكتملة</string>
+    <string name="sos_permission_missing_both">إذن الرسائل النصية وإذن الاتصال مطلوبان لإرسال تنبيهات الطوارئ الكاملة. يمكنك إصلاحهما من درع الجاهزية.</string>
+    <string name="sos_permission_missing_sms">إذن الرسائل النصية مطلوب لإرسال تنبيهات الطوارئ. يمكنك إصلاحه من درع الجاهزية.</string>
+    <string name="sos_permission_missing_call">إذن الاتصال الهاتفي مطلوب للاتصال التلقائي بجهة الاتصال الأساسية. يمكنك إصلاحه من درع الجاهزية.</string>
+    <string name="sos_open_readiness_cta">فتح درع الجاهزية</string>
+    <string name="sos_no_contacts_warning">أضف جهة اتصال طوارئ واحدة على الأقل لتفعيل \u2066SOS\u2069</string>
+    <string name="sos_trigger_cta">إطلاق طوارئ \u2066SOS\u2069</string>
+    <string name="sos_cooldown_label">فترة تهدئة: \u2066%1$ds\u2069</string>
+    <string name="sos_view_active_countdown_cta">العد التنازلي للطوارئ نشط — فتح</string>
+    <string name="sos_view_active_tracking_cta">الطوارئ نشطة — عرض الحالة</string>
+    <string name="sos_blocked_higher_priority">غير متاح أثناء نشاط وضع أمان ذي أولوية أعلى.</string>
+    <string name="sos_controls_locked_caption">أوقف الطوارئ النشطة قبل تعديل جهات الاتصال أو إعدادات السلوك.</string>
+
+    <string name="sos_contacts_title">جهات اتصال الطوارئ</string>
+    <string name="sos_contacts_count_badge">%1$d/%2$d</string>
+    <string name="sos_contacts_empty_hint">لم تتم إضافة جهات اتصال بعد. يتم الاتصال تلقائياً بجهة الاتصال رقم \u20661\u2069 عند تفعيل الاتصال التلقائي.</string>
+    <string name="sos_contact_primary_badge">أساسية — اتصال تلقائي</string>
+    <string name="sos_contact_unnamed">جهة اتصال طوارئ</string>
+    <string name="sos_contact_move_up_desc">نقل جهة الاتصال للأعلى</string>
+    <string name="sos_contact_move_down_desc">نقل جهة الاتصال للأسفل</string>
+    <string name="sos_contact_remove_desc">حذف جهة الاتصال</string>
+    <string name="sos_add_contact_cta">إضافة جهة اتصال طوارئ (\u2066%1$d/%2$d\u2069)</string>
+    <string name="sos_add_method_title">إضافة جهة اتصال طوارئ</string>
+    <string name="sos_add_method_pick">اختيار من جهات اتصال الهاتف</string>
+    <string name="sos_add_method_pick_hint">يستخدم منتقي النظام لمرة واحدة دون قراءة قائمة جهات اتصالك بالكامل.</string>
+    <string name="sos_add_method_manual">إدخال يدوي</string>
+    <string name="sos_add_method_manual_hint">اكتب الاسم ورقم الهاتف مباشرةً.</string>
+    <string name="sos_manual_dialog_title">إضافة جهة اتصال يدوياً</string>
+    <string name="sos_manual_name_label">اسم جهة الاتصال (اختياري)</string>
+    <string name="sos_manual_phone_label">رقم الهاتف</string>
+    <string name="sos_manual_phone_placeholder">+20 100 123 4567</string>
+    <string name="sos_error_phone_empty">أدخل رقم الهاتف.</string>
+    <string name="sos_error_phone_invalid">أدخل رقم هاتف صحيحاً (من \u20666\u2069 إلى \u206615\u2069 رقماً).</string>
+    <string name="sos_error_phone_duplicate">رقم الهاتف هذا مضاف بالفعل في قائمة الطوارئ.</string>
+    <string name="sos_error_max_contacts">تم الوصول إلى الحد الأقصى وهو \u20663\u2069 جهات اتصال.</string>
+    <string name="sos_feedback_contact_added">تمت إضافة جهة اتصال الطوارئ.</string>
+    <string name="sos_feedback_contact_removed">تم حذف جهة اتصال الطوارئ.</string>
+    <string name="sos_feedback_pick_failed">تعذّر قراءة رقم الهاتف من جهة الاتصال المحددة.</string>
+    <string name="sos_feedback_picker_unavailable">لا يتوفر تطبيق لاختيار جهات الاتصال على هذا الجهاز.</string>
+    <string name="sos_feedback_controls_locked">أوقف الطوارئ النشطة قبل تعديل جهات الاتصال أو الإعدادات.</string>
+    <string name="sos_feedback_storage_error">تعذّر حفظ تغييرات الطوارئ محلياً. يرجى المحاولة مجدداً.</string>
+
+    <string name="sos_behavior_title">سلوك الطوارئ</string>
+    <string name="sos_countdown_duration_label">مدة العد التنازلي</string>
+    <string name="sos_countdown_option_seconds">\u2066%1$ds\u2069</string>
+    <string name="sos_bypass_countdown_label">إطلاق فوري (تجاوز العد التنازلي)</string>
+    <string name="sos_bypass_countdown_hint">يتجاوز شاشة العد التنازلي ويبدأ الطوارئ فوراً.</string>
+    <string name="sos_autocall_label">اتصال تلقائي بجهة الاتصال الأساسية (#\u20661\u2069)</string>
+    <string name="sos_autocall_hint">يجري مكالمة صوتية مع جهة الاتصال الأولى عند تفعيل الطوارئ.</string>
+    <string name="sos_speakerphone_label">تفعيل مكبر الصوت</string>
+    <string name="sos_speakerphone_hint">يوجه مكالمة الطوارئ التلقائية إلى مكبر الصوت.</string>
+    <string name="sos_tracking_interval_label">فاصل رسائل التتبع</string>
+    <string name="sos_tracking_interval_option_min">\u2066%1$d\u2069 د</string>
+    <string name="sos_tracking_cap_caption">يتوقف التتبع المباشر تلقائياً بعد ساعتين</string>
+
+    <string name="sos_whatsapp_title">مشاركة يدوية عبر واتساب</string>
+    <string name="sos_whatsapp_badge">يتطلب إنترنت + ضغطة يدوية</string>
+    <string name="sos_whatsapp_body">يجهز رسالة باستخدام آخر موقع مخزن محلياً فقط. لا يملك التطبيق أي إذن إنترنت.</string>
+    <string name="sos_whatsapp_cta">تجهيز رسالة طوارئ واتساب</string>
+    <string name="sos_whatsapp_msg_header">طوارئ \u2066SOS\u2069: يرجى الاطمئنان عليّ أو الاتصال بي فوراً.</string>
+    <string name="sos_whatsapp_msg_coords">آخر موقع محفوظ: \u2066%1$s\u2069 (الدقة \u2066%2$dm\u2069)</string>
+    <string name="sos_whatsapp_msg_cell">آخر برج اتصال: \u2066%1$s\u2069</string>
+    <string name="sos_whatsapp_msg_unavailable">الموقع غير متاح حالياً.</string>
+    <string name="sos_whatsapp_chooser_title">مشاركة رسالة الطوارئ</string>
+    <string name="sos_whatsapp_unavailable_snackbar">لم يتم العثور على تطبيق مراسلة أو مشاركة متوافق على هذا الجهاز.</string>
+
+    <string name="sos_timer_card_title">مؤقت الأمان التلقائي</string>
+    <string name="sos_timer_card_inactive">غير نشط — اضغط لجدولة مؤقت اطمئنان</string>
+    <string name="sos_timer_card_armed">مُفعّل — يصعّد إلى الطوارئ إذا فات موعد الاطمئنان</string>
+    <string name="sos_timer_card_grace">فترة سماح — مطلوب تأكيد سلامتك الآن</string>
+
+    <!-- S06: Countdown Modal (T-30) -->
+    <string name="sos_countdown_subtitle">جارٍ إرسال رسائل \u2066SOS\u2069 دون إنترنت والاتصال بجهة الاتصال الأساسية</string>
+    <string name="sos_countdown_cancel_cta">إلغاء \u2066SOS\u2069</string>
+    <string name="sos_countdown_send_now_cta">إرسال فوراً</string>
+    <string name="sos_countdown_sim_note">المحاكاة الآمنة نشطة — لن تُرسل رسائل أو مكالمات حقيقية.</string>
+
+    <!-- S06: Active Tracking Modal (T-30) -->
+    <string name="sos_active_header">الطوارئ نشطة — مخفي من التطبيقات الأخيرة</string>
+    <string name="sos_active_sim_header">طوارئ محاكاة نشطة — دون رسائل أو مكالمات حقيقية</string>
+    <string name="sos_active_elapsed_label">الوقت المنقضي</string>
+    <string name="sos_active_contacts_label">جهات الاتصال التي تم إبلاغها</string>
+    <string name="sos_active_autocall_label">حالة الاتصال التلقائي</string>
+    <string name="sos_active_autocall_placed">تم الاتصال بالأساسية (#\u20661\u2069)</string>
+    <string name="sos_active_autocall_off">معطّل</string>
+    <string name="sos_active_location_label">آخر تحديث للموقع</string>
+    <string name="sos_active_location_waiting">بانتظار أول تحديد للموقع…</string>
+    <string name="sos_active_location_coords">الدقة \u2066%1$dm\u2069 • \u2066%2$s\u2069</string>
+    <string name="sos_active_location_cell_label">احتياطي برج الاتصال:</string>
+    <string name="sos_active_location_unavailable">لا يتوفر موقع \u2066GPS\u2069 أو برج اتصال بعد.</string>
+    <string name="sos_active_cap_remaining_label">المتبقي من حد التتبع (ساعتان)</string>
+    <string name="sos_active_safe_stop_cta">أنا بأمان — إيقاف \u2066SOS\u2069</string>
+    <string name="sos_active_safe_stop_caption">يوقف التتبع ويرسل رسالة اطمئنان واحدة لجهات الاتصال المبلّغة</string>
+
+    <plurals name="sos_active_notified_ratio">
+        <item quantity="zero">لا توجد جهات اتصال (\u2066%1$d/%2$d\u2069)</item>
+        <item quantity="one">جهة اتصال واحدة من \u2066%2$d\u2069</item>
+        <item quantity="two">جهتا اتصال من \u2066%2$d\u2069</item>
+        <item quantity="few">\u2066%1$d\u2069 من \u2066%2$d\u2069 جهات اتصال</item>
+        <item quantity="many">\u2066%1$d\u2069 من \u2066%2$d\u2069 جهة اتصال</item>
+        <item quantity="other">\u2066%1$d\u2069 من \u2066%2$d\u2069 جهة اتصال</item>
+    </plurals>
 </resources>

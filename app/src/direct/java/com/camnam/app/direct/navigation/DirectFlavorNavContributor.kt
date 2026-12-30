@@ -1,5 +1,6 @@
 package com.camnam.app.direct.navigation
 
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.NavGraphBuilder
@@ -9,6 +10,10 @@ import com.camnam.app.R
 import com.camnam.app.ui.navigation.CamNamRoutePlaceholder
 import com.camnam.app.ui.navigation.FlavorNavContributor
 import com.camnam.app.ui.navigation.MainShellNavActions
+import com.camnam.app.ui.sos.SosActiveScreen
+import com.camnam.app.ui.sos.SosCountdownScreen
+import com.camnam.app.ui.sos.SosDashboardScreen
+import com.camnam.app.ui.sos.SosViewModel
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -32,28 +37,31 @@ class DirectFlavorNavContributor @Inject constructor() : FlavorNavContributor {
         actions: MainShellNavActions,
     ) {
         builder.composable<SosDashboardRoute> {
-            CamNamRoutePlaceholder(
-                titleResId = R.string.screen_title_sos,
-                subtitleResId = R.string.shell_module_ready_subtitle,
-                showTopBar = false,
+            val sosVm: SosViewModel = hiltViewModel()
+            SosDashboardScreen(
+                viewModel = sosVm,
+                onOpenReadinessShield = actions.openReadinessShield,
+                onOpenSafetyTimer = actions.openSafetyTimer,
+                onOpenSosCountdown = { navigateToSosCountdown(navController) },
+                onOpenSosActive = { navigateToSosActive(navController) },
             )
         }
         builder.composable<SosCountdownRoute> {
-            CamNamRoutePlaceholder(
-                titleResId = R.string.screen_title_sos_countdown,
-                subtitleResId = R.string.shell_module_ready_subtitle,
-                showTopBar = true,
-                showBackButton = true,
-                onBack = actions.navigateBack,
+            val sosVm: SosViewModel = hiltViewModel()
+            SosCountdownScreen(
+                viewModel = sosVm,
+                applyTopInset = !actions.hasAnyTopBanner(),
+                onNavigateAway = { popIfCurrent<SosCountdownRoute>(navController) },
+                onDismiss = { popIfCurrent<SosCountdownRoute>(navController) },
             )
         }
         builder.composable<SosActiveRoute> {
-            CamNamRoutePlaceholder(
-                titleResId = R.string.screen_title_sos_active,
-                subtitleResId = R.string.shell_module_ready_subtitle,
-                showTopBar = true,
-                showBackButton = true,
-                onBack = actions.navigateBack,
+            val sosVm: SosViewModel = hiltViewModel()
+            SosActiveScreen(
+                viewModel = sosVm,
+                applyTopInset = !actions.hasAnyTopBanner(),
+                onNavigateAway = { popIfCurrent<SosActiveRoute>(navController) },
+                onDismiss = { popIfCurrent<SosActiveRoute>(navController) },
             )
         }
         builder.composable<BatteryAlertsRoute> {
@@ -86,6 +94,9 @@ class DirectFlavorNavContributor @Inject constructor() : FlavorNavContributor {
     }
 
     override fun navigateToSosCountdown(navController: NavHostController): Boolean {
+        if (navController.currentBackStackEntry?.destination?.hasRoute<SosCountdownRoute>() == true) {
+            return true
+        }
         navController.navigate(SosCountdownRoute) {
             launchSingleTop = true
         }
@@ -93,7 +104,14 @@ class DirectFlavorNavContributor @Inject constructor() : FlavorNavContributor {
     }
 
     override fun navigateToSosActive(navController: NavHostController): Boolean {
+        val currentDest = navController.currentBackStackEntry?.destination
+        if (currentDest?.hasRoute<SosActiveRoute>() == true) {
+            return true
+        }
         navController.navigate(SosActiveRoute) {
+            if (currentDest?.hasRoute<SosCountdownRoute>() == true) {
+                popUpTo<SosCountdownRoute> { inclusive = true }
+            }
             launchSingleTop = true
         }
         return true
@@ -101,4 +119,16 @@ class DirectFlavorNavContributor @Inject constructor() : FlavorNavContributor {
 
     override fun isThirdTabDestination(destination: NavDestination?): Boolean =
         destination?.hasRoute<SosDashboardRoute>() == true
+
+    override fun isSosCountdownDestination(destination: NavDestination?): Boolean =
+        destination?.hasRoute<SosCountdownRoute>() == true
+
+    override fun isSosActiveDestination(destination: NavDestination?): Boolean =
+        destination?.hasRoute<SosActiveRoute>() == true
+
+    private inline fun <reified T : Any> popIfCurrent(navController: NavHostController) {
+        if (navController.currentBackStackEntry?.destination?.hasRoute<T>() == true) {
+            navController.popBackStack()
+        }
+    }
 }

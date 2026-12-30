@@ -17,6 +17,7 @@ data class MainShellNavActions(
     val openReadinessShield: () -> Unit,
     val openSafeSimulation: () -> Unit,
     val openSettings: () -> Unit,
+    val hasAnyTopBanner: () -> Boolean = { false },
 )
 
 /**
@@ -52,4 +53,8 @@ interface FlavorNavContributor {
     fun navigateToSosActive(navController: NavHostController): Boolean = false
 
     fun isThirdTabDestination(destination: NavDestination?): Boolean
+
+    fun isSosCountdownDestination(destination: NavDestination?): Boolean = false
+
+    fun isSosActiveDestination(destination: NavDestination?): Boolean = false
 }

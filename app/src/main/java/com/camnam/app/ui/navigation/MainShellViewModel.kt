@@ -39,6 +39,8 @@ data class MainShellUiState(
     val neutralAppTitle: String = "",
     val readinessLevel: ReadinessBadgeLevel = ReadinessBadgeLevel.WARNING,
     val isDirectFlavor: Boolean = false,
+    val activeSosCountdownSessionId: String? = null,
+    val activeSosActiveSessionId: String? = null,
 )
 
 /**
@@ -99,6 +101,7 @@ class MainShellViewModel internal constructor(
             ) { configPrefs, securityPrefs, snapshot ->
                 Triple(configPrefs, securityPrefs, snapshot)
             }.collect { (configPrefs, securityPrefs, snapshot: SafetySnapshot) ->
+                val state = snapshot.state
                 _uiState.update { current ->
                     val latchedStartGate = when (current.startGate) {
                         StartGateState.Loading -> StartGateState.Ready(
@@ -116,6 +119,8 @@ class MainShellViewModel internal constructor(
                             persistedSimulationEnabled = configPrefs.safeSimulationModeEnabled,
                         ),
                         neutralAppTitle = configPrefs.neutralNotificationTitle.trim(),
+                        activeSosCountdownSessionId = (state as? com.camnam.app.coordinator.SafetyState.SosCountdown)?.sessionId,
+                        activeSosActiveSessionId = (state as? com.camnam.app.coordinator.SafetyState.SosActive)?.sessionId,
                     )
                 }
             }

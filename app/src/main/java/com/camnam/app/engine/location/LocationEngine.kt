@@ -21,9 +21,22 @@ import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Snapshot of the most recent valid [LocationOutcome] acquired by [LocationEngine]
+ * with both wall-clock and monotonic timestamps for zero-polling UI display.
+ */
+data class CachedLocationSnapshot(
+    val outcome: LocationOutcome,
+    val acquiredAtEpochMs: Long,
+    val acquiredAtElapsedMs: Long,
+)
 
 /**
  * Monotonic clock abstraction for deterministic JVM unit testing of [LocationEngine].
@@ -166,13 +179,33 @@ class AndroidPlatformLocationSource @Inject constructor(
  * Canonical pipeline: `docs/ARCHITECTURE.md §2.2`.
  */
 @Singleton
-class LocationEngine @Inject constructor(
+class LocationEngine internal constructor(
     private val capabilities: FlavorCapabilities,
     private val locationSource: PlatformLocationSource,
     private val cellTowerReader: CellTowerReader,
     private val scorer: FixQualityScorer,
     private val clock: LocationClock,
+    private val wallClockMs: () -> Long,
 ) {
+
+    @Inject
+    constructor(
+        capabilities: FlavorCapabilities,
+        locationSource: PlatformLocationSource,
+        cellTowerReader: CellTowerReader,
+        scorer: FixQualityScorer,
+        clock: LocationClock,
+    ) : this(
+        capabilities = capabilities,
+        locationSource = locationSource,
+        cellTowerReader = cellTowerReader,
+        scorer = scorer,
+        clock = clock,
+        wallClockMs = System::currentTimeMillis,
+    )
+
+    private val _lastAcquiredLocation = MutableStateFlow<CachedLocationSnapshot?>(null)
+    val lastAcquiredLocation: StateFlow<CachedLocationSnapshot?> = _lastAcquiredLocation.asStateFlow()
 
     suspend fun acquireBestFix(
         windowMs: Long = DEFAULT_WINDOW_MS,
@@ -196,10 +229,48 @@ class LocationEngine @Inject constructor(
         }
         if (bestLive != null) {
             val ageMs = bestLive.ageMs(clock.elapsedRealtimeNanos())
-            return bestLive.toCoordinatesOutcome(ageMs = ageMs, isLastKnownFallback = false)
+            val outcome = bestLive.toCoordinatesOutcome(ageMs = ageMs, isLastKnownFallback = false)
+            recordAcquiredLocation(outcome)
+            return outcome
         }
 
         // 2. Fallback 2: Recent last-known fix (<= 10 minutes)
+        val nowNanos = clock.elapsedRealtimeNanos()
+        val bestLastKnown = scorer.selectBest(
+            candidates = locationSource.getLastKnownFixes(),
+            nowElapsedRealtimeNanos = nowNanos,
+            maxAgeMs = FixQualityScorer.MAX_LAST_KNOWN_AGE_MS,
+        )
+        if (bestLastKnown != null) {
+            val outcome = bestLastKnown.fix.toCoordinatesOutcome(
+                ageMs = bestLastKnown.ageMs,
+                isLastKnownFallback = true,
+            )
+            recordAcquiredLocation(outcome)
+            return outcome
+        }
+
+        // 3. Fallback 3: Raw serving Cell Tower snapshot (NR / LTE / WCDMA / GSM)
+        val cellFallback = cellTowerReader.readServingCell(timeoutMs = cellTimeoutMs)
+        if (cellFallback != null) {
+            recordAcquiredLocation(cellFallback)
+            return cellFallback
+        }
+
+        return LocationOutcome.Unavailable("no_fix_or_cell_available")
+    }
+
+    /**
+     * Returns the best recent cached location fix without registering any live GPS listener
+     * (safe to call in `IDLE`, e.g., manual WhatsApp share preparation).
+     */
+    fun readLastKnownCachedFix(): LocationOutcome {
+        if (!capabilities.supportsLocation) {
+            return LocationOutcome.Unavailable("location_unsupported_in_flavor")
+        }
+        if (!locationSource.hasLocationPermission()) {
+            return LocationOutcome.Unavailable("location_permission_missing")
+        }
         val nowNanos = clock.elapsedRealtimeNanos()
         val bestLastKnown = scorer.selectBest(
             candidates = locationSource.getLastKnownFixes(),
@@ -212,14 +283,36 @@ class LocationEngine @Inject constructor(
                 isLastKnownFallback = true,
             )
         }
-
-        // 3. Fallback 3: Raw serving Cell Tower snapshot (NR / LTE / WCDMA / GSM)
-        val cellFallback = cellTowerReader.readServingCell(timeoutMs = cellTimeoutMs)
-        if (cellFallback != null) {
-            return cellFallback
+        val snapshot = _lastAcquiredLocation.value
+        if (snapshot != null) {
+            val elapsedSinceMs = clock.elapsedRealtimeMs() - snapshot.acquiredAtElapsedMs
+            if (elapsedSinceMs in 0L..FixQualityScorer.MAX_LAST_KNOWN_AGE_MS) {
+                return when (val outcome = snapshot.outcome) {
+                    is LocationOutcome.Coordinates -> {
+                        val totalAgeMs = outcome.ageMs + elapsedSinceMs
+                        if (totalAgeMs in 0L..FixQualityScorer.MAX_LAST_KNOWN_AGE_MS) {
+                            outcome.copy(
+                                ageMs = totalAgeMs,
+                                isLastKnownFallback = true,
+                            )
+                        } else {
+                            LocationOutcome.Unavailable("no_cached_fix")
+                        }
+                    }
+                    is LocationOutcome.CellTowerFallback -> outcome
+                    is LocationOutcome.Unavailable -> LocationOutcome.Unavailable("no_cached_fix")
+                }
+            }
         }
+        return LocationOutcome.Unavailable("no_cached_fix")
+    }
 
-        return LocationOutcome.Unavailable("no_fix_or_cell_available")
+    private fun recordAcquiredLocation(outcome: LocationOutcome) {
+        _lastAcquiredLocation.value = CachedLocationSnapshot(
+            outcome = outcome,
+            acquiredAtEpochMs = wallClockMs(),
+            acquiredAtElapsedMs = clock.elapsedRealtimeMs(),
+        )
     }
 
     private suspend fun runLiveRace(

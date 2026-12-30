@@ -281,17 +281,117 @@ class LocationEngineTest {
         assertEquals(1, source.removedCount)
     }
 
+    @Test
+    fun readLastKnownCachedFixNeverRegistersLiveListenersAndCachesAcquiredOutcome() = runTest {
+        val clock = TestLocationClock(this)
+        var nowWallMs = 1_700_000_000_000L
+        val cell = LocationOutcome.CellTowerFallback("LTE", "602", "01", 1234, 56789L, -85)
+        val source = FakePlatformLocationSource(
+            clock = clock,
+            emitScript = { delay(20_000L) },
+        )
+        val engine = createEngine(
+            source = source,
+            cellReader = FakeCellTowerReader(cell),
+            clock = clock,
+            wallClockMs = { nowWallMs },
+        )
+
+        val beforeAcquire = engine.readLastKnownCachedFix()
+        assertTrue(beforeAcquire is LocationOutcome.Unavailable)
+        assertEquals(0, source.registeredCount)
+
+        val acquired = engine.acquireBestFix(windowMs = 12_000L)
+        assertEquals(cell, acquired)
+        assertEquals(1, source.registeredCount)
+        assertEquals(cell, engine.lastAcquiredLocation.value?.outcome)
+        assertEquals(nowWallMs, engine.lastAcquiredLocation.value?.acquiredAtEpochMs)
+
+        // Cached cell fallback returned without starting live GPS
+        advanceTimeBy(60_000L)
+        val cachedCell = engine.readLastKnownCachedFix()
+        assertEquals(cell, cachedCell)
+        assertEquals(1, source.registeredCount)
+
+        // Beyond 10-min TTL, cached fallback expires cleanly
+        advanceTimeBy(FixQualityScorer.MAX_LAST_KNOWN_AGE_MS + 1_000L)
+        val expired = engine.readLastKnownCachedFix()
+        assertTrue(expired is LocationOutcome.Unavailable)
+        assertEquals(1, source.registeredCount)
+    }
+
+    @Test
+    fun readLastKnownCachedFixReturnsRecentPlatformLastKnownAndPlayFlavorUnavailable() = runTest {
+        val clock = TestLocationClock(this)
+        val source = FakePlatformLocationSource(
+            clock = clock,
+            lastKnownProvider = { nowNanos ->
+                listOf(
+                    LocationFix(
+                        latitude = 30.044420,
+                        longitude = 31.235712,
+                        accuracyMeters = 18f,
+                        provider = "gps",
+                        elapsedRealtimeNanos = nowNanos - 45_000L * 1_000_000L,
+                    ),
+                )
+            },
+        )
+        val directEngine = createEngine(source = source, clock = clock, supportsLocation = true)
+        val outcome = directEngine.readLastKnownCachedFix()
+        assertTrue(outcome is LocationOutcome.Coordinates)
+        assertTrue((outcome as LocationOutcome.Coordinates).isLastKnownFallback)
+        assertEquals(0, source.registeredCount)
+
+        val playEngine = createEngine(source = source, clock = clock, supportsLocation = false)
+        assertTrue(playEngine.readLastKnownCachedFix() is LocationOutcome.Unavailable)
+        assertEquals(0, source.registeredCount)
+    }
+
+    @Test
+    fun readLastKnownCachedFixEnforcesTotalAgeIncludingInitialFixAgeAndMarksFallback() = runTest {
+        val clock = TestLocationClock(this)
+        val source = FakePlatformLocationSource(
+            clock = clock,
+            emitScript = { emit ->
+                delay(1_000L)
+                // Emitted live fix is 25s old at acquisition time
+                emit(fix(accuracy = 14f, ageMs = 25_000L, provider = "gps"))
+                delay(20_000L)
+            },
+        )
+        val engine = createEngine(source = source, clock = clock)
+
+        val live = engine.acquireBestFix(windowMs = 12_000L) as LocationOutcome.Coordinates
+        assertFalse(live.isLastKnownFallback)
+        assertEquals(36_000L, live.ageMs) // 25s old at t=1s + 11s until window closed at t=12s
+
+        // 10s later: totalAge = 46s (<= 10m) -> returned with isLastKnownFallback = true
+        advanceTimeBy(10_000L)
+        val cached = engine.readLastKnownCachedFix() as LocationOutcome.Coordinates
+        assertTrue(cached.isLastKnownFallback)
+        assertEquals(46_000L, cached.ageMs)
+
+        // 560s later: elapsedSince=570s (<= 10m!), BUT totalAge = 36s + 570s = 606s (> 10m) -> Unavailable
+        advanceTimeBy(560_000L)
+        val overflowed = engine.readLastKnownCachedFix()
+        assertTrue(overflowed is LocationOutcome.Unavailable)
+        assertEquals(1, source.registeredCount)
+    }
+
     private fun TestScope.createEngine(
         source: FakePlatformLocationSource,
         cellReader: CellTowerReader = FakeCellTowerReader(null),
         supportsLocation: Boolean = true,
         clock: LocationClock = TestLocationClock(this),
+        wallClockMs: () -> Long = { 1_700_000_000_000L },
     ): LocationEngine = LocationEngine(
         capabilities = FakeCapabilities(supportsLocation = supportsLocation),
         locationSource = source,
         cellTowerReader = cellReader,
         scorer = FixQualityScorer(),
         clock = clock,
+        wallClockMs = wallClockMs,
     )
 
     private fun TestScope.fix(

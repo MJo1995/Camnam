@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
@@ -82,7 +81,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.navigation.NavDestination
 import androidx.navigation.NavDestination.Companion.hasRoute
-import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -181,6 +179,8 @@ fun MainShell(
         neutralAppTitle = uiState.neutralAppTitle,
     )
 
+    val hasAnyTopBannerState = remember { androidx.compose.runtime.mutableStateOf(false) }
+
     val actions = remember(navController, contributor) {
         MainShellNavActions(
             navigateBack = { navController.popBackStack() },
@@ -206,6 +206,7 @@ fun MainShell(
             openSettings = {
                 navController.navigate(CamNamRoute.Settings) { launchSingleTop = true }
             },
+            hasAnyTopBanner = { hasAnyTopBannerState.value },
         )
     }
 
@@ -268,12 +269,49 @@ fun MainShell(
     val isRemoteWipeActive = uiState.banners.safetyBanner is ActiveSafetyBanner.RemoteWipe
     val showShellChrome = !isInitialOnboardingRoute
     val showTopChrome = showShellChrome && isTopLevelTab
+
+    val hideDuplicateSafetyBanner = when (uiState.banners.safetyBanner) {
+        is ActiveSafetyBanner.SosCountdown -> contributor.isSosCountdownDestination(currentDestination)
+        is ActiveSafetyBanner.SosActive -> contributor.isSosActiveDestination(currentDestination)
+        else -> false
+    }
+    val showSafetyBanner = !hideDuplicateSafetyBanner
+
     val hasAnyTopBanner = showShellChrome && (
         uiState.banners.showSimulationBanner ||
-            uiState.banners.safetyBanner != null ||
+            (showSafetyBanner && uiState.banners.safetyBanner != null) ||
             uiState.banners.timerBanner != null ||
             (showHealthNoticeBanner && uiState.banners.healthNotice != null)
         )
+    androidx.compose.runtime.SideEffect {
+        hasAnyTopBannerState.value = hasAnyTopBanner
+    }
+
+    // Edge-triggered auto-open of SOS modals on newly entered session IDs (zero-op in play).
+    var lastAutoOpenedCountdownSessionId by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf<String?>(null)
+    }
+    var lastAutoOpenedActiveSessionId by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf<String?>(null)
+    }
+    LaunchedEffect(showShellChrome, uiState.activeSosCountdownSessionId) {
+        val sessionId = uiState.activeSosCountdownSessionId
+        if (sessionId == null) {
+            lastAutoOpenedCountdownSessionId = null
+        } else if (showShellChrome && sessionId != lastAutoOpenedCountdownSessionId) {
+            lastAutoOpenedCountdownSessionId = sessionId
+            actions.openSosCountdown()
+        }
+    }
+    LaunchedEffect(showShellChrome, uiState.activeSosActiveSessionId) {
+        val sessionId = uiState.activeSosActiveSessionId
+        if (sessionId == null) {
+            lastAutoOpenedActiveSessionId = null
+        } else if (showShellChrome && sessionId != lastAutoOpenedActiveSessionId) {
+            lastAutoOpenedActiveSessionId = sessionId
+            actions.openSosActive()
+        }
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -287,6 +325,7 @@ fun MainShell(
                 GlobalPinnedBanners(
                     banners = uiState.banners,
                     applyTopInset = true,
+                    showSafetyBanner = showSafetyBanner,
                     showHealthNoticeBanner = showHealthNoticeBanner,
                     currentElapsedMsProvider = viewModel::currentElapsedMs,
                     onOpenSafeSimulation = actions.openSafeSimulation,
@@ -339,10 +378,18 @@ fun MainShell(
                         }
                     },
                 ) { innerPadding ->
+                    val railContentInsets = if (useRail && showTopChrome) {
+                        WindowInsets.navigationBars
+                            .only(WindowInsetsSides.Bottom)
+                            .union(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+                    } else {
+                        WindowInsets(0, 0, 0, 0)
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(innerPadding),
+                            .padding(innerPadding)
+                            .windowInsetsPadding(railContentInsets),
                     ) {
                         // Single stable NavHost slot — prevents destruction/recreation when
                         // leaving Onboarding/PIN setup into MainShell.
@@ -701,6 +748,7 @@ private fun ReadinessShieldPill(
 private fun GlobalPinnedBanners(
     banners: GlobalBannersState,
     applyTopInset: Boolean,
+    showSafetyBanner: Boolean = true,
     showHealthNoticeBanner: Boolean,
     currentElapsedMsProvider: () -> Long,
     onOpenSafeSimulation: () -> Unit,
@@ -783,7 +831,7 @@ private fun GlobalPinnedBanners(
         }
 
         // 2. Exclusive Active SafetyState Banner (§5.1)
-        when (val stateBanner = banners.safetyBanner) {
+        if (showSafetyBanner) when (val stateBanner = banners.safetyBanner) {
             null -> Unit
             ActiveSafetyBanner.FlushingMedia -> BannerSurface(
                 backgroundColor = CamNamColors.StealthSurface,

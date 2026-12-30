@@ -5,4 +5,104 @@
     <string name="screen_title_sos_countdown">SOS Countdown</string>
     <string name="screen_title_sos_active">SOS Active</string>
     <string name="screen_title_battery_alerts">Battery &amp; Safe-Charging Alerts</string>
+
+    <!-- S06: Emergency SOS Dashboard (T-30) -->
+    <string name="sos_permission_missing_title">SOS Permissions Missing</string>
+    <string name="sos_permission_missing_both">SMS and Phone Call permissions are required for full SOS dispatch. Fix them in Readiness Shield.</string>
+    <string name="sos_permission_missing_sms">SMS permission is required to send emergency alerts. Fix it in Readiness Shield.</string>
+    <string name="sos_permission_missing_call">Phone Call permission is required for auto-calling your primary contact. Fix it in Readiness Shield.</string>
+    <string name="sos_open_readiness_cta">Open Readiness Shield</string>
+    <string name="sos_no_contacts_warning">Add at least 1 emergency contact to enable SOS</string>
+    <string name="sos_trigger_cta">Trigger Emergency SOS</string>
+    <string name="sos_cooldown_label">Cooldown: %1$ds</string>
+    <string name="sos_view_active_countdown_cta">SOS Countdown Active — Open</string>
+    <string name="sos_view_active_tracking_cta">SOS Active — View Status</string>
+    <string name="sos_blocked_higher_priority">Unavailable while a higher-priority safety action is active.</string>
+    <string name="sos_controls_locked_caption">Stop active SOS before editing contacts or behavior settings.</string>
+
+    <string name="sos_contacts_title">Emergency Contacts</string>
+    <string name="sos_contacts_count_badge">%1$d/%2$d</string>
+    <string name="sos_contacts_empty_hint">No contacts added yet. Contact #1 is called automatically when Auto-Call is enabled.</string>
+    <string name="sos_contact_primary_badge">Primary — Auto-Call</string>
+    <string name="sos_contact_unnamed">Emergency Contact</string>
+    <string name="sos_contact_move_up_desc">Move contact up</string>
+    <string name="sos_contact_move_down_desc">Move contact down</string>
+    <string name="sos_contact_remove_desc">Remove contact</string>
+    <string name="sos_add_contact_cta">Add Emergency Contact (%1$d/%2$d)</string>
+    <string name="sos_add_method_title">Add Emergency Contact</string>
+    <string name="sos_add_method_pick">Pick from Phone Contacts</string>
+    <string name="sos_add_method_pick_hint">Uses Android\'s one-time picker without reading your full contacts list.</string>
+    <string name="sos_add_method_manual">Enter Manually</string>
+    <string name="sos_add_method_manual_hint">Type a display name and phone number directly.</string>
+    <string name="sos_manual_dialog_title">Add Contact Manually</string>
+    <string name="sos_manual_name_label">Contact Name (optional)</string>
+    <string name="sos_manual_phone_label">Phone Number</string>
+    <string name="sos_manual_phone_placeholder">+20 100 123 4567</string>
+    <string name="sos_error_phone_empty">Enter a phone number.</string>
+    <string name="sos_error_phone_invalid">Enter a valid phone number (6–15 digits).</string>
+    <string name="sos_error_phone_duplicate">This phone number is already in your SOS list.</string>
+    <string name="sos_error_max_contacts">Maximum of 3 emergency contacts reached.</string>
+    <string name="sos_feedback_contact_added">Emergency contact added.</string>
+    <string name="sos_feedback_contact_removed">Emergency contact removed.</string>
+    <string name="sos_feedback_pick_failed">Could not read a phone number from the selected contact.</string>
+    <string name="sos_feedback_picker_unavailable">No contacts picker app is available on this device.</string>
+    <string name="sos_feedback_controls_locked">Stop active SOS before changing contacts or settings.</string>
+    <string name="sos_feedback_storage_error">Unable to save SOS changes locally. Please try again.</string>
+
+    <string name="sos_behavior_title">SOS Behavior</string>
+    <string name="sos_countdown_duration_label">Countdown Duration</string>
+    <string name="sos_countdown_option_seconds">%1$ds</string>
+    <string name="sos_bypass_countdown_label">Instant Trigger (Bypass Countdown)</string>
+    <string name="sos_bypass_countdown_hint">Skips the countdown screen and starts SOS immediately.</string>
+    <string name="sos_autocall_label">Auto-Call Primary Contact (#1)</string>
+    <string name="sos_autocall_hint">Places a voice call to your first contact when SOS activates.</string>
+    <string name="sos_speakerphone_label">Enable Speakerphone</string>
+    <string name="sos_speakerphone_hint">Routes the automatic SOS call to loudspeaker.</string>
+    <string name="sos_tracking_interval_label">Tracking SMS Interval</string>
+    <string name="sos_tracking_interval_option_min">%1$d min</string>
+    <string name="sos_tracking_cap_caption">Live tracking stops automatically after 2 hours</string>
+
+    <string name="sos_whatsapp_title">Manual WhatsApp Share</string>
+    <string name="sos_whatsapp_badge">Requires internet + manual tap</string>
+    <string name="sos_whatsapp_body">Prepares an offline message using your last cached location only. CamNam holds zero INTERNET permission.</string>
+    <string name="sos_whatsapp_cta">Prepare WhatsApp SOS Message</string>
+    <string name="sos_whatsapp_msg_header">EMERGENCY SOS: Please check on me or call right away.</string>
+    <string name="sos_whatsapp_msg_coords">Last cached location: %1$s (Acc %2$dm)</string>
+    <string name="sos_whatsapp_msg_cell">Last cell tower: %1$s</string>
+    <string name="sos_whatsapp_msg_unavailable">Location unavailable right now.</string>
+    <string name="sos_whatsapp_chooser_title">Share SOS Message</string>
+    <string name="sos_whatsapp_unavailable_snackbar">No compatible messaging or share app was found on this device.</string>
+
+    <string name="sos_timer_card_title">Automatic Safety Timer</string>
+    <string name="sos_timer_card_inactive">Inactive — Tap to schedule a check-in timer</string>
+    <string name="sos_timer_card_armed">Armed — Escalates to SOS if check-in is missed</string>
+    <string name="sos_timer_card_grace">Grace Period — Check-in required now</string>
+
+    <!-- S06: Countdown Modal (T-30) -->
+    <string name="sos_countdown_subtitle">Sending offline SOS SMS &amp; calling Primary Contact</string>
+    <string name="sos_countdown_cancel_cta">Cancel SOS</string>
+    <string name="sos_countdown_send_now_cta">Send Immediately</string>
+    <string name="sos_countdown_sim_note">Safe Simulation Active — No real SMS or calls will be sent.</string>
+
+    <!-- S06: Active Tracking Modal (T-30) -->
+    <string name="sos_active_header">SOS ACTIVE — Hidden from Recents</string>
+    <string name="sos_active_sim_header">SIMULATED SOS ACTIVE — No real SMS or calls</string>
+    <string name="sos_active_elapsed_label">Elapsed Time</string>
+    <string name="sos_active_contacts_label">Contacts Notified</string>
+    <string name="sos_active_autocall_label">Auto-Call Status</string>
+    <string name="sos_active_autocall_placed">Placed to Primary (#1)</string>
+    <string name="sos_active_autocall_off">Disabled</string>
+    <string name="sos_active_location_label">Last Location Update</string>
+    <string name="sos_active_location_waiting">Waiting for first fix…</string>
+    <string name="sos_active_location_coords">Acc %1$dm • %2$s</string>
+    <string name="sos_active_location_cell_label">Cell Tower Fallback:</string>
+    <string name="sos_active_location_unavailable">No GPS fix or cell tower available yet.</string>
+    <string name="sos_active_cap_remaining_label">2-Hour Tracking Cap Remaining</string>
+    <string name="sos_active_safe_stop_cta">I\'m Safe — Stop SOS</string>
+    <string name="sos_active_safe_stop_caption">Stops tracking and sends 1 reassurance SMS to notified contacts</string>
+
+    <plurals name="sos_active_notified_ratio">
+        <item quantity="one">%1$d of %2$d contact</item>
+        <item quantity="other">%1$d of %2$d contacts</item>
+    </plurals>
 </resources>

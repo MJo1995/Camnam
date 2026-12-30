@@ -159,6 +159,12 @@ abstract class FlavorBindingsModule {
     abstract fun bindFlavorNavContributor(
         impl: com.camnam.app.direct.navigation.DirectFlavorNavContributor,
     ): com.camnam.app.ui.navigation.FlavorNavContributor
+
+    @Binds
+    @Singleton
+    abstract fun bindSosEnvironmentProvider(
+        impl: com.camnam.app.ui.sos.AndroidSosEnvironmentProvider,
+    ): com.camnam.app.ui.sos.SosEnvironmentProvider
 }
 
 @Module
