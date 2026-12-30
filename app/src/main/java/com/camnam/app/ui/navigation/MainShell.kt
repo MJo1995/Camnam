@@ -87,6 +87,8 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.camnam.app.R
+import com.camnam.app.ui.antitheft.AntiTheftScreen
+import com.camnam.app.ui.antitheft.AntiTheftViewModel
 import com.camnam.app.ui.components.SecureFlagEffect
 import com.camnam.app.ui.onboarding.LicenseActivationScreen
 import com.camnam.app.ui.onboarding.OnboardingLicenseViewModel
@@ -555,9 +557,12 @@ fun MainShell(
                                 )
                             }
                             composable<CamNamRoute.AntiTheftCenter> {
-                                CamNamRoutePlaceholder(
-                                    titleResId = R.string.screen_title_antitheft,
-                                    subtitleResId = R.string.shell_module_ready_subtitle,
+                                val antiTheftVm: AntiTheftViewModel = hiltViewModel()
+                                AntiTheftScreen(
+                                    viewModel = antiTheftVm,
+                                    onOpenBatteryAlerts = { actions.openBatteryAlerts() },
+                                    onOpenReadinessShield = actions.openReadinessShield,
+                                    onOpenSafeSimulation = actions.openSafeSimulation,
                                 )
                             }
                             composable<CamNamRoute.ReadinessShield> {

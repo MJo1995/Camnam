@@ -105,4 +105,28 @@
         <item quantity="one">%1$d of %2$d contact</item>
         <item quantity="other">%1$d of %2$d contacts</item>
     </plurals>
+    <!-- S09: Battery & Safe-Charging Alerts (direct only) -->
+    <string name="battery_alerts_missing_sms_title">SMS Permission Required</string>
+    <string name="battery_alerts_missing_sms_body">Grant SEND_SMS permission so CamNam can send offline low-battery and safe-charging alerts.</string>
+    <string name="battery_alerts_fix_readiness_cta">Fix in Readiness Shield</string>
+    <string name="battery_alerts_zero_contacts_title">No Emergency Contacts Configured</string>
+    <string name="battery_alerts_zero_contacts_body">Add at least 1 emergency contact so low-battery distress and safe-charging alerts have a recipient.</string>
+    <string name="battery_alerts_add_contacts_cta">Add Contacts</string>
+    <string name="battery_alerts_distress_title">Send Low-Battery Distress SMS</string>
+    <string name="battery_alerts_threshold_label">Alert threshold</string>
+    <string name="battery_alerts_threshold_pct">%1$d%%</string>
+    <string name="battery_alerts_latch_standby">Standby</string>
+    <string name="battery_alerts_latch_sent">Alert sent — resets on recharge</string>
+    <string name="battery_alerts_safe_charging_title">Send Safe-Charging Reassurance SMS</string>
+    <string name="battery_alerts_safe_charging_body">Automatically sends 1 short reassurance SMS (zero links) when plugged into power after a low-battery alert.</string>
+    <string name="battery_alerts_safe_charging_disabled_hint">Enable Low-Battery Distress SMS above to configure safe-charging reassurance.</string>
+    <string name="battery_alerts_emergency_3pct_title">Emergency 3% Video Auto-Save (Always Active)</string>
+    <string name="battery_alerts_emergency_3pct_body">If battery drops to 3% during Stealth Recording, CamNam immediately flushes the MP4 moov atom, encrypts the video to your Private Vault, and stops recording cleanly.</string>
+    <string name="battery_alerts_emergency_3pct_badge">Always Active</string>
+
+    <plurals name="battery_alerts_distress_footer">
+        <item quantity="zero">Sends 2 short SMS (alert + raw coordinates, zero links) with battery level and last location once emergency contacts are added.</item>
+        <item quantity="one">Sends 2 short SMS (alert + raw coordinates, zero links) with battery level and last location to %1$d emergency contact.</item>
+        <item quantity="other">Sends 2 short SMS (alert + raw coordinates, zero links) with battery level and last location to %1$d emergency contacts.</item>
+    </plurals>
 </resources>

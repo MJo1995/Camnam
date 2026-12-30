@@ -109,4 +109,31 @@
         <item quantity="many">\u2066%1$d\u2069 من \u2066%2$d\u2069 جهة اتصال</item>
         <item quantity="other">\u2066%1$d\u2069 من \u2066%2$d\u2069 جهة اتصال</item>
     </plurals>
+    <!-- S09: Battery & Safe-Charging Alerts (direct only) -->
+    <string name="battery_alerts_missing_sms_title">مطلوب إذن إرسال \u2066SMS\u2069</string>
+    <string name="battery_alerts_missing_sms_body">امنح إذن \u2066SEND_SMS\u2069 حتى يتمكن \u2066CamNam\u2069 من إرسال تنبيهات انخفاض البطارية والشحن الآمن دون إنترنت.</string>
+    <string name="battery_alerts_fix_readiness_cta">الإصلاح في درع الجاهزية</string>
+    <string name="battery_alerts_zero_contacts_title">لا توجد جهات اتصال طوارئ</string>
+    <string name="battery_alerts_zero_contacts_body">أضف جهة اتصال طوارئ واحدة على الأقل لتلقي تنبيهات انخفاض البطارية والشحن الآمن.</string>
+    <string name="battery_alerts_add_contacts_cta">إضافة جهات اتصال</string>
+    <string name="battery_alerts_distress_title">إرسال رسالة استغاثة عند انخفاض البطارية</string>
+    <string name="battery_alerts_threshold_label">نسبة التنبيه</string>
+    <string name="battery_alerts_threshold_pct">\u2066%1$d%%\u2069</string>
+    <string name="battery_alerts_latch_standby">في وضع الاستعداد</string>
+    <string name="battery_alerts_latch_sent">تم إرسال التنبيه — يُعاد ضبطه عند الشحن</string>
+    <string name="battery_alerts_safe_charging_title">إرسال رسالة اطمئنان عند الشحن الآمن</string>
+    <string name="battery_alerts_safe_charging_body">يرسل تلقائياً رسالة اطمئنان قصيرة واحدة (بدون روابط) عند توصيل الشاحن بعد تنبيه انخفاض البطارية.</string>
+    <string name="battery_alerts_safe_charging_disabled_hint">فعّل تنبيه انخفاض البطارية أعلاه لضبط رسالة الاطمئنان عند الشحن.</string>
+    <string name="battery_alerts_emergency_3pct_title">حفظ الفيديو التلقائي عند \u20663%\u2069 (نشط دائماً)</string>
+    <string name="battery_alerts_emergency_3pct_body">إذا انخفضت البطارية إلى \u20663%\u2069 أثناء التسجيل الخفي، يقوم \u2066CamNam\u2069 فوراً بإنهاء بنية ملف \u2066MP4 moov\u2069 وتشفير الفيديو داخل الخزنة الخاصة وإيقاف التسجيل بأمان.</string>
+    <string name="battery_alerts_emergency_3pct_badge">نشط دائماً</string>
+
+    <plurals name="battery_alerts_distress_footer">
+        <item quantity="zero">يرسل رسالتَي \u2066SMS\u2069 قصيرتين (تنبيه + إحداثيات خام بدون روابط) بنسبة البطارية وآخر موقع بمجرد إضافة جهات اتصال الطوارئ.</item>
+        <item quantity="one">يرسل رسالتَي \u2066SMS\u2069 قصيرتين (تنبيه + إحداثيات خام بدون روابط) بنسبة البطارية وآخر موقع إلى جهة اتصال طوارئ واحدة.</item>
+        <item quantity="two">يرسل رسالتَي \u2066SMS\u2069 قصيرتين (تنبيه + إحداثيات خام بدون روابط) بنسبة البطارية وآخر موقع إلى جهتَي اتصال طوارئ.</item>
+        <item quantity="few">يرسل رسالتَي \u2066SMS\u2069 قصيرتين (تنبيه + إحداثيات خام بدون روابط) بنسبة البطارية وآخر موقع إلى \u2066%1$d\u2069 جهات اتصال طوارئ.</item>
+        <item quantity="many">يرسل رسالتَي \u2066SMS\u2069 قصيرتين (تنبيه + إحداثيات خام بدون روابط) بنسبة البطارية وآخر موقع إلى \u2066%1$d\u2069 جهة اتصال طوارئ.</item>
+        <item quantity="other">يرسل رسالتَي \u2066SMS\u2069 قصيرتين (تنبيه + إحداثيات خام بدون روابط) بنسبة البطارية وآخر موقع إلى \u2066%1$d\u2069 جهة اتصال طوارئ.</item>
+    </plurals>
 </resources>

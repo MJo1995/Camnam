@@ -7,7 +7,9 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import com.camnam.app.R
-import com.camnam.app.ui.navigation.CamNamRoutePlaceholder
+import com.camnam.app.ui.antitheft.BatteryAlertsScreen
+import com.camnam.app.ui.antitheft.BatteryAlertsViewModel
+import com.camnam.app.ui.navigation.CamNamRoute
 import com.camnam.app.ui.navigation.FlavorNavContributor
 import com.camnam.app.ui.navigation.MainShellNavActions
 import com.camnam.app.ui.sos.SosActiveScreen
@@ -65,19 +67,28 @@ class DirectFlavorNavContributor @Inject constructor() : FlavorNavContributor {
             )
         }
         builder.composable<BatteryAlertsRoute> {
-            CamNamRoutePlaceholder(
-                titleResId = R.string.screen_title_battery_alerts,
-                subtitleResId = R.string.shell_module_ready_subtitle,
-                showTopBar = true,
-                showBackButton = true,
-                onBack = actions.navigateBack,
+            val batteryVm: BatteryAlertsViewModel = hiltViewModel()
+            BatteryAlertsScreen(
+                viewModel = batteryVm,
+                applyTopInset = !actions.hasAnyTopBanner(),
+                onBack = { popIfCurrent<BatteryAlertsRoute>(navController) },
+                onOpenReadinessShield = actions.openReadinessShield,
+                onOpenSosContacts = {
+                    navController.popBackStack<BatteryAlertsRoute>(inclusive = true)
+                    if (!isThirdTabDestination(navController.currentBackStackEntry?.destination)) {
+                        navigateToThirdTab(
+                            navController = navController,
+                            popUpToRoute = CamNamRoute.RecordDashboard,
+                        )
+                    }
+                },
             )
         }
     }
 
     override fun navigateToThirdTab(
         navController: NavHostController,
-        popUpToRoute: com.camnam.app.ui.navigation.CamNamRoute,
+        popUpToRoute: CamNamRoute,
     ) {
         navController.navigate(SosDashboardRoute) {
             popUpTo(popUpToRoute) { saveState = true }

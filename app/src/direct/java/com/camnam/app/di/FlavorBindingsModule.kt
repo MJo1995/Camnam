@@ -165,6 +165,12 @@ abstract class FlavorBindingsModule {
     abstract fun bindSosEnvironmentProvider(
         impl: com.camnam.app.ui.sos.AndroidSosEnvironmentProvider,
     ): com.camnam.app.ui.sos.SosEnvironmentProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindBatteryAlertsEnvironmentProvider(
+        impl: com.camnam.app.ui.antitheft.AndroidBatteryAlertsEnvironmentProvider,
+    ): com.camnam.app.ui.antitheft.BatteryAlertsEnvironmentProvider
 }
 
 @Module

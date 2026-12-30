@@ -1,5 +1,7 @@
 package com.camnam.app.di
 
+import com.camnam.app.ui.antitheft.AndroidAntiTheftEnvironmentProvider
+import com.camnam.app.ui.antitheft.AntiTheftEnvironmentProvider
 import com.camnam.app.ui.components.AndroidBiometricCapabilityProvider
 import com.camnam.app.ui.components.BiometricCapabilityProvider
 import com.camnam.app.ui.navigation.AndroidReadinessSummaryProvider
@@ -43,6 +45,12 @@ abstract class UiModule {
     abstract fun bindSafetyTimerEnvironmentProvider(
         impl: AndroidSafetyTimerEnvironmentProvider,
     ): SafetyTimerEnvironmentProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindAntiTheftEnvironmentProvider(
+        impl: AndroidAntiTheftEnvironmentProvider,
+    ): AntiTheftEnvironmentProvider
 
     @Binds
     @Singleton
