@@ -2,7 +2,6 @@ package com.camnam.app.service
 
 import android.app.Notification
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -12,6 +11,7 @@ import android.os.IBinder
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.camnam.app.R
+import com.camnam.app.compat.BalStartMode
 import com.camnam.app.compat.CamNamFgsType
 import com.camnam.app.compat.CompatLayer
 import com.camnam.app.compat.NotificationCompatExt
@@ -24,6 +24,7 @@ import com.camnam.app.engine.alarm.SirenStrobeEngine
 import com.camnam.app.engine.power.PowerTriggerEngine
 import com.camnam.app.gateway.BatteryAlertGateway
 import com.camnam.app.gateway.FlavorCapabilities
+import com.camnam.app.gateway.FullScreenIntentGateway
 import com.camnam.app.gateway.SimMonitorGateway
 import com.camnam.app.receiver.BootReconcileOrchestrator
 import com.camnam.app.receiver.ChargerConnectionReceiver
@@ -33,8 +34,14 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
@@ -56,6 +63,9 @@ class WatchdogService : Service() {
 
     @Inject
     lateinit var capabilities: FlavorCapabilities
+
+    @Inject
+    lateinit var fullScreenIntentGateway: FullScreenIntentGateway
 
     @Inject
     lateinit var safetyCoordinator: SafetyCoordinator
@@ -84,7 +94,9 @@ class WatchdogService : Service() {
 
     private val serviceScope by lazy { CoroutineScope(SupervisorJob() + ioDispatcher) }
     private val monitorLock = Any()
+    private val notificationLock = Any()
     private val reconciledReady = AtomicBoolean(false)
+    private var neutralPrefsObserverJob: Job? = null
 
     @Volatile
     private var fallbackAlarmHosted: Boolean = false
@@ -94,6 +106,12 @@ class WatchdogService : Service() {
 
     @Volatile
     private var persistedChargerRemainsArmed: Boolean = false
+
+    @Volatile
+    private var lastNeutralTitle: String? = null
+
+    @Volatile
+    private var lastNeutralIconId: Int = 0
 
     private var receiversRegistered: Boolean = false
     private var chargerReceiver: ChargerConnectionReceiver? = null
@@ -106,7 +124,8 @@ class WatchdogService : Service() {
         isServiceRunning = true
         // Synchronously satisfy the 5-second FGS SLA before any async I/O.
         promoteToForeground(
-            customTitle = null,
+            customTitle = lastNeutralTitle,
+            iconId = lastNeutralIconId,
             chargerArmed = safetyCoordinator.snapshot.value.telemetry.chargerAlarmArmed,
         )
         registerEventDrivenMonitors()
@@ -146,7 +165,8 @@ class WatchdogService : Service() {
 
         // Re-ensure foreground promotion synchronously on every start command.
         promoteToForeground(
-            customTitle = null,
+            customTitle = lastNeutralTitle,
+            iconId = lastNeutralIconId,
             chargerArmed = safetyCoordinator.snapshot.value.telemetry.chargerAlarmArmed,
         )
         registerEventDrivenMonitors()
@@ -165,7 +185,11 @@ class WatchdogService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        isServiceRunning = false
+        neutralPrefsObserverJob?.cancel()
+        neutralPrefsObserverJob = null
+        synchronized(notificationLock) {
+            isServiceRunning = false
+        }
         if (fallbackAlarmHosted) {
             stopHostedFallbackAlarm(restoreVolumeAndDnd = true)
         }
@@ -175,22 +199,26 @@ class WatchdogService : Service() {
         super.onDestroy()
     }
 
-    private fun promoteToForeground(
+    private fun buildWatchdogNotification(
         customTitle: String?,
+        iconId: Int,
         chargerArmed: Boolean,
-    ) {
+    ): Notification {
+        if (legacyChannelDeleted.compareAndSet(false, true)) {
+            NotificationCompatExt.deleteChannel(this, LEGACY_CHANNEL_ID)
+        }
         NotificationCompatExt.ensureChannel(
             context = this,
             channelId = CHANNEL_ID,
             name = getString(R.string.notif_channel_watchdog_name),
             description = getString(R.string.notif_channel_watchdog_desc),
-            importance = NotificationManager.IMPORTANCE_LOW,
+            importance = NotificationManager.IMPORTANCE_MIN,
             silent = true,
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
         )
 
-        val title = customTitle?.takeIf { it.isNotBlank() }
-            ?: getString(R.string.notif_watchdog_title_default)
+        val title = NotificationCompatExt.resolveNeutralTitle(this, customTitle)
+        val smallIconRes = NotificationCompatExt.resolveNeutralIconResId(iconId)
         val text = if (chargerArmed) {
             getString(R.string.notif_watchdog_text_charger_armed)
         } else {
@@ -200,32 +228,60 @@ class WatchdogService : Service() {
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            REQUEST_CODE_OPEN_APP,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        val contentIntent = NotificationCompatExt.createContentActivityPendingIntent(
+            context = this,
+            requestCode = REQUEST_CODE_OPEN_APP,
+            intent = launchIntent,
+            mode = BalStartMode.ALLOW_IF_VISIBLE,
         )
 
-        val notification: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(smallIconRes)
             .setContentTitle(title)
             .setContentText(text)
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
+    }
 
+    private fun promoteToForeground(
+        customTitle: String?,
+        iconId: Int,
+        chargerArmed: Boolean,
+    ) {
+        val notification = buildWatchdogNotification(
+            customTitle = customTitle,
+            iconId = iconId,
+            chargerArmed = chargerArmed,
+        )
         ServiceCompatExt.startForegroundTyped(
             service = this,
             notificationId = NOTIFICATION_ID,
             notification = notification,
             type = CamNamFgsType.SPECIAL_USE,
         )
+    }
+
+    private fun updateForegroundNotification(
+        customTitle: String?,
+        iconId: Int,
+        chargerArmed: Boolean,
+    ) {
+        synchronized(notificationLock) {
+            if (!isServiceRunning) return
+            val notification = buildWatchdogNotification(
+                customTitle = customTitle,
+                iconId = iconId,
+                chargerArmed = chargerArmed,
+            )
+            val manager = getSystemService(NotificationManager::class.java)
+            runCatching { manager?.notify(NOTIFICATION_ID, notification) }
+        }
     }
 
     private fun registerEventDrivenMonitors() = synchronized(monitorLock) {
@@ -325,10 +381,16 @@ class WatchdogService : Service() {
             withTorch = withTorch,
             overrideDnd = overrideDnd,
         )
-        val notification = AlarmService.buildAlarmNotification(this, mode)
+        val notification = AlarmService.buildAlarmNotification(
+            context = this,
+            mode = mode,
+            isDirectFlavor = capabilities.isDirectFlavor,
+            fullScreenIntentGateway = fullScreenIntentGateway,
+        )
+        val notificationId = AlarmService.notificationIdFor(mode, isFallback = true)
         val manager = getSystemService(NotificationManager::class.java)
         runCatching {
-            manager?.notify(AlarmService.FALLBACK_NOTIFICATION_ID, notification)
+            manager?.notify(notificationId, notification)
         }
     }
 
@@ -342,10 +404,8 @@ class WatchdogService : Service() {
                 expectedGeneration = gen,
             )
         }
-        val manager = getSystemService(NotificationManager::class.java)
-        runCatching {
-            manager?.cancel(AlarmService.FALLBACK_NOTIFICATION_ID)
-        }
+        NotificationCompatExt.cancelNotification(this, AlarmService.FALLBACK_NOTIFICATION_ID)
+        NotificationCompatExt.cancelNotification(this, AlarmService.CHARGER_NOTIFICATION_ID)
     }
 
     private fun startStartupReconcileAndObservation() {
@@ -354,24 +414,55 @@ class WatchdogService : Service() {
             persistedChargerRemainsArmed = chargerRemainsArmed
             reconciledReady.set(true)
 
-            val customTitle = runCatching {
-                configPreferencesRepo.current().neutralNotificationTitle
-            }.getOrNull()
+            val initialPrefs = runCatching { configPreferencesRepo.current() }.getOrNull()
+            lastNeutralTitle = initialPrefs?.neutralNotificationTitle
+            lastNeutralIconId = initialPrefs?.neutralNotificationIconId ?: 0
 
             val effectiveChargerArmed =
                 safetyCoordinator.snapshot.value.telemetry.chargerAlarmArmed ||
                     (chargerRemainsArmed && safetyCoordinator.snapshot.value.revision == 0L)
 
-            if (!customTitle.isNullOrBlank() || effectiveChargerArmed) {
-                promoteToForeground(
-                    customTitle = customTitle,
-                    chargerArmed = effectiveChargerArmed,
-                )
-            }
+            updateForegroundNotification(
+                customTitle = lastNeutralTitle,
+                iconId = lastNeutralIconId,
+                chargerArmed = effectiveChargerArmed,
+            )
 
             if (shouldStopForPlayIdle()) {
                 stopWatchdogCleanly()
                 return@launch
+            }
+
+            // Purely reactive observation (zero polling) so S12 Neutral Presence edits
+            // (title/iconId) and charger-armed state update the foreground notification live.
+            neutralPrefsObserverJob?.cancel()
+            neutralPrefsObserverJob = launch {
+                val neutralPrefsFlow = configPreferencesRepo.data
+                    .map { prefs -> prefs.neutralNotificationTitle to prefs.neutralNotificationIconId }
+                    .catch { emit("" to 0) }
+                    .distinctUntilChanged()
+
+                val chargerArmedFlow = safetyCoordinator.snapshot
+                    .map { snap ->
+                        snap.telemetry.chargerAlarmArmed ||
+                            (persistedChargerRemainsArmed && snap.revision == 0L)
+                    }
+                    .distinctUntilChanged()
+
+                combine(neutralPrefsFlow, chargerArmedFlow) { (title, iconId), armed ->
+                    Triple(title, iconId, armed)
+                }
+                    .distinctUntilChanged()
+                    .drop(1)
+                    .collect { (title, iconId, armed) ->
+                        lastNeutralTitle = title
+                        lastNeutralIconId = iconId
+                        updateForegroundNotification(
+                            customTitle = title,
+                            iconId = iconId,
+                            chargerArmed = armed,
+                        )
+                    }
             }
 
             // Purely reactive observation (zero polling) to enforce Play on-demand teardown.
@@ -399,15 +490,21 @@ class WatchdogService : Service() {
     )
 
     private fun stopWatchdogCleanly() {
-        isServiceRunning = false
+        neutralPrefsObserverJob?.cancel()
+        neutralPrefsObserverJob = null
+        synchronized(notificationLock) {
+            isServiceRunning = false
+        }
         unregisterEventDrivenMonitors()
         ServiceCompatExt.stopForegroundCompat(this, removeNotification = true)
         stopSelf()
     }
 
     companion object {
-        const val CHANNEL_ID = "camnam_watchdog_channel"
-        const val NOTIFICATION_ID = 1001
+        private const val LEGACY_CHANNEL_ID = "camnam_watchdog_channel"
+        const val CHANNEL_ID = "camnam_watchdog_channel_v2"
+        private val legacyChannelDeleted = AtomicBoolean(false)
+        const val NOTIFICATION_ID = NotificationCompatExt.NotificationIds.WATCHDOG
         private const val REQUEST_CODE_OPEN_APP = 1001
         const val ACTION_START = "com.camnam.app.service.WatchdogService.ACTION_START"
         const val ACTION_STOP_IF_IDLE = "com.camnam.app.service.WatchdogService.ACTION_STOP_IF_IDLE"
@@ -485,8 +582,8 @@ class WatchdogService : Service() {
             context: Context,
             restoreVolumeAndDnd: Boolean = true,
         ) {
-            val manager = context.getSystemService(NotificationManager::class.java)
-            runCatching { manager?.cancel(AlarmService.FALLBACK_NOTIFICATION_ID) }
+            NotificationCompatExt.cancelNotification(context, AlarmService.FALLBACK_NOTIFICATION_ID)
+            NotificationCompatExt.cancelNotification(context, AlarmService.CHARGER_NOTIFICATION_ID)
             val action = resolveControlActionWhenRunning(
                 running = isServiceRunning,
                 action = ACTION_STOP_FALLBACK_ALARM,

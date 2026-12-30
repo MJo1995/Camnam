@@ -2,7 +2,6 @@ package com.camnam.app.direct.sos
 
 import android.app.Notification
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
@@ -15,11 +14,13 @@ import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import com.camnam.app.R
+import com.camnam.app.compat.BalStartMode
 import com.camnam.app.compat.CamNamFgsType
 import com.camnam.app.compat.NotificationCompatExt
 import com.camnam.app.compat.ServiceCompatExt
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.coordinator.SafetyEvent
+import com.camnam.app.coordinator.SafetyState
 import com.camnam.app.coordinator.TrackingKind
 import com.camnam.app.data.ConfigPreferences
 import com.camnam.app.data.ConfigPreferencesRepo
@@ -597,6 +598,9 @@ class SosTrackingService : Service() {
     @Volatile
     private var lastStartId: Int = 0
 
+    @Volatile
+    private var lastNotifiedCount: Int = -1
+
     private val runner: SosTrackingRunner by lazy {
         SosTrackingRunner(
             scope = serviceScope,
@@ -708,6 +712,13 @@ class SosTrackingService : Service() {
                 }
             }
 
+            ACTION_SAFE_STOP_FROM_NOTIFICATION -> {
+                safetyCoordinator.dispatch(
+                    SafetyEvent.UiSafeStop(elapsedMs = SystemClock.elapsedRealtime()),
+                )
+                stopIfEmpty(startId)
+            }
+
             ACTION_STOP_TRACKING -> {
                 val rawKind = intent.getStringExtra(EXTRA_TRACKING_KIND)
                 val targetKind = TrackingKind.entries.firstOrNull { it.name == rawKind }
@@ -769,12 +780,21 @@ class SosTrackingService : Service() {
                 ) {
                     runner.stop(TrackingKind.ANTI_THEFT)
                 }
+                val currentCount = (snap.state as? SafetyState.SosActive)?.notifiedContactsCount ?: 0
+                if (runner.activeKinds().isNotEmpty() && currentCount != lastNotifiedCount) {
+                    lastNotifiedCount = currentCount
+                    val manager = getSystemService(NotificationManager::class.java)
+                    runCatching { manager?.notify(NOTIFICATION_ID, buildNotification(currentCount)) }
+                }
             }
         }
     }
 
     private fun promoteToForeground(startId: Int, confirmId: String?): Boolean {
-        val notification = buildNotification()
+        val notifiedCount = (safetyCoordinator.snapshot.value.state as? SafetyState.SosActive)
+            ?.notifiedContactsCount ?: 0
+        lastNotifiedCount = notifiedCount
+        val notification = buildNotification(notifiedCount)
         return try {
             ServiceCompatExt.startForegroundTyped(
                 service = this,
@@ -805,35 +825,60 @@ class SosTrackingService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(notifiedContactsCount: Int): Notification {
+        if (legacyChannelDeleted.compareAndSet(false, true)) {
+            NotificationCompatExt.deleteChannel(this, LEGACY_CHANNEL_ID)
+        }
         NotificationCompatExt.ensureChannel(
             context = this,
             channelId = CHANNEL_ID,
             name = getString(R.string.notif_channel_tracking_name),
             description = getString(R.string.notif_channel_tracking_desc),
-            importance = NotificationManager.IMPORTANCE_LOW,
+            importance = NotificationManager.IMPORTANCE_HIGH,
             silent = true,
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
         )
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         }
-        val contentIntent = PendingIntent.getActivity(
-            this,
-            REQUEST_CODE_OPEN_APP,
-            launchIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        val contentIntent = NotificationCompatExt.createContentActivityPendingIntent(
+            context = this,
+            requestCode = REQUEST_CODE_OPEN_APP,
+            intent = launchIntent,
+            mode = BalStartMode.ALLOW_IF_VISIBLE,
         )
+        val safeStopIntent = Intent(this, SosTrackingService::class.java).apply {
+            action = ACTION_SAFE_STOP_FROM_NOTIFICATION
+        }
+        val safeStopPendingIntent = NotificationCompatExt.createServiceActionPendingIntent(
+            context = this,
+            requestCode = REQUEST_CODE_SAFE_STOP,
+            intent = safeStopIntent,
+        )
+        val subtitle = if (notifiedContactsCount > 0) {
+            resources.getQuantityString(
+                R.plurals.notif_sos_tracking_subtitle,
+                notifiedContactsCount,
+                notifiedContactsCount,
+            )
+        } else {
+            getString(R.string.notif_sos_tracking_subtitle_active)
+        }
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle(getString(R.string.notif_tracking_title_default))
-            .setContentText(getString(R.string.notif_tracking_text_default))
+            .setSmallIcon(R.drawable.ic_neutral_shield)
+            .setContentTitle(getString(R.string.notif_sos_tracking_title))
+            .setContentText(subtitle)
             .setContentIntent(contentIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .addAction(
+                0,
+                getString(R.string.action_im_safe),
+                safeStopPendingIntent,
+            )
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .build()
     }
@@ -851,14 +896,18 @@ class SosTrackingService : Service() {
 
     companion object {
         const val SERVICE_NAME = "SosTrackingService"
-        const val CHANNEL_ID = "camnam_tracking_channel"
-        const val NOTIFICATION_ID = 1005
-        private const val REQUEST_CODE_OPEN_APP = 1005
+        private const val LEGACY_CHANNEL_ID = "camnam_tracking_channel"
+        const val CHANNEL_ID = "camnam_tracking_channel_v2"
+        private val legacyChannelDeleted = java.util.concurrent.atomic.AtomicBoolean(false)
+        const val NOTIFICATION_ID = NotificationCompatExt.NotificationIds.SOS_TRACKING
+        private const val REQUEST_CODE_OPEN_APP = NotificationCompatExt.NotificationIds.SOS_TRACKING
+        private const val REQUEST_CODE_SAFE_STOP = 2005
         private const val DEFAULT_INTERVAL_MIN = 5
 
         const val ACTION_START_SOS_TRACKING = "com.camnam.app.direct.sos.ACTION_START_SOS_TRACKING"
         const val ACTION_START_ANTI_THEFT_TRACKING = "com.camnam.app.direct.sos.ACTION_START_ANTI_THEFT_TRACKING"
         const val ACTION_STOP_TRACKING = "com.camnam.app.direct.sos.ACTION_STOP_TRACKING"
+        const val ACTION_SAFE_STOP_FROM_NOTIFICATION = "com.camnam.app.direct.sos.ACTION_SAFE_STOP_FROM_NOTIFICATION"
 
         const val EXTRA_INTERVAL_MINUTES = "extra_interval_minutes"
         const val EXTRA_ENDS_AT_EPOCH_MS = "extra_ends_at_epoch_ms"

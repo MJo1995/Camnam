@@ -383,4 +383,84 @@ class MainShellViewModelTest {
             assertEquals(false, lastEvaluatedConfig?.recAudioEnabled)
             assertEquals(ReadinessBadgeLevel.READY, vm.uiState.value.readinessLevel)
         }
+
+    @Test
+    fun activeChargerAlarmTriggeredAtElapsedMsTracksChargerAlarmLifecycle() =
+        runTest(testDispatcher) {
+            val configRepo = ConfigPreferencesRepo(
+                DataStoreFactory.create(
+                    serializer = EncryptedJsonSerializer(
+                        aeadProvider = { aead },
+                        associatedData = "TEST_SHELL_CHARGER_CFG".encodeToByteArray(),
+                        kSerializer = ConfigPreferences.serializer(),
+                        defaultValue = ConfigPreferences(),
+                    ),
+                    scope = backgroundScope,
+                    produceFile = { File(tempFolder.root, "cfg_charger.pb") },
+                ),
+            )
+            val securityRepo = SecurityPreferencesRepo(
+                DataStoreFactory.create(
+                    serializer = EncryptedJsonSerializer(
+                        aeadProvider = { aead },
+                        associatedData = "TEST_SHELL_CHARGER_SEC".encodeToByteArray(),
+                        kSerializer = SecurityPreferences.serializer(),
+                        defaultValue = SecurityPreferences(),
+                    ),
+                    scope = backgroundScope,
+                    produceFile = { File(tempFolder.root, "sec_charger.pb") },
+                ),
+            )
+            val coordinator = SafetyCoordinator(
+                scope = backgroundScope,
+                reducerDispatcher = testDispatcher,
+                effectDispatcher = testDispatcher,
+                configProvider = SafetyConfigProvider { SafetyCoordinatorConfig(isDirectFlavor = false) },
+                recentsVisibilityController = object : RecentsVisibilityController {
+                    override fun setExcludedFromRecents(excluded: Boolean) = Unit
+                },
+                effectExecutor = SafetyEffectExecutor { },
+            )
+            val vm = MainShellViewModel(
+                configPreferencesRepo = configRepo,
+                securityPreferencesRepo = securityRepo,
+                safetyCoordinator = coordinator,
+                capabilities = fakeCapabilities(isDirect = false),
+                flavorNavContributor = fakeContributor,
+                readinessSummaryProvider = object : ReadinessSummaryProvider {
+                    override fun evaluateBaselineReadiness(): ReadinessBadgeLevel = ReadinessBadgeLevel.READY
+                    override fun evaluateReadiness(configPrefs: ConfigPreferences): ReadinessBadgeLevel =
+                        ReadinessBadgeLevel.READY
+                },
+                elapsedClockMs = { 5_000L },
+            )
+            val store = androidx.lifecycle.ViewModelStore().apply { put("vm", vm) }
+            try {
+                vm.uiState.first { it.startGate is StartGateState.Ready }
+                assertEquals(null, vm.uiState.value.activeChargerAlarmTriggeredAtElapsedMs)
+
+                coordinator.dispatch(SafetyEvent.UiArmChargerAlarm(elapsedMs = 1_000L))
+                advanceUntilIdle()
+                coordinator.dispatch(SafetyEvent.ChargerDisconnected(elapsedMs = 2_500L))
+                advanceUntilIdle()
+
+                val activeState = vm.uiState.first {
+                    it.activeChargerAlarmTriggeredAtElapsedMs == 2_500L
+                }
+                assertEquals(
+                    2_500L,
+                    activeState.activeChargerAlarmTriggeredAtElapsedMs,
+                )
+
+                coordinator.dispatch(SafetyEvent.UiDismissChargerAlarmAuthenticated(elapsedMs = 4_000L))
+                advanceUntilIdle()
+
+                val clearedState = vm.uiState.first {
+                    it.activeChargerAlarmTriggeredAtElapsedMs == null
+                }
+                assertEquals(null, clearedState.activeChargerAlarmTriggeredAtElapsedMs)
+            } finally {
+                store.clear()
+            }
+        }
 }

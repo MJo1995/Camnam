@@ -118,6 +118,16 @@ class DirectCallDispatchGateway internal constructor(
     override suspend fun placeEmergencyCall(
         phoneNumber: String,
         isUserInitiatedTap: Boolean,
+    ): CallDispatchResult = placeEmergencyCall(
+        phoneNumber = phoneNumber,
+        isUserInitiatedTap = isUserInitiatedTap,
+        enableSpeakerphone = null,
+    )
+
+    override suspend fun placeEmergencyCall(
+        phoneNumber: String,
+        isUserInitiatedTap: Boolean,
+        enableSpeakerphone: Boolean?,
     ): CallDispatchResult {
         if (phoneNumber.contains('*') || phoneNumber.contains('#')) {
             return CallDispatchResult.Failed("invalid_phone_number")
@@ -127,7 +137,7 @@ class DirectCallDispatchGateway internal constructor(
             return CallDispatchResult.Failed("invalid_phone_number")
         }
 
-        val speakerphone = try {
+        val speakerphone = enableSpeakerphone ?: try {
             isSpeakerphoneEnabled()
         } catch (ce: CancellationException) {
             throw ce

@@ -129,4 +129,22 @@
         <item quantity="one">Sends 2 short SMS (alert + raw coordinates, zero links) with battery level and last location to %1$d emergency contact.</item>
         <item quantity="other">Sends 2 short SMS (alert + raw coordinates, zero links) with battery level and last location to %1$d emergency contacts.</item>
     </plurals>
+
+    <!-- T-37: Recovery Lock Overlay & SOS Tracking Notification (direct only) -->
+    <string name="notif_channel_recovery_lock_name">Device Recovery Lock</string>
+    <string name="notif_channel_recovery_lock_desc">Full-screen lock-screen recovery overlay when remotely locked by owner</string>
+    <string name="notif_recovery_lock_text_contact">Contact owner: %1$s</string>
+    <string name="recovery_lock_title">Device Locked by Owner</string>
+    <string name="recovery_lock_notice">This device has been remotely locked for security. If found, please call the owner using the button below.</string>
+    <string name="recovery_lock_call_owner_cta">Call Owner</string>
+    <string name="recovery_lock_call_initiated">Calling owner…</string>
+    <string name="recovery_lock_call_simulated">Safe Simulation Active — Call simulated without dialing.</string>
+    <string name="recovery_lock_call_unavailable">Unable to place call right now. Please dial the owner number above.</string>
+    <string name="notif_sos_tracking_title">Emergency Active</string>
+    <string name="notif_sos_tracking_subtitle_active">Tracking active</string>
+
+    <plurals name="notif_sos_tracking_subtitle">
+        <item quantity="one">Tracking active (%1$d contact notified)</item>
+        <item quantity="other">Tracking active (%1$d contacts notified)</item>
+    </plurals>
 </resources>

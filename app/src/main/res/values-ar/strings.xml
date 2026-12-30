@@ -3,8 +3,8 @@
     <string name="app_name">كام نام</string>
     <string name="notif_channel_watchdog_name">مزامنة الخلفية</string>
     <string name="notif_channel_watchdog_desc">خدمة مراقبة النظام السلبية</string>
-    <string name="notif_watchdog_title_default">مراقب النظام نشط</string>
-    <string name="notif_watchdog_text_default">جاري مراقبة حالة الجهاز</string>
+    <string name="notif_watchdog_title_default">مزامنة النظام</string>
+    <string name="notif_watchdog_text_default">نشط</string>
     <string name="notif_watchdog_text_charger_armed">حماية الشاحن مفعّلة</string>
     <string name="notif_channel_recording_name">مزامنة الوسائط</string>
     <string name="notif_channel_recording_desc">جلسة وسائط نشطة في الخلفية</string>
@@ -19,11 +19,11 @@
     <string name="notif_alarm_text_tap_open">اضغط لفتح كام نام وإيقاف الإنذار</string>
     <string name="notif_channel_timer_grace_name">تذكير مؤقت الأمان</string>
     <string name="notif_channel_timer_grace_desc">تذكير صوتي للتأكيد قبل تصعيد مؤقت الأمان</string>
-    <string name="notif_timer_grace_title">تأكيد مؤقت الأمان</string>
+    <string name="notif_timer_grace_title">مطلوب تأكيد السلامة</string>
     <string name="notif_timer_grace_text">اضغط الآن لتأكيد أنك بخير قبل التصعيد</string>
     <string name="notif_channel_fgs_blocked_name">تنبيهات تتطلب إجراءً</string>
     <string name="notif_channel_fgs_blocked_desc">تنبيهات عند تقييد نظام أندرويد تشغيل خدمة الأمان في الخلفية</string>
-    <string name="notif_fgs_blocked_title">مطلوب إجراء: اضغط لاستئناف الحماية</string>
+    <string name="notif_fgs_blocked_title">مطلوب إجراء — اضغط للبدء</string>
     <string name="notif_fgs_blocked_text">قيّد أندرويد التشغيل في الخلفية لـ \u2066%1$s\u2069. اضغط لفتح كام نام.</string>
     <string name="notif_channel_tracking_name">مزامنة الموقع</string>
     <string name="notif_channel_tracking_desc">تحديثات دورية للموقع في الخلفية</string>
@@ -40,6 +40,7 @@
     <string name="action_back">رجوع</string>
     <string name="action_exit">خروج</string>
     <string name="action_stop">إيقاف</string>
+    <string name="action_verify">تحقّق</string>
     <string name="action_cancel">إلغاء</string>
     <string name="action_dismiss">إخفاء</string>
     <string name="action_im_safe">أنا بخير</string>
@@ -713,4 +714,15 @@
     <string name="settings_about_build_version">الإصدار</string>
     <string name="settings_about_build_flavor">النسخة</string>
     <string name="settings_about_build_api">واجهة أندرويد ⁦API⁩</string>
+
+    <!-- T-37: Lock-Screen Charger Alarm Overlay & Notifications -->
+    <string name="notif_alarm_text_charger_tap_verify">تم فصل الشاحن — اضغط للتحقق وإسكات الإنذار</string>
+    <string name="charger_alarm_header">تم فصل الشاحن</string>
+    <string name="charger_alarm_siren_indicator">صفارة الإنذار نشطة بمستوى صوت مقفل</string>
+    <string name="charger_alarm_siren_subtitle">أكّد هويتك لإسكات صفارة الإنذار.</string>
+    <string name="charger_alarm_verify_cta">التحقق من الهوية لإسكات الإنذار</string>
+    <string name="charger_alarm_pin_prompt">أدخل رمز الخزنة المكوّن من \u20666\u2069 أرقام</string>
+    <string name="charger_alarm_pin_missing">لم يتم إعداد رمز للخزنة. افتح كام نام لتعيين رمز أو استخدم البصمة.</string>
+    <string name="charger_alarm_biometric_title">إسكات إنذار الشاحن</string>
+    <string name="charger_alarm_biometric_subtitle">أكّد هويتك لإيقاف صفارة الإنذار.</string>
 </resources>

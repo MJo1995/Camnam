@@ -7,16 +7,19 @@ import com.camnam.app.data.SimulationLogStore
 import com.camnam.app.direct.AndroidDirectTelemetryPort
 import com.camnam.app.direct.AndroidDirectTrackingServicePort
 import com.camnam.app.direct.DirectCapabilities
+import com.camnam.app.direct.DirectFullScreenIntentGateway
 import com.camnam.app.direct.DirectSafetyEffectGateway
 import com.camnam.app.direct.DirectTelemetryPort
 import com.camnam.app.direct.DirectTrackingServicePort
 import com.camnam.app.direct.admin.AndroidDevicePolicyPort
 import com.camnam.app.direct.admin.AndroidIntruderCameraPort
+import com.camnam.app.direct.admin.AndroidRecoveryLockLauncher
+import com.camnam.app.direct.admin.AndroidRecoveryOverlayPlatformPort
 import com.camnam.app.direct.admin.DevicePolicyPort
 import com.camnam.app.direct.admin.DirectDeviceAdminGateway
 import com.camnam.app.direct.admin.IntruderCameraPort
 import com.camnam.app.direct.admin.RecoveryLockLauncher
-import com.camnam.app.direct.admin.UnwiredRecoveryLockLauncher
+import com.camnam.app.direct.admin.RecoveryOverlayPlatformPort
 import com.camnam.app.direct.battery.AndroidBatteryReceiverPort
 import com.camnam.app.direct.battery.BatteryReceiverPort
 import com.camnam.app.direct.battery.DirectBatteryAlertGateway
@@ -44,6 +47,7 @@ import com.camnam.app.gateway.CallDispatchGateway
 import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.FlavorCapabilities
 import com.camnam.app.gateway.FlavorSafetyEffectGateway
+import com.camnam.app.gateway.FullScreenIntentGateway
 import com.camnam.app.gateway.RemoteGpsGateway
 import com.camnam.app.gateway.SimMonitorGateway
 import com.camnam.app.gateway.SmsDispatchGateway
@@ -98,7 +102,21 @@ abstract class FlavorBindingsModule {
 
     @Binds
     @Singleton
-    abstract fun bindRecoveryLockLauncher(impl: UnwiredRecoveryLockLauncher): RecoveryLockLauncher
+    abstract fun bindRecoveryOverlayPlatformPort(
+        impl: AndroidRecoveryOverlayPlatformPort,
+    ): RecoveryOverlayPlatformPort
+
+    @Binds
+    @Singleton
+    abstract fun bindRecoveryLockLauncher(
+        impl: AndroidRecoveryLockLauncher,
+    ): RecoveryLockLauncher
+
+    @Binds
+    @Singleton
+    abstract fun bindFullScreenIntentGateway(
+        impl: DirectFullScreenIntentGateway,
+    ): FullScreenIntentGateway
 
     @Binds
     @Singleton

@@ -1,5 +1,6 @@
 package com.camnam.app.ui.navigation
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -67,6 +68,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -87,6 +89,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.camnam.app.R
+import com.camnam.app.ui.alarm.ChargerAlarmActivity
 import com.camnam.app.ui.antitheft.AntiTheftScreen
 import com.camnam.app.ui.antitheft.AntiTheftViewModel
 import com.camnam.app.ui.components.SecureFlagEffect
@@ -330,6 +333,33 @@ fun MainShell(
         }
     }
 
+    val context = LocalContext.current
+    val openChargerAlarmOverlay: () -> Unit = remember(context) {
+        {
+            val intent = Intent(context, ChargerAlarmActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            runCatching { context.startActivity(intent) }
+        }
+    }
+    val shellLifecycleOwner = LocalLifecycleOwner.current
+    var lastAutoOpenedChargerAlarmElapsedMs by androidx.compose.runtime.saveable.rememberSaveable {
+        androidx.compose.runtime.mutableStateOf<Long?>(null)
+    }
+    LaunchedEffect(showShellChrome, uiState.activeChargerAlarmTriggeredAtElapsedMs, shellLifecycleOwner) {
+        val triggeredAt = uiState.activeChargerAlarmTriggeredAtElapsedMs
+        if (triggeredAt == null) {
+            lastAutoOpenedChargerAlarmElapsedMs = null
+        } else if (showShellChrome && triggeredAt != lastAutoOpenedChargerAlarmElapsedMs) {
+            shellLifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                if (triggeredAt != lastAutoOpenedChargerAlarmElapsedMs) {
+                    lastAutoOpenedChargerAlarmElapsedMs = triggeredAt
+                    openChargerAlarmOverlay()
+                }
+            }
+        }
+    }
+
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -350,6 +380,7 @@ fun MainShell(
                     onOpenSafetyTimer = actions.openSafetyTimer,
                     onOpenSosCountdown = actions.openSosCountdown,
                     onOpenSosActive = actions.openSosActive,
+                    onOpenChargerAlarm = openChargerAlarmOverlay,
                     onStopRecording = viewModel::stopStealthRecording,
                     onCancelSosCountdown = viewModel::cancelSosCountdown,
                     onSafeStop = viewModel::triggerSafeStop,
@@ -834,6 +865,7 @@ private fun GlobalPinnedBanners(
     onOpenSafetyTimer: () -> Unit,
     onOpenSosCountdown: () -> Unit,
     onOpenSosActive: () -> Unit,
+    onOpenChargerAlarm: () -> Unit = {},
     onStopRecording: () -> Unit,
     onCancelSosCountdown: () -> Unit,
     onSafeStop: () -> Unit,
@@ -1076,12 +1108,26 @@ private fun GlobalPinnedBanners(
                     }
                 },
             )
-            // ChargerAlarm requires Biometric/PIN authentication; never render an unauthenticated stop button.
+            // ChargerAlarm requires Biometric/PIN authentication; banner opens ChargerAlarmActivity, never stops directly.
             ActiveSafetyBanner.ChargerAlarm -> BannerSurface(
                 backgroundColor = CamNamColors.SosCrimson,
                 contentColor = CamNamColors.OnSos,
                 applyTopInset = nextTopInsetFlag(),
                 text = stringResource(R.string.banner_state_charger_alarm),
+                onClick = onOpenChargerAlarm,
+                trailingAction = {
+                    TextButton(
+                        onClick = onOpenChargerAlarm,
+                        modifier = Modifier.heightIn(min = CamNamSpacing.MinTouchTarget),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_verify),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CamNamColors.OnSos,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                },
             )
             ActiveSafetyBanner.ManualSiren -> BannerSurface(
                 backgroundColor = CamNamColors.SosContainer,

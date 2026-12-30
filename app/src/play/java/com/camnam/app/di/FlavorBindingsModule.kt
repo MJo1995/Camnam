@@ -5,6 +5,7 @@ import com.camnam.app.gateway.CallDispatchGateway
 import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.FlavorCapabilities
 import com.camnam.app.gateway.FlavorSafetyEffectGateway
+import com.camnam.app.gateway.FullScreenIntentGateway
 import com.camnam.app.gateway.RemoteGpsGateway
 import com.camnam.app.gateway.SimMonitorGateway
 import com.camnam.app.gateway.SmsDispatchGateway
@@ -13,6 +14,7 @@ import com.camnam.app.play.NoOpBatteryAlertGateway
 import com.camnam.app.play.NoOpCallDispatchGateway
 import com.camnam.app.play.NoOpDeviceAdminGateway
 import com.camnam.app.play.NoOpFlavorSafetyEffectGateway
+import com.camnam.app.play.NoOpFullScreenIntentGateway
 import com.camnam.app.play.NoOpRemoteGpsGateway
 import com.camnam.app.play.NoOpSimMonitorGateway
 import com.camnam.app.play.NoOpSmsDispatchGateway
@@ -67,6 +69,12 @@ abstract class FlavorBindingsModule {
     abstract fun bindFlavorSafetyEffectGateway(
         impl: NoOpFlavorSafetyEffectGateway,
     ): FlavorSafetyEffectGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindFullScreenIntentGateway(
+        impl: NoOpFullScreenIntentGateway,
+    ): FullScreenIntentGateway
 
     @Binds
     @Singleton

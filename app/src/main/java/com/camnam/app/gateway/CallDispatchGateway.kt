@@ -18,4 +18,13 @@ interface CallDispatchGateway {
         phoneNumber: String,
         isUserInitiatedTap: Boolean = false,
     ): CallDispatchResult
+
+    suspend fun placeEmergencyCall(
+        phoneNumber: String,
+        isUserInitiatedTap: Boolean = false,
+        enableSpeakerphone: Boolean?,
+    ): CallDispatchResult = placeEmergencyCall(
+        phoneNumber = phoneNumber,
+        isUserInitiatedTap = isUserInitiatedTap,
+    )
 }

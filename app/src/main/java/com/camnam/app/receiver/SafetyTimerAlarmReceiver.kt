@@ -4,8 +4,10 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import com.camnam.app.compat.NotificationCompatExt
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.coordinator.SafetyEvent
+import com.camnam.app.coordinator.SafetyState
 import com.camnam.app.coordinator.SafetyTimerStatus
 import com.camnam.app.di.ApplicationScope
 import com.camnam.app.di.IoDispatcher
@@ -19,7 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Shared non-exported exact-alarm receiver for Automatic Safety Timer expiry
+ * Shared non-exported exact-alarm & notification-action receiver for Automatic Safety Timer
  * (`ARCHITECTURE.md §3.1, §3.3, §6.1`).
  *
  * Uses `goAsync()` + cold-start reconciliation via [BootReconcileOrchestrator] so alarms firing
@@ -48,6 +50,7 @@ class SafetyTimerAlarmReceiver : BroadcastReceiver() {
         if (mapActionToEvent(action = action, elapsedMs = 0L) == null) return
 
         val elapsedMs = SystemClock.elapsedRealtime()
+        val appContext = context.applicationContext
         val pendingResult = goAsync()
         applicationScope.launch(ioDispatcher) {
             try {
@@ -56,6 +59,12 @@ class SafetyTimerAlarmReceiver : BroadcastReceiver() {
                     elapsedMs = elapsedMs,
                     bootReconcileOrchestrator = bootReconcileOrchestrator,
                     safetyCoordinator = safetyCoordinator,
+                    onCancelGraceNotification = {
+                        NotificationCompatExt.cancelNotification(
+                            appContext,
+                            NotificationCompatExt.NotificationIds.SAFETY_TIMER_GRACE,
+                        )
+                    },
                 )
             } finally {
                 pendingResult.finish()
@@ -73,14 +82,17 @@ class SafetyTimerAlarmReceiver : BroadcastReceiver() {
             SafetyTimerEngine.ACTION_GRACE_EXPIRED ->
                 SafetyEvent.SafetyTimerGraceExpired(elapsedMs = elapsedMs)
 
+            SafetyTimerEngine.ACTION_CANCEL_FROM_NOTIFICATION ->
+                SafetyEvent.UiCancelSafetyTimer(elapsedMs = elapsedMs)
+
             else -> null
         }
 
         /**
-         * Cold-process safe handler for Safety Timer alarms (directly unit-testable on JVM):
+         * Cold-process safe handler for Safety Timer alarms and `"I'm Safe"` notification action
+         * (directly unit-testable on JVM):
          * 1. Ensures persisted runtime state is reconciled if the process was freshly spawned.
-         * 2. Dispatches the timer expiry event ONLY if reconciliation did not already advance
-         *    the timer past this stage (avoiding double grace notifications or double escalation).
+         * 2. Dispatches the event ONLY if reconciliation did not already advance past this stage.
          * 3. Awaits reducer settlement and effect draining before returning so `goAsync()`
          *    keeps the broadcast wake window open until alarm scheduling / escalation completes.
          */
@@ -90,8 +102,13 @@ class SafetyTimerAlarmReceiver : BroadcastReceiver() {
             bootReconcileOrchestrator: BootReconcileOrchestrator,
             safetyCoordinator: SafetyCoordinator,
             settleTimeoutMs: Long = SETTLE_TIMEOUT_MS,
+            onCancelGraceNotification: (() -> Unit)? = null,
         ): Boolean {
             val event = mapActionToEvent(action = action, elapsedMs = elapsedMs) ?: return false
+
+            if (event is SafetyEvent.UiCancelSafetyTimer) {
+                onCancelGraceNotification?.invoke()
+            }
 
             bootReconcileOrchestrator.ensureReconciledAndAwaitSettled(settleTimeoutMs)
 
@@ -102,6 +119,10 @@ class SafetyTimerAlarmReceiver : BroadcastReceiver() {
 
                 is SafetyEvent.SafetyTimerGraceExpired ->
                     snapBefore.telemetry.safetyTimer !is SafetyTimerStatus.Inactive
+
+                is SafetyEvent.UiCancelSafetyTimer ->
+                    snapBefore.telemetry.safetyTimer !is SafetyTimerStatus.Inactive ||
+                        snapBefore.state is SafetyState.SafetyTimerAlarm
 
                 else -> false
             }
