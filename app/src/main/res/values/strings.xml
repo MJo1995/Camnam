@@ -148,6 +148,7 @@
     <string name="license_continue_basic">Continue with Basic Mode</string>
     <string name="license_error_malformed">Enter a valid activation code</string>
     <string name="license_error_signature_mismatch">Signature verification failed for this device code</string>
+    <string name="license_error_storage">Unable to save verified license locally. Please try again.</string>
     <string name="license_verified_summary_title">Offline License Active</string>
     <string name="license_verified_summary_body">Tier %1$s verified locally with Ed25519 signature matching this device code.</string>
 

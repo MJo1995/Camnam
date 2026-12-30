@@ -170,7 +170,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 4.2 & Exit Gates), §2.2`, `docs/UI_UX_SPEC.md §1.4`
   - **Done Gate:** `./gradlew lintDirectDebug lintPlayDebug assembleDirectDebug assemblePlayDebug` passes with zero `MissingTranslation`/`ExtraTranslation` errors and the AR/EN `<string>` + `<plurals>` parity script exits `0`
 
-- [ ] **T-26: Build Onboarding & Privacy Pledge (`S01`) and Offline License Activation (`S02`)**
+- [x] **T-26: Build Onboarding & Privacy Pledge (`S01`) and Offline License Activation (`S02`)**
   - **Target:** `src/main` (`com.camnam.app.ui.onboarding.OnboardingScreen`, `LicenseActivationScreen`, ViewModel, EN/AR strings)
   - **Refs:** `docs/UI_UX_SPEC.md §2.1, §3 (S01, S02)`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && ./gradlew lintDirectDebug lintPlayDebug`

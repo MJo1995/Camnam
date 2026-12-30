@@ -146,6 +146,7 @@
     <string name="license_continue_basic">المتابعة بالوضع الأساسي</string>
     <string name="license_error_malformed">أدخل رمز تفعيل صالحاً</string>
     <string name="license_error_signature_mismatch">فشل التحقق من التوقيع لرمز هذا الجهاز</string>
+    <string name="license_error_storage">تعذّر حفظ الترخيص المُتحقَّق منه محلياً. يرجى المحاولة مجدداً.</string>
     <string name="license_verified_summary_title">الترخيص المحلي نشط</string>
     <string name="license_verified_summary_body">تم التحقق محلياً من الفئة \u2066%1$s\u2069 عبر توقيع \u2066Ed25519\u2069 المطابق لرمز هذا الجهاز.</string>
 

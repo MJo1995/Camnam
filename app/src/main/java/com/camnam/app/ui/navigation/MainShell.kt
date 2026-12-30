@@ -74,7 +74,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
@@ -87,6 +89,9 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.camnam.app.R
+import com.camnam.app.ui.onboarding.LicenseActivationScreen
+import com.camnam.app.ui.onboarding.OnboardingLicenseViewModel
+import com.camnam.app.ui.onboarding.OnboardingScreen
 import com.camnam.app.ui.theme.CamNamColors
 import com.camnam.app.ui.theme.CamNamShapes
 import com.camnam.app.ui.theme.CamNamSpacing
@@ -233,10 +238,6 @@ fun MainShell(
             uiState.banners.healthNotice != null
         )
 
-    // Preserve parameter usage until T-26 wires S01 live toggle directly into NavHost.
-    @Suppress("UNUSED_EXPRESSION")
-    onSelectLanguage
-
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
@@ -313,20 +314,56 @@ fun MainShell(
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             composable<CamNamRoute.Onboarding> {
-                                CamNamRoutePlaceholder(
-                                    titleResId = R.string.screen_title_onboarding,
-                                    subtitleResId = R.string.shell_module_ready_subtitle,
-                                    showTopBar = true,
+                                val onboardingVm: OnboardingLicenseViewModel = hiltViewModel()
+                                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                                    onboardingVm.refreshStatus()
+                                }
+                                OnboardingScreen(
+                                    onSelectLanguage = onSelectLanguage,
+                                    onStartSetup = {
+                                        if (onboardingVm.uiState.value.isAlreadyActivated) {
+                                            navController.navigate(
+                                                CamNamRoute.VaultPinSetup(isChangeFlow = false),
+                                            ) {
+                                                launchSingleTop = true
+                                            }
+                                        } else {
+                                            navController.navigate(
+                                                CamNamRoute.LicenseActivation(fromSettings = false),
+                                            ) {
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                    },
                                 )
                             }
                             composable<CamNamRoute.LicenseActivation> { entry ->
                                 val route = entry.toRoute<CamNamRoute.LicenseActivation>()
-                                CamNamRoutePlaceholder(
-                                    titleResId = R.string.screen_title_license,
-                                    subtitleResId = R.string.shell_module_ready_subtitle,
-                                    showTopBar = true,
-                                    showBackButton = route.fromSettings,
+                                val licenseVm: OnboardingLicenseViewModel = hiltViewModel()
+                                LicenseActivationScreen(
+                                    viewModel = licenseVm,
+                                    fromSettings = route.fromSettings,
+                                    showBackButton = route.fromSettings || navController.previousBackStackEntry != null,
+                                    applyTopInset = !hasAnyTopBanner,
                                     onBack = actions.navigateBack,
+                                    onContinue = {
+                                        if (route.fromSettings) {
+                                            actions.navigateBack()
+                                        } else {
+                                            navController.navigate(
+                                                CamNamRoute.VaultPinSetup(isChangeFlow = false),
+                                            ) {
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                    },
+                                    onSkipBasicMode = {
+                                        navController.navigate(
+                                            CamNamRoute.VaultPinSetup(isChangeFlow = false),
+                                        ) {
+                                            launchSingleTop = true
+                                        }
+                                    },
                                 )
                             }
                             composable<CamNamRoute.VaultPinSetup> { entry ->
