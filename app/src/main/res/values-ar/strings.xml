@@ -44,6 +44,42 @@
     <string name="action_dismiss">إخفاء</string>
     <string name="action_im_safe">أنا بخير</string>
 
+    <!-- Shared Actions & Statuses (T-25) -->
+    <string name="action_copy">نسخ</string>
+    <string name="action_paste">لصق</string>
+    <string name="action_continue">متابعة</string>
+    <string name="action_save">حفظ</string>
+    <string name="action_delete">حذف</string>
+    <string name="action_confirm">تأكيد</string>
+    <string name="action_retry">إعادة المحاولة</string>
+    <string name="action_fix">إصلاح</string>
+    <string name="action_close">إغلاق</string>
+    <string name="action_recheck">إعادة الفحص</string>
+    <string name="action_export">تصدير</string>
+    <string name="action_start">بدء</string>
+    <string name="action_arm">تفعيل</string>
+    <string name="action_disarm">إلغاء التفعيل</string>
+    <string name="action_enable">تشغيل</string>
+    <string name="action_disable">تعطيل</string>
+
+    <string name="status_ready">جاهز</string>
+    <string name="status_unverified">غير موثّق</string>
+    <string name="status_verified">تم التحقق</string>
+    <string name="status_active">نشط</string>
+    <string name="status_standby">في وضع الاستعداد</string>
+    <string name="status_offline">دون إنترنت</string>
+    <string name="status_plugged_in">متصل بالشاحن</string>
+    <string name="status_unplugged">غير متصل بالشاحن</string>
+
+    <!-- Neutral Presence Icon Labels (T-25 / S12) -->
+    <string name="neutral_icon_sync">مزامنة النظام</string>
+    <string name="neutral_icon_gear">الإعدادات</string>
+    <string name="neutral_icon_shield">درع</string>
+    <string name="neutral_icon_note">ملاحظات</string>
+
+    <!-- Language Toggle (T-25 / S01 / S12) -->
+    <string name="lang_toggle_content_desc">تبديل لغة التطبيق بين الإنجليزية والعربية</string>
+
     <string name="readiness_pill_ready">جاهز</string>
     <string name="readiness_pill_warning">راجع الإعداد</string>
     <string name="readiness_pill_error">إجراء مطلوب</string>
@@ -81,12 +117,109 @@
     <string name="screen_title_settings">الإعدادات والظهور المحايد</string>
     <string name="shell_module_ready_subtitle">المحرك الأساسي متصل وجاهز لإعداد الواجهة في الخطوة القادمة.</string>
 
+    <!-- S01: Onboarding & Privacy Pledge (T-25 / T-26) -->
+    <string name="onboarding_title" formatted="false">حماية شخصية دون إنترنت \u2066100%\u2069</string>
+    <string name="onboarding_subtitle">تسجيل خاص وتخزين مشفّر وحماية دون إنترنت مع انعدام كامل للاتصال بالشبكة.</string>
+    <string name="onboarding_pledge_offline_title" formatted="false">ضمان \u20660%\u2069 إنترنت</string>
+    <string name="onboarding_pledge_offline_body">تمت إزالة صلاحيات \u2066INTERNET\u2069 و\u2066ACCESS_NETWORK_STATE\u2069 و\u2066ACCESS_WIFI_STATE\u2069 عند البناء. دون سحابة أو حسابات أو تحليلات.</string>
+    <string name="onboarding_pledge_vault_title">خزنة محلية مشفّرة</string>
+    <string name="onboarding_pledge_vault_body">تبقى الفيديوهات وصور المتطفلين داخل تخزين التطبيق الخاص المشفّر بـ \u2066AES-256-GCM\u2069 ومخفية عن المعرض.</string>
+    <string name="onboarding_pledge_banking_title">دون تعارض مع تطبيقات البنوك</string>
+    <string name="onboarding_pledge_banking_body">يستخدم خدمة خفيفة قائمة على الأحداث من نوع \u2066specialUse\u2069 ودون أي استخدام لـ \u2066AccessibilityService\u2069 لمنع التعارض مع تطبيقات البنوك.</string>
+    <string name="onboarding_os_privacy_note">تبقى نقطة الخصوصية في \u2066Android 12–16\u2069 والإشعار المحايد ظاهرَين وفق قواعد أمان النظام.</string>
+    <string name="onboarding_start_setup">ابدأ الإعداد</string>
+
+    <!-- S02: Offline License Activation (T-25 / T-26) -->
+    <string name="license_status_checking">جاري التحقق من الترخيص المحلي…</string>
+    <string name="license_status_unverified">غير موثّق</string>
+    <string name="license_status_activated">مُفعّل — موثّق عبر \u2066Ed25519\u2069</string>
+    <string name="license_status_invalid">توقيع غير صالح</string>
+    <string name="license_device_code_label">رمز جهازك الثابت</string>
+    <string name="license_device_code_helper">يُحسب محلياً على هذا الجهاز ولا يُرسل لأي جهة أبداً.</string>
+    <string name="license_device_code_copied">تم نسخ رمز الجهاز</string>
+    <string name="license_device_code_loading">جاري التوليد…</string>
+    <string name="license_input_label">رمز التفعيل دون إنترنت</string>
+    <string name="license_input_placeholder">الصق توقيع التفعيل \u2066Ed25519\u2069</string>
+    <string name="license_clipboard_empty">الحافظة فارغة</string>
+    <string name="license_verify_offline">تحقّق دون إنترنت</string>
+    <string name="license_verifying">جاري التحقق دون إنترنت…</string>
+    <string name="license_continue_basic">المتابعة بالوضع الأساسي</string>
+    <string name="license_error_malformed">أدخل رمز تفعيل صالحاً</string>
+    <string name="license_error_signature_mismatch">فشل التحقق من التوقيع لرمز هذا الجهاز</string>
+    <string name="license_verified_summary_title">الترخيص المحلي نشط</string>
+    <string name="license_verified_summary_body">تم التحقق محلياً من الفئة \u2066%1$s\u2069 عبر توقيع \u2066Ed25519\u2069 المطابق لرمز هذا الجهاز.</string>
+
+    <!-- Shared Bilingual Plurals (6 Arabic CLDR forms) -->
     <plurals name="banner_state_sos_active">
         <item quantity="zero">الطوارئ نشطة • لا توجد جهات اتصال</item>
         <item quantity="one">الطوارئ نشطة • جهة اتصال واحدة</item>
-        <item quantity="two">الطوارئ نشطة • جهتان</item>
+        <item quantity="two">الطوارئ نشطة • جهتا اتصال</item>
         <item quantity="few">الطوارئ نشطة • \u2066%1$d\u2069 جهات اتصال</item>
         <item quantity="many">الطوارئ نشطة • \u2066%1$d\u2069 جهة اتصال</item>
         <item quantity="other">الطوارئ نشطة • \u2066%1$d\u2069 جهة اتصال</item>
+    </plurals>
+    <plurals name="plural_contacts_count">
+        <item quantity="zero">لا توجد جهات اتصال</item>
+        <item quantity="one">جهة اتصال واحدة</item>
+        <item quantity="two">جهتا اتصال</item>
+        <item quantity="few">\u2066%1$d\u2069 جهات اتصال</item>
+        <item quantity="many">\u2066%1$d\u2069 جهة اتصال</item>
+        <item quantity="other">\u2066%1$d\u2069 جهة اتصال</item>
+    </plurals>
+    <plurals name="plural_failed_unlocks">
+        <item quantity="zero">لا توجد محاولات فتح فاشلة</item>
+        <item quantity="one">محاولة فتح فاشلة واحدة</item>
+        <item quantity="two">محاولتا فتح فاشلتان</item>
+        <item quantity="few">\u2066%1$d\u2069 محاولات فتح فاشلة</item>
+        <item quantity="many">\u2066%1$d\u2069 محاولة فتح فاشلة</item>
+        <item quantity="other">\u2066%1$d\u2069 محاولة فتح فاشلة</item>
+    </plurals>
+    <plurals name="plural_recordings_count">
+        <item quantity="zero">لا توجد تسجيلات</item>
+        <item quantity="one">تسجيل واحد</item>
+        <item quantity="two">تسجيلان</item>
+        <item quantity="few">\u2066%1$d\u2069 تسجيلات</item>
+        <item quantity="many">\u2066%1$d\u2069 تسجيلاً</item>
+        <item quantity="other">\u2066%1$d\u2069 تسجيل</item>
+    </plurals>
+    <plurals name="plural_minutes_count">
+        <item quantity="zero">\u20660\u2069 دقيقة</item>
+        <item quantity="one">دقيقة واحدة</item>
+        <item quantity="two">دقيقتان</item>
+        <item quantity="few">\u2066%1$d\u2069 دقائق</item>
+        <item quantity="many">\u2066%1$d\u2069 دقيقة</item>
+        <item quantity="other">\u2066%1$d\u2069 دقيقة</item>
+    </plurals>
+    <plurals name="plural_seconds_count">
+        <item quantity="zero">\u20660\u2069 ثانية</item>
+        <item quantity="one">ثانية واحدة</item>
+        <item quantity="two">ثانيتان</item>
+        <item quantity="few">\u2066%1$d\u2069 ثوانٍ</item>
+        <item quantity="many">\u2066%1$d\u2069 ثانية</item>
+        <item quantity="other">\u2066%1$d\u2069 ثانية</item>
+    </plurals>
+    <plurals name="plural_readiness_warnings">
+        <item quantity="zero">لا توجد تحذيرات</item>
+        <item quantity="one">تحذير واحد</item>
+        <item quantity="two">تحذيران</item>
+        <item quantity="few">\u2066%1$d\u2069 تحذيرات</item>
+        <item quantity="many">\u2066%1$d\u2069 تحذيراً</item>
+        <item quantity="other">\u2066%1$d\u2069 تحذير</item>
+    </plurals>
+    <plurals name="plural_readiness_blockers">
+        <item quantity="zero">لا توجد عوائق حرجة</item>
+        <item quantity="one">عائق حرج واحد</item>
+        <item quantity="two">عائقان حرجان</item>
+        <item quantity="few">\u2066%1$d\u2069 عوائق حرجة</item>
+        <item quantity="many">\u2066%1$d\u2069 عائقاً حرجاً</item>
+        <item quantity="other">\u2066%1$d\u2069 عائق حرج</item>
+    </plurals>
+    <plurals name="plural_selected_items">
+        <item quantity="zero">لم يتم تحديد أي عنصر</item>
+        <item quantity="one">تم تحديد عنصر واحد</item>
+        <item quantity="two">تم تحديد عنصرين</item>
+        <item quantity="few">تم تحديد \u2066%1$d\u2069 عناصر</item>
+        <item quantity="many">تم تحديد \u2066%1$d\u2069 عنصراً</item>
+        <item quantity="other">تم تحديد \u2066%1$d\u2069 عنصر</item>
     </plurals>
 </resources>

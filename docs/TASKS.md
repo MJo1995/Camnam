@@ -165,7 +165,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/UI_UX_SPEC.md §1.1–§1.4, §2.1–§2.3, §5.1–§5.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 
-- [ ] **T-25: Author Shared Core Bilingual Strings (`<string>` + `<plurals>`), Neutral Monochrome Icons & Lint Parity Enforcement**
+- [x] **T-25: Author Shared Core Bilingual Strings (`<string>` + `<plurals>`), Neutral Monochrome Icons & Lint Parity Enforcement**
   - **Target:** `src/main` (`app/src/main/res/values/strings.xml`, `app/src/main/res/values-ar/strings.xml`, neutral monochrome drawables, `MissingTranslation`/`ExtraTranslation` lint error config in `app/build.gradle.kts`)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 4.2 & Exit Gates), §2.2`, `docs/UI_UX_SPEC.md §1.4`
   - **Done Gate:** `./gradlew lintDirectDebug lintPlayDebug assembleDirectDebug assemblePlayDebug` passes with zero `MissingTranslation`/`ExtraTranslation` errors and the AR/EN `<string>` + `<plurals>` parity script exits `0`

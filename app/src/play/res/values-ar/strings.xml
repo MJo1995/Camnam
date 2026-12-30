@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Play-safe override: omits direct-only intruder photos copy -->
+    <string name="onboarding_pledge_vault_body">تبقى الفيديوهات داخل تخزين التطبيق الخاص المشفّر بـ \u2066AES-256-GCM\u2069 ومخفية عن المعرض.</string>
+</resources>

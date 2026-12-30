@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Play-safe override: omits direct-only intruder photos copy -->
+    <string name="onboarding_pledge_vault_body">Videos stay in app-private AES-256-GCM storage, completely invisible to your Gallery.</string>
+</resources>
