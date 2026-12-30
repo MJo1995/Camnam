@@ -78,6 +78,9 @@ class MainShellViewModel internal constructor(
         elapsedClockMs = SystemClock::elapsedRealtime,
     )
 
+    @Volatile
+    private var latestConfigPrefs: ConfigPreferences = ConfigPreferences()
+
     private val _uiState = MutableStateFlow(
         MainShellUiState(
             readinessLevel = runCatching { readinessSummaryProvider.evaluateBaselineReadiness() }
@@ -101,7 +104,11 @@ class MainShellViewModel internal constructor(
             ) { configPrefs, securityPrefs, snapshot ->
                 Triple(configPrefs, securityPrefs, snapshot)
             }.collect { (configPrefs, securityPrefs, snapshot: SafetySnapshot) ->
+                latestConfigPrefs = configPrefs
                 val state = snapshot.state
+                val readinessLevel = runCatching {
+                    readinessSummaryProvider.evaluateReadiness(configPrefs)
+                }.getOrDefault(ReadinessBadgeLevel.WARNING)
                 _uiState.update { current ->
                     val latchedStartGate = when (current.startGate) {
                         StartGateState.Loading -> StartGateState.Ready(
@@ -119,6 +126,7 @@ class MainShellViewModel internal constructor(
                             persistedSimulationEnabled = configPrefs.safeSimulationModeEnabled,
                         ),
                         neutralAppTitle = configPrefs.neutralNotificationTitle.trim(),
+                        readinessLevel = readinessLevel,
                         activeSosCountdownSessionId = (state as? com.camnam.app.coordinator.SafetyState.SosCountdown)?.sessionId,
                         activeSosActiveSessionId = (state as? com.camnam.app.coordinator.SafetyState.SosActive)?.sessionId,
                     )
@@ -128,7 +136,7 @@ class MainShellViewModel internal constructor(
     }
 
     fun refreshReadiness() {
-        val level = runCatching { readinessSummaryProvider.evaluateBaselineReadiness() }
+        val level = runCatching { readinessSummaryProvider.evaluateReadiness(latestConfigPrefs) }
             .getOrDefault(ReadinessBadgeLevel.WARNING)
         _uiState.update { it.copy(readinessLevel = level) }
     }

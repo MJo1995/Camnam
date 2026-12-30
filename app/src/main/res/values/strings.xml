@@ -434,4 +434,140 @@
         <item quantity="one">Trusted %1$d active SIM</item>
         <item quantity="other">Trusted %1$d active SIMs</item>
     </plurals>
+
+    <!-- S10: Readiness Shield Dashboard (T-34) -->
+    <string name="readiness_action_recheck">Re-check</string>
+    <string name="readiness_rechecked_snackbar">Readiness checks refreshed.</string>
+    <string name="readiness_progress_fraction">%1$d / %2$d Ready</string>
+    <string name="readiness_action_fix">Fix</string>
+    <string name="readiness_action_open">Open</string>
+    <string name="readiness_status_ready_cd">Ready</string>
+    <string name="readiness_status_warning_cd">Warning</string>
+    <string name="readiness_status_blocker_cd">Critical blocker</string>
+    <string name="readiness_settings_open_failed">Could not open device settings.</string>
+    <string name="readiness_dialog_cancel">Cancel</string>
+    <string name="readiness_dialog_continue">Continue</string>
+    <string name="readiness_dialog_open_app_info">Open App Info</string>
+
+    <string name="readiness_group_runtime_title">Runtime Permissions</string>
+    <string name="readiness_check_camera_title">Camera</string>
+    <string name="readiness_check_camera_subtitle">Required for stealth background video recording.</string>
+    <string name="readiness_check_mic_title">Microphone</string>
+    <string name="readiness_check_mic_subtitle_required">Required while audio recording is enabled.</string>
+    <string name="readiness_check_mic_subtitle_optional">Optional while audio recording is turned off.</string>
+    <string name="readiness_check_notifications_title">Notifications</string>
+    <string name="readiness_check_notifications_subtitle">Required for foreground service status and safety alerts.</string>
+    <string name="readiness_check_location_title">Location (All the Time)</string>
+    <string name="readiness_check_location_subtitle_fg">Step 1 of 2: Grant precise foreground location first.</string>
+    <string name="readiness_check_location_subtitle_bg">Step 2 of 2: Allow all-the-time location for screen-off SOS &amp; anti-theft tracking.</string>
+    <string name="readiness_check_location_subtitle_ready">Precise and background location granted for offline GPS tracking.</string>
+    <string name="readiness_check_sms_title">SMS Send &amp; Receive</string>
+    <string name="readiness_check_sms_subtitle">Required for offline SOS alerts and remote SMS anti-theft commands.</string>
+    <string name="readiness_check_phone_title">Phone Call &amp; SIM State</string>
+    <string name="readiness_check_phone_subtitle">Enables SOS auto-call, callback alerts, and SIM-change protection.</string>
+
+    <string name="readiness_bg_location_dialog_title">Allow Background Location</string>
+    <string name="readiness_bg_location_dialog_body">Foreground location is granted. On the next screen, choose &quot;Allow all the time&quot; so CamNam can acquire offline GPS during screen-off SOS or anti-theft tracking.</string>
+    <string name="readiness_perm_blocked_dialog_title">Permission Requires App Info</string>
+    <string name="readiness_perm_blocked_dialog_body">Android blocked the permission prompt. Open App Info &gt; Permissions to enable this access manually.</string>
+    <string name="readiness_perm_blocked_sms_restricted_body">Android 15–16 locks SMS permissions for sideloaded APKs until unlocked. Open App Info, tap the 3-dot menu, choose &quot;Allow restricted settings&quot;, then grant SMS under Permissions.</string>
+    <string name="readiness_perm_blocked_location_precise_body">Approximate location was granted, but Precise location is required for accurate offline GPS coordinates. Open App Info &gt; Permissions &gt; Location and enable &quot;Use precise location&quot;.</string>
+
+    <string name="readiness_group_special_title">Security &amp; Special OS Access</string>
+    <string name="readiness_check_lock_screen_title">Secure Lock Screen</string>
+    <string name="readiness_check_lock_screen_subtitle">Protects your device and vault with a PIN, pattern, or biometric lock.</string>
+    <string name="readiness_check_exact_alarms_title">Exact Alarms</string>
+    <string name="readiness_check_exact_alarms_subtitle">Ensures the Automatic Safety Timer triggers on time while idle.</string>
+    <string name="readiness_check_dnd_title">Do Not Disturb Override</string>
+    <string name="readiness_check_dnd_subtitle">Allows emergency and charger alarms to sound through silent or DND mode.</string>
+    <string name="readiness_check_device_admin_title">Device Administrator</string>
+    <string name="readiness_check_device_admin_subtitle">Enables remote lock, 3-fail intruder capture, and uninstall hardening.</string>
+    <string name="readiness_check_overlay_title">Display Over Other Apps</string>
+    <string name="readiness_check_overlay_subtitle">Required for the Android 14–16 lock-screen 4x Power trampoline.</string>
+    <string name="readiness_check_fsi_title">Full-Screen Intent Alerts</string>
+    <string name="readiness_check_fsi_subtitle">Required on Android 14+ to display urgent lock-screen alarm overlays.</string>
+
+    <string name="readiness_restricted_guide_title">Restricted Settings Unlock Guide</string>
+    <string name="readiness_restricted_guide_subtitle_api33">Sideloaded APKs on Android 13+ lock Device Admin until allowed in App Info.</string>
+    <string name="readiness_restricted_guide_subtitle_api35">Sideloaded APKs on Android 15–16 lock Device Admin and SMS until allowed in App Info.</string>
+    <string name="readiness_restricted_guide_step1">1. Tap &quot;Open App Info&quot; below.</string>
+    <string name="readiness_restricted_guide_step2">2. Tap the 3-dot menu in the top corner of App Info.</string>
+    <string name="readiness_restricted_guide_step3">3. Tap &quot;Allow restricted settings&quot; and confirm with your device lock.</string>
+    <string name="readiness_restricted_guide_expand_cd">Expand guide</string>
+    <string name="readiness_restricted_guide_collapse_cd">Collapse guide</string>
+
+    <string name="readiness_group_power_title">4x Power Button Conflict Guide</string>
+    <string name="readiness_power_bullet_disable_gestures">Disable Double-press Power for Camera and Double-press Side Key for Wallet or Apps so OS shortcuts do not intercept rapid presses.</string>
+    <string name="readiness_power_bullet_timing">CamNam listens for 4 rapid screen-toggle presses within 5 seconds—keep a pause so you do not trigger Android\&apos;s built-in 5-press Emergency SOS.</string>
+    <string name="readiness_power_confirm_checkbox">I\&apos;ve Disabled Conflicting Gestures</string>
+    <string name="readiness_power_open_gestures">Open Gestures Settings</string>
+    <string name="readiness_power_test_simulation">Test in Safe Simulation</string>
+
+    <string name="readiness_group_oem_title">OEM Background Persistence Guide</string>
+    <string name="readiness_group_oem_subtitle">Auto-selected for your device. Switch tabs if your sub-brand uses a different OS skin.</string>
+    <string name="readiness_oem_chip_samsung">Samsung</string>
+    <string name="readiness_oem_chip_xiaomi">Xiaomi</string>
+    <string name="readiness_oem_chip_oneplus_oppo">OnePlus / Oppo</string>
+    <string name="readiness_oem_chip_realme">Realme</string>
+    <string name="readiness_oem_chip_motorola">Motorola</string>
+    <string name="readiness_oem_chip_pixel">Pixel</string>
+
+    <string name="readiness_oem_samsung_battery_title">Set Battery to Unrestricted</string>
+    <string name="readiness_oem_samsung_battery_desc">App Info &gt; Battery &gt; Unrestricted.</string>
+    <string name="readiness_oem_samsung_never_sleep_title">Add to Never Auto Sleeping Apps</string>
+    <string name="readiness_oem_samsung_never_sleep_desc">Battery &gt; Background usage limits &gt; Never auto sleeping apps &gt; add CamNam.</string>
+    <string name="readiness_oem_samsung_side_button_title">Disable Side Button Double Press</string>
+    <string name="readiness_oem_samsung_side_button_desc">Advanced Features &gt; Side button &gt; turn off Double press (Camera/Wallet conflict).</string>
+    <string name="readiness_oem_samsung_recents_title">Keep Open in Recents</string>
+    <string name="readiness_oem_samsung_recents_desc">Open Recents &gt; tap the CamNam icon &gt; Keep open. CamNam stays visible in Recents during Standby specifically so you can pin it.</string>
+
+    <string name="readiness_oem_xiaomi_autostart_title">Enable Autostart</string>
+    <string name="readiness_oem_xiaomi_autostart_desc">App Info &gt; Autostart &gt; turn on so background protection survives reboots.</string>
+    <string name="readiness_oem_xiaomi_battery_title">Set Battery Saver to No Restrictions</string>
+    <string name="readiness_oem_xiaomi_battery_desc">App Info &gt; Battery saver &gt; No restrictions.</string>
+    <string name="readiness_oem_xiaomi_popups_title">Allow Background Pop-Up Windows</string>
+    <string name="readiness_oem_xiaomi_popups_desc">App Info &gt; Other permissions &gt; Display pop-up windows while running in the background.</string>
+    <string name="readiness_oem_xiaomi_power_title">Disable Power Double-Press Shortcut</string>
+    <string name="readiness_oem_xiaomi_power_desc">Additional settings &gt; Gesture shortcuts &gt; disable Double press power button.</string>
+    <string name="readiness_oem_xiaomi_recents_title">Lock CamNam in Recents</string>
+    <string name="readiness_oem_xiaomi_recents_desc">Open Recents &gt; long-press CamNam card &gt; tap Lock. CamNam stays visible in Recents during Standby specifically so you can pin it.</string>
+
+    <string name="readiness_oem_oplus_bg_title">Allow Background Activity</string>
+    <string name="readiness_oem_oplus_bg_desc">App Info &gt; Battery usage &gt; Allow background activity.</string>
+    <string name="readiness_oem_oplus_autolaunch_title">Allow Auto-Launch</string>
+    <string name="readiness_oem_oplus_autolaunch_desc">App Info &gt; Battery usage &gt; Allow auto-launch.</string>
+    <string name="readiness_oem_oplus_pause_unused_title">Disable Pause App Activity If Unused</string>
+    <string name="readiness_oem_oplus_pause_unused_desc">App Info &gt; turn off &quot;Pause app activity if unused&quot;.</string>
+    <string name="readiness_oem_oplus_power_title">Disable Power Double-Click Shortcut</string>
+    <string name="readiness_oem_oplus_power_desc">System settings &gt; Power button &gt; turn off Double-click for Camera/Wallet.</string>
+    <string name="readiness_oem_oplus_recents_title">Lock CamNam in Recents</string>
+    <string name="readiness_oem_oplus_recents_desc">Open Recents &gt; 3-dot menu on CamNam &gt; Lock. CamNam stays visible in Recents during Standby specifically so you can pin it.</string>
+
+    <string name="readiness_oem_realme_bg_autolaunch_title">Allow Background Activity &amp; Auto-Launch</string>
+    <string name="readiness_oem_realme_bg_autolaunch_desc">App Management &gt; Battery usage &gt; Allow foreground &amp; background activity and Allow auto-launch.</string>
+    <string name="readiness_oem_realme_pause_unused_title">Disable Pause App Activity If Unused</string>
+    <string name="readiness_oem_realme_pause_unused_desc">App Info &gt; turn off &quot;Pause app activity if unused&quot;.</string>
+    <string name="readiness_oem_realme_power_title">Disable Power Double-Press Shortcut</string>
+    <string name="readiness_oem_realme_power_desc">System settings &gt; Power button &gt; disable double-press shortcut.</string>
+    <string name="readiness_oem_realme_recents_title">Lock CamNam in Recents</string>
+    <string name="readiness_oem_realme_recents_desc">Open Recents &gt; tap the menu on CamNam &gt; Lock. CamNam stays visible in Recents during Standby specifically so you can pin it.</string>
+
+    <string name="readiness_oem_motorola_battery_title">Set App Battery to Unrestricted</string>
+    <string name="readiness_oem_motorola_battery_desc">App Info &gt; App battery usage &gt; Unrestricted.</string>
+    <string name="readiness_oem_motorola_power_title">Disable Double-Press Power Key</string>
+    <string name="readiness_oem_motorola_power_desc">Settings &gt; Gestures &gt; turn off Double press power key.</string>
+    <string name="readiness_oem_motorola_unused_title">Disable Manage App If Unused</string>
+    <string name="readiness_oem_motorola_unused_desc">App Info &gt; turn off &quot;Manage app if unused&quot;.</string>
+
+    <string name="readiness_oem_google_battery_title">Allow Unrestricted Background Usage</string>
+    <string name="readiness_oem_google_battery_desc">App Info &gt; App battery usage &gt; Allow background usage &gt; Unrestricted.</string>
+    <string name="readiness_oem_google_pause_unused_title">Disable Pause App Activity If Unused</string>
+    <string name="readiness_oem_google_pause_unused_desc">App Info &gt; turn off &quot;Pause app activity if unused&quot;.</string>
+    <string name="readiness_oem_google_camera_title">Disable Quickly Open Camera</string>
+    <string name="readiness_oem_google_camera_desc">Settings &gt; System &gt; Gestures &gt; turn off Quickly open camera.</string>
+    <string name="readiness_oem_google_sos_timing_title">Confirm 4-Press vs. 5-Press SOS Timing</string>
+    <string name="readiness_oem_google_sos_timing_desc">Settings &gt; Safety &amp; emergency: keep 4 rapid CamNam presses distinct from Android\&apos;s 5-press Emergency SOS.</string>
+
+    <string name="readiness_force_stop_title">Android &quot;Force Stop&quot; Limitation</string>
+    <string name="readiness_force_stop_body">Manually tapping &quot;Force Stop&quot; in Android App Info suspends all background receivers, alarms, and triggers until the next time you manually open CamNam.</string>
 </resources>

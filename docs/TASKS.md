@@ -210,7 +210,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S09)`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest` (confirming `S09` route omitted in `play`)
 
-- [ ] **T-34: Build Readiness Shield Dashboard (`S10`) with OEM Profiles & Conflict Guides**
+- [x] **T-34: Build Readiness Shield Dashboard (`S10`) with OEM Profiles & Conflict Guides**
   - **Target:** `src/main` (`com.camnam.app.ui.readiness.*` — `S10`, flavor & API-filtered checks, API 33–36 Restricted Settings guide, 4x Power conflict guide, `OemReadinessRegistry` cards, EN/AR strings)
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S10)`, `docs/ARCHITECTURE.md §4.1, §4.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`
