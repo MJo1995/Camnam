@@ -1,48 +1,48 @@
 package com.camnam.app.ui
 
+import android.content.Context
+import android.graphics.Color
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.res.stringResource
+import androidx.activity.viewModels
 import androidx.fragment.app.FragmentActivity
-import com.camnam.app.R
+import com.camnam.app.compat.LocaleCompat
+import com.camnam.app.ui.navigation.MainShell
+import com.camnam.app.ui.navigation.MainShellViewModel
+import com.camnam.app.ui.theme.CamNamTheme
 import dagger.hilt.android.AndroidEntryPoint
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
 
+    private val shellViewModel: MainShellViewModel by viewModels()
+
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(LocaleCompat.wrapContextForLocale(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+        )
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
-                CamNamBootstrapPlaceholder()
+            CamNamTheme {
+                MainShell(
+                    viewModel = shellViewModel,
+                    onSelectLanguage = { tag ->
+                        LocaleCompat.applyAppLocale(this@MainActivity, tag)
+                    },
+                )
             }
         }
     }
-}
 
-@Composable
-private fun CamNamBootstrapPlaceholder() {
-    Surface(modifier = Modifier.fillMaxSize()) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(text = stringResource(id = R.string.app_name))
-        }
+    override fun onResume() {
+        super.onResume()
+        shellViewModel.refreshReadiness()
     }
 }

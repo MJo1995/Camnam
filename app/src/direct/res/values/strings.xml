@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="nav_tab_sos">SOS</string>
+    <string name="screen_title_sos">Emergency SOS</string>
+    <string name="screen_title_sos_countdown">SOS Countdown</string>
+    <string name="screen_title_sos_active">SOS Active</string>
+    <string name="screen_title_battery_alerts">Battery &amp; Safe-Charging Alerts</string>
+</resources>

@@ -115,4 +115,20 @@ class CompatLayerAndOemRegistryTest {
         assertEquals(3, playXiaomi.size)
         assertTrue(playXiaomi.none { it.directPowerTriggerOnly || it.directOverlayOnly })
     }
+
+    @Test
+    fun `LocaleCompat normalizes EN and AR tags and gates LocaleManager at API 33`() {
+        assertEquals("en", LocaleCompat.normalizeLanguageTag(null))
+        assertEquals("en", LocaleCompat.normalizeLanguageTag(""))
+        assertEquals("en", LocaleCompat.normalizeLanguageTag("en-US"))
+        assertEquals("en", LocaleCompat.normalizeLanguageTag("fr-FR"))
+        assertEquals("ar", LocaleCompat.normalizeLanguageTag("ar"))
+        assertEquals("ar", LocaleCompat.normalizeLanguageTag("AR-EG"))
+        assertEquals("ar", LocaleCompat.normalizeLanguageTag(" ar_SA "))
+
+        assertFalse(LocaleCompat.usesPlatformLocaleManager(29))
+        assertFalse(LocaleCompat.usesPlatformLocaleManager(32))
+        assertTrue(LocaleCompat.usesPlatformLocaleManager(33))
+        assertTrue(LocaleCompat.usesPlatformLocaleManager(36))
+    }
 }

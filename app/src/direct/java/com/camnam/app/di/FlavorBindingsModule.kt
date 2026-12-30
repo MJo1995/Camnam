@@ -153,6 +153,12 @@ abstract class FlavorBindingsModule {
     @Binds
     @Singleton
     abstract fun bindRemoteGpsGateway(impl: ShizukuRemoteGpsGateway): RemoteGpsGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindFlavorNavContributor(
+        impl: com.camnam.app.direct.navigation.DirectFlavorNavContributor,
+    ): com.camnam.app.ui.navigation.FlavorNavContributor
 }
 
 @Module

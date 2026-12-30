@@ -30,4 +30,63 @@
     <string name="notif_tracking_title_default">مزامنة الموقع نشطة</string>
     <string name="notif_tracking_text_default">التحديثات الدورية قيد التنفيذ</string>
     <string name="device_admin_disable_warning">تعطيل صلاحية مسؤول الجهاز يوقف القفل عن بُعد وتنبيهات المتطفلين عند فشل الفتح وحماية إزالة التثبيت.</string>
+
+    <!-- Navigation & Shell Chrome (T-24) -->
+    <string name="nav_tab_record">التسجيل</string>
+    <string name="nav_tab_vault">الخزنة</string>
+    <string name="nav_tab_timer">المؤقت</string>
+    <string name="nav_tab_protect">الحماية</string>
+    <string name="nav_settings">الإعدادات</string>
+    <string name="action_back">رجوع</string>
+    <string name="action_exit">خروج</string>
+    <string name="action_stop">إيقاف</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_dismiss">إخفاء</string>
+    <string name="action_im_safe">أنا بخير</string>
+
+    <string name="readiness_pill_ready">جاهز</string>
+    <string name="readiness_pill_warning">راجع الإعداد</string>
+    <string name="readiness_pill_error">إجراء مطلوب</string>
+
+    <string name="banner_simulation_active">وضع المحاكاة الآمنة نشط — لا رسائل أو مكالمات أو مسح حقيقي</string>
+    <string name="banner_state_flushing">جاري إنهاء وتشفير الفيديو…</string>
+    <string name="banner_state_recording">التسجيل نشط • \u2066%1$s\u2069</string>
+    <string name="banner_state_sos_countdown">طوارئ خلال \u2066%1$d\u2069 ث</string>
+    <string name="banner_state_timer_alarm">إنذار مؤقت الأمان</string>
+    <string name="banner_state_antitheft_alarm">إنذار مكافحة السرقة نشط</string>
+    <string name="banner_state_antitheft_lock">قفل الاسترداد نشط</string>
+    <string name="banner_state_antitheft_call">مكالمة الاسترداد نشطة</string>
+    <string name="banner_state_charger_alarm">تم فصل الشاحن — تحقّق من هويتك لإيقاف الصوت</string>
+    <string name="banner_state_manual_siren">صفارة الإنذار اليدوية نشطة</string>
+    <string name="banner_state_remote_wipe">جاري مسح الخزنة المشفّرة…</string>
+    <string name="banner_state_remote_wipe_sim">جاري محاكاة مسح الخزنة…</string>
+    <string name="banner_timer_armed">مؤقت الأمان: متبقٍ \u2066%1$d\u2069 د</string>
+    <string name="banner_timer_grace">التأكيد مطلوب: \u2066%1$s\u2069</string>
+    <string name="health_notice_battery_3pct" formatted="false">تم حفظ التسجيل تلقائياً عند مستوى بطارية \u20663%\u2069.</string>
+    <string name="health_notice_low_storage">توقف التسجيل لانخفاض المساحة المتاحة عن \u2066250 MB\u2069.</string>
+    <string name="health_notice_stale_timer">انتهى مؤقت الأمان السابق أثناء إغلاق الجهاز؛ لم يتم إرسال أي تنبيه.</string>
+    <string name="health_notice_recording_preconditions">يتطلب بدء التسجيل منح صلاحية الكاميرا وتوفر مساحة تخزين كافية.</string>
+    <string name="health_notice_generic">تنبيه النظام: \u2066%1$s\u2069</string>
+
+    <string name="screen_title_onboarding">مرحباً</string>
+    <string name="screen_title_license">تفعيل الترخيص دون إنترنت</string>
+    <string name="screen_title_pin_setup">إعداد رمز الخزنة</string>
+    <string name="screen_title_record">التسجيل السري</string>
+    <string name="screen_title_vault">الخزنة الخاصة</string>
+    <string name="screen_title_vault_player">العرض الآمن</string>
+    <string name="screen_title_timer">مؤقت الأمان</string>
+    <string name="screen_title_antitheft">مركز مكافحة السرقة</string>
+    <string name="screen_title_readiness">درع الجاهزية</string>
+    <string name="screen_title_simulation">وضع المحاكاة الآمنة</string>
+    <string name="screen_title_settings">الإعدادات والظهور المحايد</string>
+    <string name="shell_module_ready_subtitle">المحرك الأساسي متصل وجاهز لإعداد الواجهة في الخطوة القادمة.</string>
+
+    <plurals name="banner_state_sos_active">
+        <item quantity="zero">الطوارئ نشطة • لا توجد جهات اتصال</item>
+        <item quantity="one">الطوارئ نشطة • جهة اتصال واحدة</item>
+        <item quantity="two">الطوارئ نشطة • جهتان</item>
+        <item quantity="few">الطوارئ نشطة • \u2066%1$d\u2069 جهات اتصال</item>
+        <item quantity="many">الطوارئ نشطة • \u2066%1$d\u2069 جهة اتصال</item>
+        <item quantity="other">الطوارئ نشطة • \u2066%1$d\u2069 جهة اتصال</item>
+    </plurals>
 </resources>

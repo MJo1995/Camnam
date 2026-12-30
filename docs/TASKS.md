@@ -160,7 +160,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
 
 ## Phase 4 — Jetpack Compose UI, Readiness Shield & External Surfaces
 
-- [ ] **T-24: Implement Dark-First Material 3 Design System, Offline System Typography & `MainActivity` Navigation Shell**
+- [x] **T-24: Implement Dark-First Material 3 Design System, Offline System Typography & `MainActivity` Navigation Shell**
   - **Target:** `src/main` (`com.camnam.app.ui.theme.*`, `com.camnam.app.ui.navigation.*` `@Serializable` routes, `com.camnam.app.ui.MainActivity` `MainShell` with persistent Safe Simulation amber banner, active `SafetyState`/`TelemetryState` banner, and flavor-adaptive 4-tab `NavigationBar`/`NavigationRail`)
   - **Refs:** `docs/UI_UX_SPEC.md §1.1–§1.4, §2.1–§2.3, §5.1–§5.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`

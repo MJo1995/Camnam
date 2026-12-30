@@ -67,4 +67,10 @@ abstract class FlavorBindingsModule {
     abstract fun bindFlavorSafetyEffectGateway(
         impl: NoOpFlavorSafetyEffectGateway,
     ): FlavorSafetyEffectGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindFlavorNavContributor(
+        impl: com.camnam.app.play.navigation.PlayFlavorNavContributor,
+    ): com.camnam.app.ui.navigation.FlavorNavContributor
 }
