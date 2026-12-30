@@ -620,4 +620,48 @@
 
     <string name="readiness_force_stop_title">تقييد «فرض الإيقاف» في أندرويد</string>
     <string name="readiness_force_stop_body">الضغط يدوياً على «فرض الإيقاف» في معلومات التطبيق يوقف جميع مستقبلات الخلفية والمنبهات والمُشغّلات حتى تفتح ⁦CamNam⁩ يدوياً مرة أخرى.</string>
+
+    <!-- S11: Safe Simulation Mode & Event Log (T-35) -->
+    <string name="simulation_master_toggle_title">تفعيل وضع المحاكاة الآمنة</string>
+    <string name="simulation_suppression_guarantee_direct">يحظر جميع رسائل ⁦SMS⁩ الحقيقية، ويحظر جميع المكالمات الحقيقية، ويحافظ على ملفات الخزنة الحقيقية أثناء اختبارات المسح.</string>
+    <string name="simulation_suppression_guarantee_play">يشغّل اختبارات مؤقت الأمان وإنذار فصل الشاحن محلياً بأمان دون المساس بملفات الخزنة الحقيقية.</string>
+    <string name="simulation_triggers_section_title">مُشغّلات الاختبار بنقرة واحدة</string>
+    <string name="simulation_log_section_title">سجل المحاكاة</string>
+    <string name="simulation_clear_log">مسح السجل</string>
+    <string name="simulation_log_empty">لم يتم تسجيل أي أحداث محاكاة بعد</string>
+    <string name="simulation_enable_first_snackbar">فعّل وضع المحاكاة الآمنة أعلاه لتشغيل الاختبارات الآمنة</string>
+    <string name="simulation_power4x_disabled_snackbar">إجراء الضغط ⁦4⁩ مرات على زر الطاقة مضبوط على «إيقاف». فعّله من الإعدادات للاختبار.</string>
+    <string name="simulation_device_admin_required_snackbar">يجب تفعيل «مسؤول الجهاز» لاختبار تنبيه المتطفل بعد ⁦3⁩ محاولات فاشلة.</string>
+    <string name="simulation_sos_cooldown_snackbar">مُشغّل الطوارئ في فترة تهدئة (المتبقي %1$s).</string>
+    <string name="simulation_blocked_higher_priority_snackbar">محظور أثناء نشاط وضع أمان ذي أولوية أعلى.</string>
+    <string name="simulation_requires_idle_snackbar">أوقف وضع الأمان النشط أولاً لاختبار إنذار فصل الشاحن.</string>
+    <string name="simulation_trigger_dispatched_snackbar">تم إرسال اختبار المحاكاة إلى المنسّق: %1$s</string>
+    <string name="simulation_sms_dispatched_snackbar">تم إرسال أمر ⁦SMS⁩ المحاكى: %1$s</string>
+    <string name="simulation_log_cleared_snackbar">تم مسح سجل المحاكاة</string>
+    <string name="simulation_unavailable_in_flavor_snackbar">هذا المُشغّل غير متاح في هذه النسخة من التطبيق.</string>
+    <string name="simulation_persistence_failed_snackbar">تعذّر تحديث حالة المحاكاة الآمنة. حاول مرة أخرى.</string>
+    <string name="simulation_trigger_power4x_title">مُشغّل زر الطاقة ⁦4x⁩</string>
+    <string name="simulation_trigger_power4x_desc">محاكاة ⁦4⁩ ضغطات سريعة على زر الطاقة حسب الإجراء المضبوط.</string>
+    <string name="simulation_trigger_sos_title">العدّ التنازلي للطوارئ وتفعيلها</string>
+    <string name="simulation_trigger_sos_desc">بدء عدّ تنازلي للطوارئ بدون إنترنت مع حظر جميع الرسائل والمكالمات.</string>
+    <string name="simulation_trigger_sms_title">أمر ⁦SMS⁩ محاكى</string>
+    <string name="simulation_trigger_sms_desc">اختر أياً من أوامر ⁦SMS⁩ الثمانية لمكافحة السرقة لمحاكاتها بأمان.</string>
+    <string name="simulation_trigger_timer_title">انتهاء مؤقت الأمان</string>
+    <string name="simulation_trigger_timer_desc">محاكاة انتهاء المؤقت الرئيسي وفترة السماح للتحقق من التصعيد التلقائي.</string>
+    <string name="simulation_trigger_intruder_title">تنبيه المتطفل (⁦3⁩ محاولات)</string>
+    <string name="simulation_trigger_intruder_desc">محاكاة ⁦3⁩ محاولات فتح فاشلة متتالية للتحقق من معالجة المتطفل.</string>
+    <string name="simulation_trigger_low_battery_title">تنبيه انخفاض البطارية</string>
+    <string name="simulation_trigger_low_battery_desc">محاكاة الوصول إلى نسبة البطارية المنخفضة (يعيد ضبط القفل أولاً إذا أُرسل سابقاً).</string>
+    <string name="simulation_trigger_charger_title">إنذار فصل الشاحن</string>
+    <string name="simulation_trigger_charger_desc">تسليح ومحاكاة فصل الشاحن أثناء الاستعداد لاختبار مسار الإنذار.</string>
+    <string name="simulation_sms_sheet_title">اختر أمر ⁦SMS⁩ المحاكى</string>
+    <string name="simulation_sms_sheet_subtitle">يُنفّذ محلياً باستخدام مُرسِل افتراضي %1$s (لا تُرسل أي رسالة ⁦SMS⁩ حقيقية).</string>
+    <string name="simulation_sms_cmd_locate">رد بموقع جغرافي واحد عالي الدقة</string>
+    <string name="simulation_sms_cmd_track">بدء تحديثات التتبع الدوري للموقع</string>
+    <string name="simulation_sms_cmd_alarm">تشغيل صفارة بأعلى صوت ووميض الكشاف</string>
+    <string name="simulation_sms_cmd_lock">محاكاة القفل عن بُعد وشاشة رقم الاسترداد</string>
+    <string name="simulation_sms_cmd_call">إسكات الإنذار ومحاكاة معاودة الاتصال</string>
+    <string name="simulation_sms_cmd_wipe">محاكاة مسح الخزنة عن بُعد (مع الحفاظ على الملفات الحقيقية)</string>
+    <string name="simulation_sms_cmd_status">الرد بحالة البطارية والشحن والوضع النشط</string>
+    <string name="simulation_sms_cmd_stop">إيقاف الإنذارات والوميض والتتبع النشط</string>
 </resources>

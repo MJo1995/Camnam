@@ -570,4 +570,48 @@
 
     <string name="readiness_force_stop_title">Android &quot;Force Stop&quot; Limitation</string>
     <string name="readiness_force_stop_body">Manually tapping &quot;Force Stop&quot; in Android App Info suspends all background receivers, alarms, and triggers until the next time you manually open CamNam.</string>
+
+    <!-- S11: Safe Simulation Mode & Event Log (T-35) -->
+    <string name="simulation_master_toggle_title">Enable Safe Simulation Mode</string>
+    <string name="simulation_suppression_guarantee_direct">Blocks all real SMS, blocks all real calls, and preserves real vault files during Wipe tests.</string>
+    <string name="simulation_suppression_guarantee_play">Runs local safety timer and charger alarm tests safely without affecting real vault files.</string>
+    <string name="simulation_triggers_section_title">One-Tap Test Triggers</string>
+    <string name="simulation_log_section_title">Simulation Log</string>
+    <string name="simulation_clear_log">Clear Log</string>
+    <string name="simulation_log_empty">No simulated events recorded yet</string>
+    <string name="simulation_enable_first_snackbar">Enable Safe Simulation Mode above to run safe tests</string>
+    <string name="simulation_power4x_disabled_snackbar">4x Power Button action is set to Off. Enable it in Settings to test.</string>
+    <string name="simulation_device_admin_required_snackbar">Device Admin must be active to test 3x failed-unlock Intruder Alert.</string>
+    <string name="simulation_sos_cooldown_snackbar">SOS trigger is cooling down (%1$s remaining).</string>
+    <string name="simulation_blocked_higher_priority_snackbar">Blocked while a higher-priority safety mode is active.</string>
+    <string name="simulation_requires_idle_snackbar">Stop the active safety mode first to test Charger Unplug Alarm.</string>
+    <string name="simulation_trigger_dispatched_snackbar">Simulated trigger sent to coordinator: %1$s</string>
+    <string name="simulation_sms_dispatched_snackbar">Simulated SMS command dispatched: %1$s</string>
+    <string name="simulation_log_cleared_snackbar">Simulation log cleared</string>
+    <string name="simulation_unavailable_in_flavor_snackbar">This trigger is unavailable in this app build.</string>
+    <string name="simulation_persistence_failed_snackbar">Unable to update Safe Simulation state. Try again.</string>
+    <string name="simulation_trigger_power4x_title">4x Power Trigger</string>
+    <string name="simulation_trigger_power4x_desc">Simulate 4 rapid power presses using your configured action.</string>
+    <string name="simulation_trigger_sos_title">SOS Countdown &amp; Active</string>
+    <string name="simulation_trigger_sos_desc">Start an offline SOS countdown with all SMS and calls suppressed.</string>
+    <string name="simulation_trigger_sms_title">Simulated SMS Command</string>
+    <string name="simulation_trigger_sms_desc">Pick any of the 8 anti-theft SMS commands to simulate safely.</string>
+    <string name="simulation_trigger_timer_title">Safety Timer Expiry</string>
+    <string name="simulation_trigger_timer_desc">Simulate main and grace expiry to verify automatic escalation.</string>
+    <string name="simulation_trigger_intruder_title">Intruder Alert (3x Fail)</string>
+    <string name="simulation_trigger_intruder_desc">Simulate 3 consecutive wrong unlocks to verify intruder handling.</string>
+    <string name="simulation_trigger_low_battery_title">Low-Battery Alert</string>
+    <string name="simulation_trigger_low_battery_desc">Simulate crossing your low-battery threshold (resets latch first if already sent).</string>
+    <string name="simulation_trigger_charger_title">Charger Unplug Alarm</string>
+    <string name="simulation_trigger_charger_desc">Arm and simulate charger unplug while idle to test alarm flow.</string>
+    <string name="simulation_sms_sheet_title">Choose Simulated SMS Command</string>
+    <string name="simulation_sms_sheet_subtitle">Dispatched locally using synthetic sender %1$s (no real SMS sent).</string>
+    <string name="simulation_sms_cmd_locate">Single high-accuracy location reply</string>
+    <string name="simulation_sms_cmd_track">Start periodic location tracking updates</string>
+    <string name="simulation_sms_cmd_alarm">Sound maximum-volume siren and flashlight strobe</string>
+    <string name="simulation_sms_cmd_lock">Simulate remote lock and recovery contact overlay</string>
+    <string name="simulation_sms_cmd_call">Silence alarm and simulate callback call</string>
+    <string name="simulation_sms_cmd_wipe">Simulate remote vault wipe (real vault files preserved)</string>
+    <string name="simulation_sms_cmd_status">Reply with battery, charging, and active mode status</string>
+    <string name="simulation_sms_cmd_stop">Stop active alarms, strobe, and tracking</string>
 </resources>
