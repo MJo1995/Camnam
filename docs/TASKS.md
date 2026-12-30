@@ -195,7 +195,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S06), §5.1`, `docs/ARCHITECTURE.md §1.3`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play` (confirming `S06` routes omitted in `play` and zero `READ_CONTACTS`)
 
-- [ ] **T-31: Build Automatic Safety Timer Screen (`S07`)**
+- [x] **T-31: Build Automatic Safety Timer Screen (`S07`)**
   - **Target:** `src/main` (`com.camnam.app.ui.timer.*` — `S07`, `+15 min` `UiExtendSafetyTimer`, `SafetyTimerAlarm` `play` UI + manual share prompt, EN/AR strings)
   - **Refs:** `docs/UI_UX_SPEC.md §2.3, §3 (S07), §5.1, §5.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest`

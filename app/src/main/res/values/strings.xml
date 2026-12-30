@@ -256,6 +256,48 @@
     <string name="vault_player_mute">Mute</string>
     <string name="vault_player_unmute">Unmute</string>
 
+    <!-- S07: Automatic Safety Timer (T-31) -->
+    <string name="timer_exact_alarm_warning_title">Exact Alarms Disabled</string>
+    <string name="timer_exact_alarm_warning_body">Android may delay check-in alerts while Exact Alarms permission is off. Enable it for on-time safety escalation.</string>
+    <string name="timer_exact_alarm_allow_cta">Allow Exact Alarms</string>
+    <string name="timer_exact_alarm_settings_error">Unable to open Exact Alarm settings on this device.</string>
+    <string name="timer_stale_notice_direct">Previous safety timer expired while device was off; no SOS was sent.</string>
+    <string name="timer_stale_notice_play">Previous safety timer expired while device was off; no alarm was sounded.</string>
+    <string name="timer_duration_title">Trip / Meeting Duration</string>
+    <string name="timer_preset_minutes">%1$dm</string>
+    <string name="timer_preset_hours">%1$dh</string>
+    <string name="timer_hours_label">Hours</string>
+    <string name="timer_minutes_label">Minutes</string>
+    <string name="timer_duration_range_hint">Range: 5 minutes to 12 hours</string>
+    <string name="timer_stepper_decrease_desc">Decrease %1$s</string>
+    <string name="timer_stepper_increase_desc">Increase %1$s</string>
+    <string name="timer_grace_title">Check-In Grace Period</string>
+    <string name="timer_grace_helper">Time given to confirm you are safe after the main timer expires.</string>
+    <string name="timer_escalation_title">If Check-In Is Missed</string>
+    <string name="timer_escalation_preview_direct">If you don\'t check in during the grace window, CamNam will automatically trigger Full SOS (SMS + GPS + Call).</string>
+    <string name="timer_escalation_preview_play">If you don\'t check in during the grace window, CamNam will sound a maximum-volume local alarm and open a manual share prompt.</string>
+    <string name="timer_arm_cta">Arm Safety Timer</string>
+    <string name="timer_missing_contacts_title">No Emergency Contacts</string>
+    <string name="timer_missing_contacts_body">Add at least one emergency contact in SOS before arming the timer so automatic escalation can reach someone.</string>
+    <string name="timer_missing_contacts_add_cta">Add Contacts</string>
+    <string name="timer_missing_contacts_arm_anyway">Arm Anyway</string>
+    <string name="timer_armed_status">Safety Timer Armed</string>
+    <string name="timer_armed_checkin_label">Check-in due at</string>
+    <string name="timer_extend_15m_cta">+15 min</string>
+    <string name="timer_disarm_safe_cta">I\'m Safe — Disarm Timer</string>
+    <string name="timer_grace_header">Check-In Required!</string>
+    <string name="timer_grace_active_hint">Confirm you are safe before this grace window expires.</string>
+    <string name="timer_grace_confirm_cta">I\'m Safe — Confirm Now</string>
+    <string name="timer_alarm_active_title">Safety Timer Alarm Active</string>
+    <string name="timer_alarm_active_body">Your safety check-in expired. Stop the alarm once you are safe or share a manual alert below.</string>
+    <string name="timer_alarm_stop_cta">Stop Alarm</string>
+    <string name="timer_alarm_share_title">Manual Share Prompt</string>
+    <string name="timer_alarm_share_body">Choose an app to share a check-in alert manually.</string>
+    <string name="timer_alarm_share_cta">Share Alert Manually</string>
+    <string name="timer_alarm_share_chooser_title">Share Safety Alert</string>
+    <string name="timer_alarm_share_message">Safety check-in alert: My timer expired and I have not confirmed yet. Please check on me.</string>
+    <string name="timer_alarm_share_unavailable">No compatible share app was found on this device.</string>
+
     <!-- Shared Bilingual Plurals (2 EN forms / 6 AR CLDR forms) -->
     <plurals name="banner_state_sos_active">
         <item quantity="one">SOS ACTIVE • %1$d contact</item>

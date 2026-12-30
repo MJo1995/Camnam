@@ -95,6 +95,8 @@ import com.camnam.app.ui.onboarding.VaultPinSetupScreen
 import com.camnam.app.ui.onboarding.VaultPinSetupViewModel
 import com.camnam.app.ui.record.RecordDashboardScreen
 import com.camnam.app.ui.record.RecordDashboardViewModel
+import com.camnam.app.ui.timer.SafetyTimerScreen
+import com.camnam.app.ui.timer.SafetyTimerViewModel
 import com.camnam.app.ui.vault.VaultPlayerScreen
 import com.camnam.app.ui.vault.VaultPlayerViewModel
 import com.camnam.app.ui.vault.VaultScreen
@@ -259,8 +261,13 @@ fun MainShell(
     }
     SecureFlagEffect(enabled = currentIsSecure)
 
-    val showHealthNoticeBanner = remember(currentDestination, startGate.startRoute) {
-        if (currentDestination == null) {
+    val onSafetyTimerRoute = currentDestination?.hasRoute<CamNamRoute.SafetyTimer>() == true
+    val hideStaleTimerOnS07 = onSafetyTimerRoute &&
+        uiState.banners.healthNotice is HealthNoticeBanner.StaleSafetyTimerMissed
+    val showHealthNoticeBanner = remember(currentDestination, startGate.startRoute, hideStaleTimerOnS07) {
+        if (hideStaleTimerOnS07) {
+            false
+        } else if (currentDestination == null) {
             startGate.startRoute != CamNamRoute.RecordDashboard
         } else {
             !currentDestination.hasRoute<CamNamRoute.RecordDashboard>()
@@ -273,14 +280,16 @@ fun MainShell(
     val hideDuplicateSafetyBanner = when (uiState.banners.safetyBanner) {
         is ActiveSafetyBanner.SosCountdown -> contributor.isSosCountdownDestination(currentDestination)
         is ActiveSafetyBanner.SosActive -> contributor.isSosActiveDestination(currentDestination)
+        ActiveSafetyBanner.SafetyTimerAlarm -> onSafetyTimerRoute
         else -> false
     }
     val showSafetyBanner = !hideDuplicateSafetyBanner
+    val showTimerBanner = !onSafetyTimerRoute
 
     val hasAnyTopBanner = showShellChrome && (
         uiState.banners.showSimulationBanner ||
             (showSafetyBanner && uiState.banners.safetyBanner != null) ||
-            uiState.banners.timerBanner != null ||
+            (showTimerBanner && uiState.banners.timerBanner != null) ||
             (showHealthNoticeBanner && uiState.banners.healthNotice != null)
         )
     androidx.compose.runtime.SideEffect {
@@ -326,6 +335,7 @@ fun MainShell(
                     banners = uiState.banners,
                     applyTopInset = true,
                     showSafetyBanner = showSafetyBanner,
+                    showTimerBanner = showTimerBanner,
                     showHealthNoticeBanner = showHealthNoticeBanner,
                     currentElapsedMsProvider = viewModel::currentElapsedMs,
                     onOpenSafeSimulation = actions.openSafeSimulation,
@@ -378,10 +388,12 @@ fun MainShell(
                         }
                     },
                 ) { innerPadding ->
-                    val railContentInsets = if (useRail && showTopChrome) {
+                    val contentInsets = if (useRail && showTopChrome) {
                         WindowInsets.navigationBars
                             .only(WindowInsetsSides.Bottom)
                             .union(WindowInsets.displayCutout.only(WindowInsetsSides.End))
+                    } else if (showTopChrome) {
+                        WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
                     } else {
                         WindowInsets(0, 0, 0, 0)
                     }
@@ -389,7 +401,7 @@ fun MainShell(
                         modifier = Modifier
                             .fillMaxSize()
                             .padding(innerPadding)
-                            .windowInsetsPadding(railContentInsets),
+                            .windowInsetsPadding(contentInsets),
                     ) {
                         // Single stable NavHost slot — prevents destruction/recreation when
                         // leaving Onboarding/PIN setup into MainShell.
@@ -513,13 +525,33 @@ fun MainShell(
                                 )
                             }
                             composable<CamNamRoute.SafetyTimer> {
+                                val timerVm: SafetyTimerViewModel = hiltViewModel()
                                 val asPlayTab = !contributor.thirdTabIsSos
-                                CamNamRoutePlaceholder(
-                                    titleResId = R.string.screen_title_timer,
-                                    subtitleResId = R.string.shell_module_ready_subtitle,
-                                    showTopBar = !asPlayTab,
-                                    showBackButton = !asPlayTab,
-                                    onBack = actions.navigateBack,
+                                SafetyTimerScreen(
+                                    viewModel = timerVm,
+                                    asPlayTab = asPlayTab,
+                                    applyTopInset = !hasAnyTopBanner,
+                                    onBack = {
+                                        if (navController.currentBackStackEntry?.destination
+                                                ?.hasRoute<CamNamRoute.SafetyTimer>() == true
+                                        ) {
+                                            navController.popBackStack()
+                                        }
+                                    },
+                                    onOpenSosContacts = {
+                                        if (contributor.thirdTabIsSos) {
+                                            navController.popBackStack<CamNamRoute.SafetyTimer>(inclusive = true)
+                                            if (!contributor.isThirdTabDestination(
+                                                    navController.currentBackStackEntry?.destination,
+                                                )
+                                            ) {
+                                                contributor.navigateToThirdTab(
+                                                    navController = navController,
+                                                    popUpToRoute = CamNamRoute.RecordDashboard,
+                                                )
+                                            }
+                                        }
+                                    },
                                 )
                             }
                             composable<CamNamRoute.AntiTheftCenter> {
@@ -749,6 +781,7 @@ private fun GlobalPinnedBanners(
     banners: GlobalBannersState,
     applyTopInset: Boolean,
     showSafetyBanner: Boolean = true,
+    showTimerBanner: Boolean = true,
     showHealthNoticeBanner: Boolean,
     currentElapsedMsProvider: () -> Long,
     onOpenSafeSimulation: () -> Unit,
@@ -778,7 +811,7 @@ private fun GlobalPinnedBanners(
         }
     }
 
-    val timerBanner = banners.timerBanner
+    val timerBanner = if (showTimerBanner) banners.timerBanner else null
     var nowEpochMs by remember(timerBanner) { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(timerBanner, lifecycleOwner) {
         if (timerBanner != null) {

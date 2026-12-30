@@ -254,6 +254,48 @@
     <string name="vault_player_mute">كتم الصوت</string>
     <string name="vault_player_unmute">إلغاء كتم الصوت</string>
 
+    <!-- S07: Automatic Safety Timer (T-31) -->
+    <string name="timer_exact_alarm_warning_title">التنبيهات الدقيقة معطّلة</string>
+    <string name="timer_exact_alarm_warning_body">قد يؤخر نظام أندرويد تنبيهات الاطمئنان أثناء تعطيل إذن التنبيهات الدقيقة. فعّله لضمان التصعيد في الوقت المحدد.</string>
+    <string name="timer_exact_alarm_allow_cta">السماح بالتنبيهات الدقيقة</string>
+    <string name="timer_exact_alarm_settings_error">تعذّر فتح إعدادات التنبيهات الدقيقة على هذا الجهاز.</string>
+    <string name="timer_stale_notice_direct">انتهى مؤقت الأمان السابق أثناء إيقاف تشغيل الجهاز؛ لم يتم إرسال أي استغاثة.</string>
+    <string name="timer_stale_notice_play">انتهى مؤقت الأمان السابق أثناء إيقاف تشغيل الجهاز؛ لم يتم تشغيل أي إنذار.</string>
+    <string name="timer_duration_title">مدة الرحلة أو الاجتماع</string>
+    <string name="timer_preset_minutes">\u2066%1$d\u2069 د</string>
+    <string name="timer_preset_hours">\u2066%1$d\u2069 س</string>
+    <string name="timer_hours_label">ساعات</string>
+    <string name="timer_minutes_label">دقائق</string>
+    <string name="timer_duration_range_hint">النطاق: من \u20665\u2069 دقائق إلى \u206612\u2069 ساعة</string>
+    <string name="timer_stepper_decrease_desc">تقليل %1$s</string>
+    <string name="timer_stepper_increase_desc">زيادة %1$s</string>
+    <string name="timer_grace_title">فترة السماح لتأكيد السلامة</string>
+    <string name="timer_grace_helper">الوقت المتاح لتأكيد سلامتك بعد انتهاء المؤقت الرئيسي.</string>
+    <string name="timer_escalation_title">في حال عدم تأكيد السلامة</string>
+    <string name="timer_escalation_preview_direct">إذا لم تؤكد سلامتك خلال فترة السماح، سيُفعّل التطبيق تلقائياً طوارئ \u2066SOS\u2069 الكاملة (رسائل + \u2066GPS\u2069 + مكالمة).</string>
+    <string name="timer_escalation_preview_play">إذا لم تؤكد سلامتك خلال فترة السماح، سيُطلق التطبيق إنذاراً محلياً بأعلى صوت ويفتح خيار المشاركة اليدوية.</string>
+    <string name="timer_arm_cta">تفعيل مؤقت الأمان</string>
+    <string name="timer_missing_contacts_title">لا توجد جهات اتصال طوارئ</string>
+    <string name="timer_missing_contacts_body">أضف جهة اتصال طوارئ واحدة على الأقل في قسم الطوارئ قبل تفعيل المؤقت ليتمكن التصعيد التلقائي من التواصل معها.</string>
+    <string name="timer_missing_contacts_add_cta">إضافة جهات اتصال</string>
+    <string name="timer_missing_contacts_arm_anyway">التفعيل على أي حال</string>
+    <string name="timer_armed_status">مؤقت الأمان مُفعّل</string>
+    <string name="timer_armed_checkin_label">موعد تأكيد السلامة عند</string>
+    <string name="timer_extend_15m_cta">\u2066+15\u2069 دقيقة</string>
+    <string name="timer_disarm_safe_cta">أنا بأمان — إيقاف المؤقت</string>
+    <string name="timer_grace_header">مطلوب تأكيد سلامتك!</string>
+    <string name="timer_grace_active_hint">أكّد سلامتك قبل انتهاء فترة السماح.</string>
+    <string name="timer_grace_confirm_cta">أنا بأمان — تأكيد الآن</string>
+    <string name="timer_alarm_active_title">إنذار مؤقت الأمان نشط</string>
+    <string name="timer_alarm_active_body">انتهى وقت الاطمئنان دون تأكيد. أوقف الإنذار عندما تكون بأمان أو شارك تنبيهاً يدوياً أدناه.</string>
+    <string name="timer_alarm_stop_cta">إيقاف الإنذار</string>
+    <string name="timer_alarm_share_title">مشاركة تنبيه يدوياً</string>
+    <string name="timer_alarm_share_body">اختر تطبيقاً لمشاركة تنبيه اطمئنان يدوياً.</string>
+    <string name="timer_alarm_share_cta">مشاركة التنبيه يدوياً</string>
+    <string name="timer_alarm_share_chooser_title">مشاركة تنبيه الأمان</string>
+    <string name="timer_alarm_share_message">تنبيه اطمئنان: انتهى مؤقت الأمان الخاص بي ولم أؤكد سلامتي بعد. يرجى الاطمئنان عليّ.</string>
+    <string name="timer_alarm_share_unavailable">لم يتم العثور على تطبيق مشاركة متوافق على هذا الجهاز.</string>
+
     <!-- Shared Bilingual Plurals (6 Arabic CLDR forms) -->
     <plurals name="banner_state_sos_active">
         <item quantity="zero">الطوارئ نشطة • لا توجد جهات اتصال</item>

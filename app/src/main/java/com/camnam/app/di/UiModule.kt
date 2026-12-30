@@ -6,6 +6,8 @@ import com.camnam.app.ui.navigation.AndroidReadinessSummaryProvider
 import com.camnam.app.ui.navigation.ReadinessSummaryProvider
 import com.camnam.app.ui.record.AndroidRecordEnvironmentProvider
 import com.camnam.app.ui.record.RecordEnvironmentProvider
+import com.camnam.app.ui.timer.AndroidSafetyTimerEnvironmentProvider
+import com.camnam.app.ui.timer.SafetyTimerEnvironmentProvider
 import com.camnam.app.ui.vault.AndroidVaultMediaPreviewPort
 import com.camnam.app.ui.vault.VaultMediaPreviewPort
 import dagger.Binds
@@ -35,6 +37,12 @@ abstract class UiModule {
     abstract fun bindRecordEnvironmentProvider(
         impl: AndroidRecordEnvironmentProvider,
     ): RecordEnvironmentProvider
+
+    @Binds
+    @Singleton
+    abstract fun bindSafetyTimerEnvironmentProvider(
+        impl: AndroidSafetyTimerEnvironmentProvider,
+    ): SafetyTimerEnvironmentProvider
 
     @Binds
     @Singleton
