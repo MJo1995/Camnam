@@ -339,4 +339,122 @@ class ReadinessPolicyTest {
         assertTrue(ReadinessPolicy.isOemCheckAllowed(OemCheckId.XIAOMI_BACKGROUND_POPUPS, direct))
         assertTrue(ReadinessPolicy.isOemCheckAllowed(OemCheckId.SAMSUNG_DISABLE_SIDE_BUTTON_DOUBLE_PRESS, direct))
     }
+
+    @Test
+    fun `resolveEffectiveOemFamily applies valid override and falls back safely`() {
+        assertEquals(
+            OemFamily.GOOGLE_AOSP,
+            ReadinessPolicy.resolveEffectiveOemFamily(OemFamily.GOOGLE_AOSP, null),
+        )
+        assertEquals(
+            OemFamily.GOOGLE_AOSP,
+            ReadinessPolicy.resolveEffectiveOemFamily(OemFamily.GOOGLE_AOSP, "   "),
+        )
+        assertEquals(
+            OemFamily.GOOGLE_AOSP,
+            ReadinessPolicy.resolveEffectiveOemFamily(OemFamily.GOOGLE_AOSP, "UNKNOWN_SKIN"),
+        )
+        assertEquals(
+            OemFamily.XIAOMI,
+            ReadinessPolicy.resolveEffectiveOemFamily(OemFamily.GOOGLE_AOSP, "XIAOMI"),
+        )
+
+        val evaluated = ReadinessPolicy.evaluate(
+            snapshot = allGrantedSnapshot().copy(detectedOemFamily = OemFamily.GOOGLE_AOSP),
+            capabilities = fakeCapabilities(isDirect = true),
+            config = ConfigPreferences(selectedOemFamilyOverride = "REALME"),
+        )
+        assertEquals(OemFamily.REALME, evaluated.selectedOemFamily)
+    }
+
+    @Test
+    fun `evaluatePermissionCallback handles empty results, Back dismissal, permanent deny, and instant OS block`() {
+        // Interrupted dialog -> empty map -> NONE
+        assertEquals(
+            ReadinessPolicy.PermissionBlockedDialog.NONE,
+            ReadinessPolicy.evaluatePermissionCallback(
+                results = emptyMap(),
+                checkId = ReadinessCheckId.CAMERA,
+                locksSmsBehindRestrictedSettings = false,
+                rationaleBeforeRequest = emptyMap(),
+                rationaleAfterRequest = emptyMap(),
+                elapsedSinceLaunchMs = 50L,
+            ),
+        )
+        // All granted -> NONE
+        assertEquals(
+            ReadinessPolicy.PermissionBlockedDialog.NONE,
+            ReadinessPolicy.evaluatePermissionCallback(
+                results = mapOf("android.permission.CAMERA" to true),
+                checkId = ReadinessCheckId.CAMERA,
+                locksSmsBehindRestrictedSettings = false,
+                rationaleBeforeRequest = mapOf("android.permission.CAMERA" to false),
+                rationaleAfterRequest = emptyMap(),
+                elapsedSinceLaunchMs = 800L,
+            ),
+        )
+        // Approximate-only Location -> LOCATION_PRECISE
+        assertEquals(
+            ReadinessPolicy.PermissionBlockedDialog.LOCATION_PRECISE,
+            ReadinessPolicy.evaluatePermissionCallback(
+                results = mapOf(
+                    "android.permission.ACCESS_COARSE_LOCATION" to true,
+                    "android.permission.ACCESS_FINE_LOCATION" to false,
+                ),
+                checkId = ReadinessCheckId.LOCATION,
+                locksSmsBehindRestrictedSettings = false,
+                rationaleBeforeRequest = emptyMap(),
+                rationaleAfterRequest = emptyMap(),
+                elapsedSinceLaunchMs = 1_200L,
+            ),
+        )
+        // First-time Back / tap-outside dismissal on API 30-36 -> NONE
+        assertEquals(
+            ReadinessPolicy.PermissionBlockedDialog.NONE,
+            ReadinessPolicy.evaluatePermissionCallback(
+                results = mapOf("android.permission.CAMERA" to false),
+                checkId = ReadinessCheckId.CAMERA,
+                locksSmsBehindRestrictedSettings = false,
+                rationaleBeforeRequest = mapOf("android.permission.CAMERA" to false),
+                rationaleAfterRequest = mapOf("android.permission.CAMERA" to false),
+                elapsedSinceLaunchMs = 1_500L,
+            ),
+        )
+        // Second-time permanent deny -> GENERIC
+        assertEquals(
+            ReadinessPolicy.PermissionBlockedDialog.GENERIC,
+            ReadinessPolicy.evaluatePermissionCallback(
+                results = mapOf("android.permission.CAMERA" to false),
+                checkId = ReadinessCheckId.CAMERA,
+                locksSmsBehindRestrictedSettings = false,
+                rationaleBeforeRequest = mapOf("android.permission.CAMERA" to true),
+                rationaleAfterRequest = mapOf("android.permission.CAMERA" to false),
+                elapsedSinceLaunchMs = 1_500L,
+            ),
+        )
+        // Instant OS auto-denial on SMS (API 35-36 Restricted Settings) -> SMS_RESTRICTED
+        assertEquals(
+            ReadinessPolicy.PermissionBlockedDialog.SMS_RESTRICTED,
+            ReadinessPolicy.evaluatePermissionCallback(
+                results = mapOf("android.permission.SEND_SMS" to false),
+                checkId = ReadinessCheckId.SMS,
+                locksSmsBehindRestrictedSettings = true,
+                rationaleBeforeRequest = mapOf("android.permission.SEND_SMS" to false),
+                rationaleAfterRequest = mapOf("android.permission.SEND_SMS" to false),
+                elapsedSinceLaunchMs = 120L,
+            ),
+        )
+        // Instant OS auto-denial on Camera -> GENERIC
+        assertEquals(
+            ReadinessPolicy.PermissionBlockedDialog.GENERIC,
+            ReadinessPolicy.evaluatePermissionCallback(
+                results = mapOf("android.permission.CAMERA" to false),
+                checkId = ReadinessCheckId.CAMERA,
+                locksSmsBehindRestrictedSettings = false,
+                rationaleBeforeRequest = mapOf("android.permission.CAMERA" to false),
+                rationaleAfterRequest = mapOf("android.permission.CAMERA" to false),
+                elapsedSinceLaunchMs = 120L,
+            ),
+        )
+    }
 }

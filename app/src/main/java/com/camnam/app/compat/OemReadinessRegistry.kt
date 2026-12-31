@@ -137,8 +137,21 @@ object OemReadinessRegistry {
         profileForFamily(resolveFamily(manufacturer))
 
     /**
-     * Picks the first resolvable OEM settings activity from [item.deepLinkCandidates],
-     * falling back gracefully to App Info (`ACTION_APPLICATION_DETAILS_SETTINGS`).
+     * Returns all OEM deep-link candidate intents in priority order followed by App Info fallback,
+     * allowing callers to attempt `startActivity` sequentially without Android 11–16 Package
+     * Visibility (`resolveActivity`) filtering out working exported OEM activities.
+     */
+    fun candidateIntents(
+        context: Context,
+        item: OemChecklistItem,
+    ): List<Intent> = buildList {
+        item.deepLinkCandidates.forEach { add(it.toIntent()) }
+        add(CompatLayer.createAppDetailsIntent(context.packageName))
+    }
+
+    /**
+     * Picks the first resolvable exported, unguarded OEM settings activity from
+     * [item.deepLinkCandidates], falling back gracefully to App Info.
      */
     fun resolveBestIntent(
         context: Context,
@@ -148,7 +161,8 @@ object OemReadinessRegistry {
         for (candidate in item.deepLinkCandidates) {
             val intent = candidate.toIntent()
             val resolved = runCatching { pm.resolveActivity(intent, 0) }.getOrNull()
-            if (resolved != null) {
+            val info = resolved?.activityInfo
+            if (info != null && info.exported && info.permission == null) {
                 return intent
             }
         }
