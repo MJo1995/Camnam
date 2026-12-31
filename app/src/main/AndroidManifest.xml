@@ -101,5 +101,18 @@
             android:name=".receiver.SafetyTimerAlarmReceiver"
             android:exported="false" />
 
+        <!-- Shared Quick Stealth Record Home Screen Widget -->
+        <receiver
+            android:name=".widget.QuickRecordWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quick_record_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_record_info" />
+        </receiver>
+
     </application>
 </manifest>

@@ -158,4 +158,15 @@
         <item quantity="many">التتبع نشط (تم إبلاغ \u2066%1$d\u2069 جهة اتصال)</item>
         <item quantity="other">التتبع نشط (تم إبلاغ \u2066%1$d\u2069 جهة اتصال)</item>
     </plurals>
+
+    <!-- T-38A: Direct-Only 3-Tap SOS Home Screen Widget -->
+    <string name="widget_sos_3tap_label">طوارئ \u2066SOS\u2069 بثلاث ضغطات</string>
+    <string name="widget_sos_3tap_description">اضغط \u20663\u2069 مرات خلال ثانيتين لتفعيل طوارئ \u2066SOS\u2069.</string>
+    <string name="widget_sos_3tap_title">\u2066SOS\u2069</string>
+    <string name="widget_sos_3tap_sim_badge">\u2066SIM\u2069</string>
+    <string name="widget_sos_3tap_cd_progress">طوارئ \u2066SOS\u2069، \u2066%1$d\u2069 من \u2066%2$d\u2069 ضغطات.</string>
+    <string name="widget_sos_3tap_cd_progress_sim">طوارئ \u2066SOS\u2069، المحاكاة الآمنة نشطة، \u2066%1$d\u2069 من \u2066%2$d\u2069 ضغطات.</string>
+    <string name="widget_sos_3tap_cd_busy">طوارئ \u2066SOS\u2069 نشطة بالفعل.</string>
+    <string name="widget_sos_3tap_cd_busy_sim">طوارئ \u2066SOS\u2069 نشطة بالفعل في المحاكاة الآمنة.</string>
+    <string name="widget_sos_3tap_toast_busy">وضع الطوارئ نشط بالفعل.</string>
 </resources>

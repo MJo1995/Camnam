@@ -725,4 +725,18 @@
     <string name="charger_alarm_pin_missing">لم يتم إعداد رمز للخزنة. افتح كام نام لتعيين رمز أو استخدم البصمة.</string>
     <string name="charger_alarm_biometric_title">إسكات إنذار الشاحن</string>
     <string name="charger_alarm_biometric_subtitle">أكّد هويتك لإيقاف صفارة الإنذار.</string>
+
+    <!-- T-38A: Home Screen Quick Record Widget (Neutral Presence Only) -->
+    <string name="widget_quick_record_label">التقاط سريع</string>
+    <string name="widget_quick_record_description">بدء أو إيقاف التسجيل في الخلفية عبر بطاقة محايدة.</string>
+    <string name="widget_quick_record_action_idle">تسجيل</string>
+    <string name="widget_quick_record_action_stop">إيقاف</string>
+    <string name="widget_quick_record_action_busy">مشغول</string>
+    <string name="widget_quick_record_action_setup">إعداد</string>
+    <string name="widget_quick_record_cd_idle">%1$s، جاهز. اضغط لبدء التسجيل.</string>
+    <string name="widget_quick_record_cd_recording">%1$s، التسجيل نشط. اضغط للإيقاف والحفظ.</string>
+    <string name="widget_quick_record_cd_busy">%1$s، مشغول. هناك مهمة ذات أولوية أعلى قيد التشغيل.</string>
+    <string name="widget_quick_record_cd_setup">%1$s، يتطلب الإعداد. امنح إذن الكاميرا داخل التطبيق.</string>
+    <string name="widget_quick_record_toast_busy">مشغول حالياً. أنهِ المهمة النشطة أولاً.</string>
+    <string name="widget_quick_record_toast_setup_required">إذن الكاميرا مطلوب. افتح التطبيق لإكمال الإعداد.</string>
 </resources>

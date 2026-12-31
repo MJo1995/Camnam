@@ -675,4 +675,18 @@
     <string name="charger_alarm_pin_missing">No Vault PIN configured. Open CamNam to set a PIN or use Biometrics.</string>
     <string name="charger_alarm_biometric_title">Silence Charger Alarm</string>
     <string name="charger_alarm_biometric_subtitle">Verify your identity to stop the siren.</string>
+
+    <!-- T-38A: Home Screen Quick Record Widget (Neutral Presence Only) -->
+    <string name="widget_quick_record_label">Quick Capture</string>
+    <string name="widget_quick_record_description">Start or stop background recording with a neutral tile.</string>
+    <string name="widget_quick_record_action_idle">Record</string>
+    <string name="widget_quick_record_action_stop">Stop</string>
+    <string name="widget_quick_record_action_busy">Busy</string>
+    <string name="widget_quick_record_action_setup">Setup</string>
+    <string name="widget_quick_record_cd_idle">%1$s, idle. Tap to start recording.</string>
+    <string name="widget_quick_record_cd_recording">%1$s, recording active. Tap to stop and save.</string>
+    <string name="widget_quick_record_cd_busy">%1$s, busy. Higher-priority task is active.</string>
+    <string name="widget_quick_record_cd_setup">%1$s, setup required. Grant camera permission in the app.</string>
+    <string name="widget_quick_record_toast_busy">Currently busy. Finish the active task first.</string>
+    <string name="widget_quick_record_toast_setup_required">Camera permission is required. Open the app to finish setup.</string>
 </resources>

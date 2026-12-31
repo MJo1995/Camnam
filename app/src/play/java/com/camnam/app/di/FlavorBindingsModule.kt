@@ -10,6 +10,7 @@ import com.camnam.app.gateway.RemoteGpsGateway
 import com.camnam.app.gateway.SimMonitorGateway
 import com.camnam.app.gateway.SmsDispatchGateway
 import com.camnam.app.gateway.TrampolineLaunchGateway
+import com.camnam.app.gateway.WidgetSyncGateway
 import com.camnam.app.play.NoOpBatteryAlertGateway
 import com.camnam.app.play.NoOpCallDispatchGateway
 import com.camnam.app.play.NoOpDeviceAdminGateway
@@ -20,6 +21,7 @@ import com.camnam.app.play.NoOpSimMonitorGateway
 import com.camnam.app.play.NoOpSmsDispatchGateway
 import com.camnam.app.play.NoOpTrampolineLaunchGateway
 import com.camnam.app.play.PlayCapabilities
+import com.camnam.app.play.widget.PlayWidgetSyncGateway
 import dagger.Binds
 import dagger.Module
 import dagger.hilt.InstallIn
@@ -75,6 +77,10 @@ abstract class FlavorBindingsModule {
     abstract fun bindFullScreenIntentGateway(
         impl: NoOpFullScreenIntentGateway,
     ): FullScreenIntentGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindWidgetSyncGateway(impl: PlayWidgetSyncGateway): WidgetSyncGateway
 
     @Binds
     @Singleton
