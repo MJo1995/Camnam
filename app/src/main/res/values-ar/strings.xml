@@ -708,7 +708,7 @@
     <string name="settings_about_title">حول التطبيق والتحقق دون إنترنت</string>
     <string name="settings_about_license_label">حالة الترخيص دون إنترنت</string>
     <string name="settings_about_license_basic">الوضع الأساسي</string>
-    <string name="settings_about_zero_internet_title">تحقق ⁦0%⁩ إنترنت</string>
+    <string name="settings_about_zero_internet_title" formatted="false">تحقق ⁦0%⁩ إنترنت</string>
     <string name="settings_about_zero_internet_subtitle">أذونات الشبكة مستبعدة نهائياً من ملف بيان التطبيق.</string>
     <string name="settings_about_stripped_from_manifest">مُزال من البيان</string>
     <string name="settings_about_build_version">الإصدار</string>

@@ -48,10 +48,14 @@ jobs:
           done
           echo "PASS: Zero forbidden dependencies detected."
 
-      - name: 2. Fail-Fast Release Signing Guard Test
+      - name: 2. Fail-Fast Release Signing & Ed25519 Guard Tests
         run: |
           set -euo pipefail
-          unset CAMNAM_KEYSTORE_PATH CAMNAM_KEYSTORE_PASSWORD CAMNAM_KEY_ALIAS CAMNAM_KEY_PASSWORD
+          TMP_KS="/tmp/ci_ed25519_guard.jks"
+          trap 'rm -f "$TMP_KS"' EXIT
+
+          # 2a. Missing keystore env vars MUST abort with FAIL-FAST SIGNING GUARD
+          unset CAMNAM_KEYSTORE_PATH CAMNAM_KEYSTORE_PASSWORD CAMNAM_KEY_ALIAS CAMNAM_KEY_PASSWORD CAMNAM_ED25519_PUBLIC_KEY_HEX
           set +e
           OUTPUT=$(./gradlew assembleDirectRelease --console=plain 2>&1)
           EXIT_CODE=$?
@@ -67,21 +71,140 @@ jobs:
           fi
           echo "PASS: Fail-fast release signing guard aborted unsigned release cleanly."
 
-      - name: 3. Bilingual Arabic/English String & Plurals Parity Check
+          # 2b. Disposable keystore + missing or dev Ed25519 key MUST abort with FAIL-FAST ED25519 GUARD
+          keytool -genkeypair -keystore "$TMP_KS" -storepass testpass123 -keypass testpass123 \
+            -alias camnam_ci -keyalg RSA -keysize 2048 -validity 1 -dname "CN=CamNamCI" >/dev/null 2>&1
+          export CAMNAM_KEYSTORE_PATH="$TMP_KS"
+          export CAMNAM_KEYSTORE_PASSWORD="testpass123"
+          export CAMNAM_KEY_ALIAS="camnam_ci"
+          export CAMNAM_KEY_PASSWORD="testpass123"
+
+          for TEST_VAL in "" "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"; do
+            if [ -z "$TEST_VAL" ]; then
+              unset CAMNAM_ED25519_PUBLIC_KEY_HEX
+              LABEL="unset"
+            else
+              export CAMNAM_ED25519_PUBLIC_KEY_HEX="$TEST_VAL"
+              LABEL="RFC 8032 dev key"
+            fi
+            set +e
+            ED_OUTPUT=$(./gradlew assembleDirectRelease --console=plain 2>&1)
+            ED_EXIT=$?
+            set -e
+            if [ "$ED_EXIT" -eq 0 ]; then
+              echo "FAIL: assembleDirectRelease succeeded with $LABEL Ed25519 key!"
+              exit 1
+            fi
+            if ! echo "$ED_OUTPUT" | grep -q "FAIL-FAST ED25519 GUARD"; then
+              echo "FAIL: Expected FAIL-FAST ED25519 GUARD for $LABEL, got:"
+              echo "$ED_OUTPUT"
+              exit 1
+            fi
+            echo "PASS: Fail-fast Ed25519 guard rejected $LABEL cleanly."
+          done
+          rm -f "$TMP_KS"
+          unset CAMNAM_KEYSTORE_PATH CAMNAM_KEYSTORE_PASSWORD CAMNAM_KEY_ALIAS CAMNAM_KEY_PASSWORD CAMNAM_ED25519_PUBLIC_KEY_HEX
+
+      - name: 3. Bilingual Arabic/English String & Plurals Parity Check (main, direct, play)
         run: |
           python3 - << 'EOF'
-          import xml.etree.ElementTree as ET, sys
-          en_root = ET.parse('app/src/main/res/values/strings.xml').getroot()
-          ar_root = ET.parse('app/src/main/res/values-ar/strings.xml').getroot()
-          for tag in ('string', 'plurals'):
-              en = {e.attrib['name'] for e in en_root.findall(tag) if e.attrib.get('translatable') != 'false'}
-              ar = {e.attrib['name'] for e in ar_root.findall(tag)}
-              missing_ar = sorted(en - ar)
-              extra_ar = sorted(ar - en)
-              if missing_ar or extra_ar:
-                  print(f"FAIL: <{tag}> parity mismatch. Missing in ar: {missing_ar}; Extra in ar: {extra_ar}")
+          import re, sys, xml.etree.ElementTree as ET
+
+          AR_REQUIRED_QUANTITIES = {'zero', 'one', 'two', 'few', 'many', 'other'}
+          AR_EXACT_MATCH_QUANTITIES = ('few', 'many', 'other')
+          FULL_SPEC_OR_ESC_RE = re.compile(r'%(?:(?:\d+\$)?[-#+ 0,(]*\d*(?:\.\d+)?[bBhHsScCdoxXeEfgGaAtTn]|%)')
+
+          def extract_specs(text):
+              return sorted(m.group(0) for m in FULL_SPEC_OR_ESC_RE.finditer(text) if m.group(0) != '%%')
+
+          def check_unescaped_percent(source_set, locale, kind, name, text):
+              if '%' not in text:
+                  return
+              rem = FULL_SPEC_OR_ESC_RE.sub('', text)
+              if '%' in rem:
+                  print(f"FAIL: [{source_set}/{locale}] Unescaped '%' in <{kind} name=\"{name}\">: {text!r}")
                   sys.exit(1)
-              print(f"PASS: 100% Arabic/English <{tag}> parity verified ({len(en)} keys).")
+
+          for ss in ('main', 'direct', 'play'):
+              en_path = f'app/src/{ss}/res/values/strings.xml'
+              ar_path = f'app/src/{ss}/res/values-ar/strings.xml'
+              en_root = ET.parse(en_path).getroot()
+              ar_root = ET.parse(ar_path).getroot()
+
+              # 1. <string> keys, positional format specifiers, and unescaped '%'
+              en_strings = {
+                  e.attrib['name']: e
+                  for e in en_root.findall('string')
+                  if e.attrib.get('translatable') != 'false'
+              }
+              ar_strings = {e.attrib['name']: e for e in ar_root.findall('string')}
+
+              missing_ar = sorted(set(en_strings) - set(ar_strings))
+              extra_ar = sorted(set(ar_strings) - set(en_strings))
+              if missing_ar or extra_ar:
+                  print(f"FAIL: [{ss}] <string> parity mismatch. Missing in ar: {missing_ar}; Extra in ar: {extra_ar}")
+                  sys.exit(1)
+
+              for key, en_el in en_strings.items():
+                  ar_el = ar_strings[key]
+                  en_text = ''.join(en_el.itertext())
+                  ar_text = ''.join(ar_el.itertext())
+                  en_formatted = en_el.attrib.get('formatted', 'true') != 'false'
+                  ar_formatted = ar_el.attrib.get('formatted', 'true') != 'false'
+                  if en_formatted != ar_formatted:
+                      print(f"FAIL: [{ss}] <string name=\"{key}\"> formatted attribute mismatch (EN={en_formatted}, AR={ar_formatted})")
+                      sys.exit(1)
+                  if en_formatted:
+                      check_unescaped_percent(ss, 'en', 'string', key, en_text)
+                      check_unescaped_percent(ss, 'ar', 'string', key, ar_text)
+                      en_specs = extract_specs(en_text)
+                      ar_specs = extract_specs(ar_text)
+                      if en_specs != ar_specs:
+                          print(f"FAIL: [{ss}] <string name=\"{key}\"> format spec mismatch: EN={en_specs} vs AR={ar_specs}")
+                          sys.exit(1)
+
+              # 2. <plurals> keys, 6 Arabic categories, format specs, and unescaped '%'
+              en_plurals = {
+                  e.attrib['name']: e
+                  for e in en_root.findall('plurals')
+                  if e.attrib.get('translatable') != 'false'
+              }
+              ar_plurals = {e.attrib['name']: e for e in ar_root.findall('plurals')}
+
+              missing_p = sorted(set(en_plurals) - set(ar_plurals))
+              extra_p = sorted(set(ar_plurals) - set(en_plurals))
+              if missing_p or extra_p:
+                  print(f"FAIL: [{ss}] <plurals> parity mismatch. Missing in ar: {missing_p}; Extra in ar: {extra_p}")
+                  sys.exit(1)
+
+              for key, en_el in en_plurals.items():
+                  ar_el = ar_plurals[key]
+                  en_items = {it.attrib['quantity']: ''.join(it.itertext()) for it in en_el.findall('item')}
+                  ar_items = {it.attrib['quantity']: ''.join(it.itertext()) for it in ar_el.findall('item')}
+
+                  missing_q = sorted(AR_REQUIRED_QUANTITIES - set(ar_items))
+                  if missing_q:
+                      print(f"FAIL: [{ss}] <plurals name=\"{key}\"> missing Arabic categories: {missing_q}")
+                      sys.exit(1)
+
+                  for q, txt in en_items.items():
+                      check_unescaped_percent(ss, 'en', f'plurals[{q}]', key, txt)
+                  for q, txt in ar_items.items():
+                      check_unescaped_percent(ss, 'ar', f'plurals[{q}]', key, txt)
+
+                  en_other_specs = extract_specs(en_items.get('other', ''))
+                  for q in AR_EXACT_MATCH_QUANTITIES:
+                      ar_q_specs = extract_specs(ar_items[q])
+                      if ar_q_specs != en_other_specs:
+                          print(f"FAIL: [{ss}] <plurals name=\"{key}\">[{q}] spec mismatch: EN(other)={en_other_specs} vs AR({q})={ar_q_specs}")
+                          sys.exit(1)
+                  for q in ('zero', 'one', 'two'):
+                      ar_q_specs = set(extract_specs(ar_items[q]))
+                      if not ar_q_specs.issubset(set(en_other_specs)):
+                          print(f"FAIL: [{ss}] <plurals name=\"{key}\">[{q}] unexpected specs: {sorted(ar_q_specs)} not in {en_other_specs}")
+                          sys.exit(1)
+
+              print(f"PASS: [{ss}] 100% EN/AR parity verified ({len(en_strings)} strings, {len(en_plurals)} plurals).")
           EOF
 
       - name: 4. Build Debug Artifacts & Run All JVM Unit Tests (direct & play)
@@ -90,7 +213,11 @@ jobs:
             testDirectDebugUnitTest testPlayDebugUnitTest \
             --console=plain --stacktrace
 
-      - name: 5. Build Play AAB & Verify aapt2 Security/Flavor Invariants
+      - name: 5. Run Android Lint (directDebug & playDebug)
+        run: |
+          ./gradlew lintDirectDebug lintPlayDebug --console=plain --stacktrace
+
+      - name: 6. Build Play AAB & Verify aapt2 Security/Flavor/16KB Invariants
         run: |
           set -euo pipefail
           AAPT2=$(find "$ANDROID_HOME/build-tools" -name "aapt2" | sort -V | tail -n 1)
@@ -104,8 +231,28 @@ jobs:
           ./gradlew bundlePlayDebug --console=plain --stacktrace
           AAB_PATH="app/build/outputs/bundle/playDebug/app-play-debug.aab"
           unzip -p "$AAB_PATH" base/manifest/AndroidManifest.xml > /tmp/play_aab_manifest.pb
-          if strings /tmp/play_aab_manifest.pb | grep -Eq "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|BIND_ACCESSIBILITY_SERVICE|READ_CONTACTS|SEND_SMS|RECEIVE_SMS|READ_SMS|CALL_PHONE|READ_PHONE_STATE|BIND_DEVICE_ADMIN|SYSTEM_ALERT_WINDOW|USE_FULL_SCREEN_INTENT|REQUEST_IGNORE_BATTERY_OPTIMIZATIONS|WRITE_SECURE_SETTINGS|ACCESS_BACKGROUND_LOCATION|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|FOREGROUND_SERVICE_LOCATION)|moe\.shizuku"; then
-            echo "FAIL: Forbidden permission found inside Play AAB merged manifest!"
+          if strings /tmp/play_aab_manifest.pb | grep -Eq "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|ACCESS_WIFI_STATE|BIND_ACCESSIBILITY_SERVICE|READ_CONTACTS|SEND_SMS|RECEIVE_SMS|READ_SMS|CALL_PHONE|READ_PHONE_STATE|BIND_DEVICE_ADMIN|SYSTEM_ALERT_WINDOW|USE_FULL_SCREEN_INTENT|REQUEST_IGNORE_BATTERY_OPTIMIZATIONS|WRITE_SECURE_SETTINGS|ACCESS_BACKGROUND_LOCATION|ACCESS_FINE_LOCATION|ACCESS_COARSE_LOCATION|FOREGROUND_SERVICE_LOCATION)|moe\.shizuku|Sos3TapWidgetProvider"; then
+            echo "FAIL: Forbidden permission or direct component found inside Play AAB merged manifest!"
             exit 1
           fi
           echo "PASS: Play AAB manifest verified clean."
+
+          # Verify 16 KB ELF PT_LOAD alignment of any native .so inside the Play AAB
+          python3 - "$AAB_PATH" << 'EOF'
+          import os, re, subprocess, sys, tempfile, zipfile
+
+          aab_path = sys.argv[1]
+          with zipfile.ZipFile(aab_path, 'r') as zf, tempfile.TemporaryDirectory() as td:
+              so_entries = sorted(n for n in zf.namelist() if n.startswith('base/lib/') and n.endswith('.so'))
+              for entry in so_entries:
+                  out_path = os.path.join(td, entry)
+                  os.makedirs(os.path.dirname(out_path), exist_ok=True)
+                  with zf.open(entry) as src, open(out_path, 'wb') as dst:
+                      dst.write(src.read())
+                  proc = subprocess.run(['readelf', '-lW', out_path], capture_output=True, text=True, check=True)
+                  aligns = [int(line.split()[-1], 16) for line in proc.stdout.splitlines() if re.match(r'^\s*LOAD\s+', line)]
+                  if not aligns or any(a < 0x4000 for a in aligns):
+                      print(f"FAIL: Play AAB {entry} has PT_LOAD Align < 0x4000: {[hex(a) for a in aligns]}", file=sys.stderr)
+                      sys.exit(1)
+              print(f"PASS: Play AAB 16 KB ELF alignment verified ({len(so_entries)} native .so binaries).")
+          EOF

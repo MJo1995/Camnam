@@ -124,8 +124,8 @@
     <string name="battery_alerts_safe_charging_title">إرسال رسالة اطمئنان عند الشحن الآمن</string>
     <string name="battery_alerts_safe_charging_body">يرسل تلقائياً رسالة اطمئنان قصيرة واحدة (بدون روابط) عند توصيل الشاحن بعد تنبيه انخفاض البطارية.</string>
     <string name="battery_alerts_safe_charging_disabled_hint">فعّل تنبيه انخفاض البطارية أعلاه لضبط رسالة الاطمئنان عند الشحن.</string>
-    <string name="battery_alerts_emergency_3pct_title">حفظ الفيديو التلقائي عند \u20663%\u2069 (نشط دائماً)</string>
-    <string name="battery_alerts_emergency_3pct_body">إذا انخفضت البطارية إلى \u20663%\u2069 أثناء التسجيل الخفي، يقوم \u2066CamNam\u2069 فوراً بإنهاء بنية ملف \u2066MP4 moov\u2069 وتشفير الفيديو داخل الخزنة الخاصة وإيقاف التسجيل بأمان.</string>
+    <string name="battery_alerts_emergency_3pct_title" formatted="false">حفظ الفيديو التلقائي عند \u20663%\u2069 (نشط دائماً)</string>
+    <string name="battery_alerts_emergency_3pct_body" formatted="false">إذا انخفضت البطارية إلى \u20663%\u2069 أثناء التسجيل الخفي، يقوم \u2066CamNam\u2069 فوراً بإنهاء بنية ملف \u2066MP4 moov\u2069 وتشفير الفيديو داخل الخزنة الخاصة وإيقاف التسجيل بأمان.</string>
     <string name="battery_alerts_emergency_3pct_badge">نشط دائماً</string>
 
     <plurals name="battery_alerts_distress_footer">

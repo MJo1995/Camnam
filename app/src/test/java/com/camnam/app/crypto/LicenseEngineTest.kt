@@ -12,8 +12,10 @@ import com.google.crypto.tink.subtle.Ed25519Sign
 import java.io.File
 import java.util.Base64
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.BeforeClass
 import org.junit.Rule
@@ -224,5 +226,59 @@ class LicenseEngineTest {
         } finally {
             java.util.Locale.setDefault(previousLocale)
         }
+    }
+
+    @Test
+    fun releaseKeyResolverAcceptsValidNonDevHexKey() {
+        // RFC 8032 test vector #2 public key (distinct from vector #1 dev key)
+        val nonDevHexUpper = "  3D4017C3E843895A92B70AA74D1B7EBC9C982CCF2EC4968CC0CD55F12AF4660C  "
+        val resolved = LicensePublicKeyResolver.resolve(nonDevHexUpper, isDebugBuild = false)
+        assertEquals(LicensePublicKeyResolver.ED25519_PUBLIC_KEY_BYTE_LENGTH, resolved.size)
+        assertEquals(0x3d.toByte(), resolved[0])
+        assertEquals(0x0c.toByte(), resolved[31])
+    }
+
+    @Test
+    fun releaseKeyResolverRejectsDevKeyInReleaseBuild() {
+        assertThrows(IllegalStateException::class.java) {
+            LicensePublicKeyResolver.resolve(
+                hex = LicensePublicKeyResolver.DEV_ED25519_PUBLIC_KEY_HEX,
+                isDebugBuild = false,
+            )
+        }
+        assertThrows(IllegalStateException::class.java) {
+            LicensePublicKeyResolver.resolve(
+                hex = LicensePublicKeyResolver.DEV_ED25519_PUBLIC_KEY_HEX.uppercase(),
+                isDebugBuild = false,
+            )
+        }
+    }
+
+    @Test
+    fun releaseKeyResolverRejectsBlankMalformedOrWrongLengthHex() {
+        val invalidInputs = listOf(
+            "",
+            "   ",
+            "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af466", // 62 chars
+            "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660caa", // 66 chars
+            "zz4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c", // non-hex
+        )
+        for (input in invalidInputs) {
+            assertThrows(IllegalStateException::class.java) {
+                LicensePublicKeyResolver.resolve(input, isDebugBuild = false)
+            }
+            assertThrows(IllegalStateException::class.java) {
+                LicensePublicKeyResolver.resolve(input, isDebugBuild = true)
+            }
+        }
+    }
+
+    @Test
+    fun debugKeyResolverAcceptsDevKeyAndMatchesConstant() {
+        val resolved = LicensePublicKeyResolver.resolve(
+            hex = LicensePublicKeyResolver.DEV_ED25519_PUBLIC_KEY_HEX,
+            isDebugBuild = true,
+        )
+        assertArrayEquals(LicenseEngine.REPLACEABLE_DEV_ED25519_PUBLIC_KEY, resolved)
     }
 }
