@@ -1,0 +1,102 @@
+name: CamNam QA Preview — Build Ephemeral Release APKs
+
+on:
+  workflow_dispatch:
+    inputs:
+      flavor:
+        description: "Flavor to build (both, direct, or play)"
+        type: choice
+        default: both
+        options:
+          - both
+          - direct
+          - play
+
+permissions:
+  contents: read
+
+jobs:
+  build-qa-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Build & Verify Ephemeral QA Release APKs
+        env:
+          TARGET_FLAVOR: ${{ inputs.flavor }}
+        run: |
+          set -euo pipefail
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name "aapt2" | sort -V | tail -n 1)
+          export PATH="$(dirname "$AAPT2"):$PATH"
+          chmod +x scripts/verify_apk_invariants.sh
+
+          TMP_KS="/tmp/camnam_qa_ephemeral.jks"
+          trap 'rm -f "$TMP_KS"' EXIT
+          TMP_PASS="qa_$(openssl rand -hex 12)"
+          keytool -genkeypair \
+            -keystore "$TMP_KS" \
+            -storetype PKCS12 \
+            -storepass "$TMP_PASS" \
+            -keypass "$TMP_PASS" \
+            -alias camnam_qa_preview \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 30 \
+            -dname "CN=CamNamQAPreview" >/dev/null 2>&1
+
+          export CAMNAM_KEYSTORE_PATH="$TMP_KS"
+          export CAMNAM_KEYSTORE_PASSWORD="$TMP_PASS"
+          export CAMNAM_KEY_ALIAS="camnam_qa_preview"
+          export CAMNAM_KEY_PASSWORD="$TMP_PASS"
+          # RFC 8032 test vector #2 (ephemeral QA preview only; never used for production T-44 releases).
+          export CAMNAM_ED25519_PUBLIC_KEY_HEX="3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"
+
+          if [[ "$TARGET_FLAVOR" == "both" || "$TARGET_FLAVOR" == "direct" ]]; then
+            ./gradlew assembleDirectRelease --console=plain
+            DIRECT_APK="app/build/outputs/apk/direct/release/app-direct-release.apk"
+            apksigner verify --verbose --min-sdk-version 26 "$DIRECT_APK"
+            scripts/verify_apk_invariants.sh "$DIRECT_APK" direct
+            ls -lh "$DIRECT_APK"
+            sha256sum "$DIRECT_APK"
+          fi
+
+          if [[ "$TARGET_FLAVOR" == "both" || "$TARGET_FLAVOR" == "play" ]]; then
+            ./gradlew assemblePlayRelease --console=plain
+            PLAY_APK="app/build/outputs/apk/play/release/app-play-release.apk"
+            apksigner verify --verbose --min-sdk-version 26 "$PLAY_APK"
+            scripts/verify_apk_invariants.sh "$PLAY_APK" play
+            ls -lh "$PLAY_APK"
+            sha256sum "$PLAY_APK"
+          fi
+
+          rm -f "$TMP_KS"
+          unset CAMNAM_KEYSTORE_PATH CAMNAM_KEYSTORE_PASSWORD CAMNAM_KEY_ALIAS CAMNAM_KEY_PASSWORD CAMNAM_ED25519_PUBLIC_KEY_HEX
+
+      - name: Upload Direct Release QA APK
+        if: inputs.flavor == 'both' || inputs.flavor == 'direct'
+        uses: actions/upload-artifact@v4
+        with:
+          name: camnam-direct-release-qa-apk
+          path: app/build/outputs/apk/direct/release/app-direct-release.apk
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload Play Release QA APK
+        if: inputs.flavor == 'both' || inputs.flavor == 'play'
+        uses: actions/upload-artifact@v4
+        with:
+          name: camnam-play-release-qa-apk
+          path: app/build/outputs/apk/play/release/app-play-release.apk
+          retention-days: 7
+          if-no-files-found: error

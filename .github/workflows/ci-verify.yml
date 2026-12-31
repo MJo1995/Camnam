@@ -256,3 +256,19 @@ jobs:
                       sys.exit(1)
               print(f"PASS: Play AAB 16 KB ELF alignment verified ({len(so_entries)} native .so binaries).")
           EOF
+
+      - name: 7a. Upload Direct Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: camnam-direct-debug-apk
+          path: app/build/outputs/apk/direct/debug/app-direct-debug.apk
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: 7b. Upload Play Debug APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: camnam-play-debug-apk
+          path: app/build/outputs/apk/play/debug/app-play-debug.apk
+          retention-days: 14
+          if-no-files-found: error
