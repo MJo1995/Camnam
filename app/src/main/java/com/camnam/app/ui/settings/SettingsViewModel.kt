@@ -1,5 +1,7 @@
 package com.camnam.app.ui.settings
 
+import android.content.Context
+import androidx.annotation.StringRes
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.camnam.app.crypto.BiometricAuthResult
@@ -10,6 +12,7 @@ import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.data.SecurityPreferences
 import com.camnam.app.data.SecurityPreferencesRepo
 import com.camnam.app.gateway.FlavorCapabilities
+import com.camnam.app.gateway.ShortcutGateway
 import com.camnam.app.ui.components.BiometricCapability
 import com.camnam.app.ui.components.BiometricCapabilityProvider
 import com.camnam.app.ui.settings.SettingsPolicy.BiometricToggleAction
@@ -41,6 +44,7 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val isDirectFlavor: Boolean = false,
     val showPower4xCard: Boolean = false,
+    @param:StringRes val pinSosShortcutLabelResId: Int? = null,
     val selectedPreset: NeutralTitlePreset = NeutralTitlePreset.SYSTEM_SYNC,
     val customTitleInput: String = "",
     val effectiveNeutralTitle: String = SettingsPolicy.DEFAULT_NEUTRAL_TITLE,
@@ -63,6 +67,8 @@ sealed interface SettingsFeedback {
     data object BiometricVerificationCanceled : SettingsFeedback
     data class BiometricVerificationFailed(val detail: String) : SettingsFeedback
     data object PreferenceSaveFailed : SettingsFeedback
+    data object ShortcutPinRequested : SettingsFeedback
+    data object ShortcutPinUnsupported : SettingsFeedback
 }
 
 /**
@@ -80,6 +86,7 @@ class SettingsViewModel internal constructor(
     private val flavorCapabilities: FlavorCapabilities,
     private val verifyPersistedLicense: suspend () -> LicenseStatus,
     private val unitTestMode: Boolean,
+    private val shortcutGateway: ShortcutGateway = NoOpShortcutGatewayForTests,
 ) : ViewModel() {
 
     @Inject
@@ -89,6 +96,7 @@ class SettingsViewModel internal constructor(
         biometricCapabilityProvider: BiometricCapabilityProvider,
         flavorCapabilities: FlavorCapabilities,
         licenseEngine: LicenseEngine,
+        shortcutGateway: ShortcutGateway,
     ) : this(
         configPreferencesRepo = configPreferencesRepo,
         securityPreferencesRepo = securityPreferencesRepo,
@@ -96,6 +104,7 @@ class SettingsViewModel internal constructor(
         flavorCapabilities = flavorCapabilities,
         verifyPersistedLicense = licenseEngine::verifyPersistedLicense,
         unitTestMode = false,
+        shortcutGateway = shortcutGateway,
     )
 
     private var latestConfigPrefs: ConfigPreferences = ConfigPreferences()
@@ -111,6 +120,11 @@ class SettingsViewModel internal constructor(
             showPower4xCard = SettingsPolicy.isPower4xCardVisible(
                 supportsPowerTrigger = flavorCapabilities.supportsPowerTrigger,
             ),
+            pinSosShortcutLabelResId = if (flavorCapabilities.isDirectFlavor) {
+                shortcutGateway.pinSosButtonLabelResId
+            } else {
+                null
+            },
             biometricCapability = safeCheckBiometricCapability(),
         ),
     )
@@ -341,6 +355,33 @@ class SettingsViewModel internal constructor(
         }
     }
 
+    fun requestPinQuickRecordShortcut(context: Context) {
+        val requested = runCatching {
+            shortcutGateway.requestPinQuickRecordShortcut(context)
+        }.getOrDefault(false)
+        _feedback.tryEmit(
+            if (requested) {
+                SettingsFeedback.ShortcutPinRequested
+            } else {
+                SettingsFeedback.ShortcutPinUnsupported
+            },
+        )
+    }
+
+    fun requestPinSosShortcut(context: Context) {
+        if (!flavorCapabilities.isDirectFlavor) return
+        val requested = runCatching {
+            shortcutGateway.requestPinSosShortcut(context)
+        }.getOrDefault(false)
+        _feedback.tryEmit(
+            if (requested) {
+                SettingsFeedback.ShortcutPinRequested
+            } else {
+                SettingsFeedback.ShortcutPinUnsupported
+            },
+        )
+    }
+
     fun onBiometricToggleRequested(requestedEnabled: Boolean) {
         val capability = safeCheckBiometricCapability()
         _uiState.update { it.copy(biometricCapability = capability) }
@@ -415,6 +456,13 @@ class SettingsViewModel internal constructor(
     private fun safeCheckBiometricCapability(): BiometricCapability =
         runCatching { biometricCapabilityProvider.checkCapability() }
             .getOrDefault(BiometricCapability.UNAVAILABLE)
+
+    private object NoOpShortcutGatewayForTests : ShortcutGateway {
+        override fun syncDynamicShortcuts(context: Context) = Unit
+        override fun isPinShortcutSupported(context: Context): Boolean = false
+        override fun requestPinQuickRecordShortcut(context: Context): Boolean = false
+        override fun requestPinSosShortcut(context: Context): Boolean = false
+    }
 
     companion object {
         private const val MAX_DATASTORE_RETRIES = 3L

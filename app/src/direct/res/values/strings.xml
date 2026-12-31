@@ -147,4 +147,20 @@
         <item quantity="one">Tracking active (%1$d contact notified)</item>
         <item quantity="other">Tracking active (%1$d contacts notified)</item>
     </plurals>
+
+    <!-- T-38A: Direct-Only 3-Tap SOS Home Screen Widget -->
+    <string name="widget_sos_3tap_label">3-Tap SOS</string>
+    <string name="widget_sos_3tap_description">Tap 3 times within 2 seconds to trigger emergency SOS.</string>
+    <string name="widget_sos_3tap_title">SOS</string>
+    <string name="widget_sos_3tap_sim_badge">SIM</string>
+    <string name="widget_sos_3tap_cd_progress">Emergency SOS, %1$d of %2$d taps.</string>
+    <string name="widget_sos_3tap_cd_progress_sim">Emergency SOS, Safe Simulation active, %1$d of %2$d taps.</string>
+    <string name="widget_sos_3tap_cd_busy">Emergency SOS already active.</string>
+    <string name="widget_sos_3tap_cd_busy_sim">Emergency SOS already active in Safe Simulation.</string>
+    <string name="widget_sos_3tap_toast_busy">Emergency mode is already active.</string>
+
+    <!-- T-38B: Direct-Only SOS Pinned Shortcut & S12 Pin Button -->
+    <string name="shortcut_sos_short_label">SOS</string>
+    <string name="shortcut_sos_long_label">Open SOS Dashboard</string>
+    <string name="shortcut_sos_pin_button">Pin SOS Shortcut</string>
 </resources>

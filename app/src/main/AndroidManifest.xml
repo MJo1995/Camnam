@@ -85,6 +85,18 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- Quick Settings Tile -->
+        <service
+            android:name=".service.CamNamTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_tile_neutral"
+            android:label="@string/qs_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- Boot & App Update Recovery (Launches specialUse WatchdogService ONLY) -->
         <receiver
             android:name=".receiver.BootCompletedReceiver"
@@ -100,6 +112,19 @@
         <receiver
             android:name=".receiver.SafetyTimerAlarmReceiver"
             android:exported="false" />
+
+        <!-- Shared Quick Stealth Record Home Screen Widget -->
+        <receiver
+            android:name=".widget.QuickRecordWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quick_record_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_quick_record_info" />
+        </receiver>
 
     </application>
 </manifest>

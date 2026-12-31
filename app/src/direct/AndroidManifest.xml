@@ -76,5 +76,18 @@
                 <action android:name="android.app.action.ACTION_PASSWORD_SUCCEEDED" />
             </intent-filter>
         </receiver>
+
+        <!-- Direct-Only 3-Tap SOS Home Screen Widget -->
+        <receiver
+            android:name=".direct.widget.Sos3TapWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_sos_3tap_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_sos_3tap_info" />
+        </receiver>
     </application>
 </manifest>
