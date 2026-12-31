@@ -15,11 +15,13 @@ import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.data.SecurityPreferences
 import com.camnam.app.data.SecurityPreferencesRepo
 import com.camnam.app.gateway.FlavorCapabilities
+import com.camnam.app.receiver.BootReconcileOrchestrator
 import com.camnam.app.widget.ShortcutPolicy
 import com.camnam.app.widget.ShortcutResolution
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -78,6 +80,7 @@ class MainShellViewModel internal constructor(
     private val readinessSummaryProvider: ReadinessSummaryProvider,
     private val elapsedClockMs: () -> Long,
     private val hasCameraPermission: () -> Boolean = { false },
+    private val awaitReconciled: suspend () -> Unit = {},
 ) : ViewModel() {
 
     @Inject
@@ -89,6 +92,7 @@ class MainShellViewModel internal constructor(
         capabilities: FlavorCapabilities,
         flavorNavContributor: FlavorNavContributor,
         readinessSummaryProvider: ReadinessSummaryProvider,
+        bootReconcileOrchestrator: BootReconcileOrchestrator,
     ) : this(
         configPreferencesRepo = configPreferencesRepo,
         securityPreferencesRepo = securityPreferencesRepo,
@@ -98,6 +102,15 @@ class MainShellViewModel internal constructor(
         readinessSummaryProvider = readinessSummaryProvider,
         elapsedClockMs = SystemClock::elapsedRealtime,
         hasCameraPermission = { checkCameraPermission(appContext) },
+        awaitReconciled = {
+            try {
+                bootReconcileOrchestrator.ensureReconciledAndAwaitSettled()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Throwable) {
+                // Bounded best-effort reconciliation before shortcut dispatch.
+            }
+        },
     )
 
     @Volatile
@@ -195,8 +208,12 @@ class MainShellViewModel internal constructor(
             ShortcutResolution.NONE -> Unit
 
             ShortcutResolution.DISPATCH_QUICK_RECORD -> {
-                safetyCoordinator.dispatch(SafetyEvent.WidgetQuickRecordToggle(elapsedClockMs()))
+                val elapsedMs = elapsedClockMs()
                 _oneShotEvents.trySend(MainShellOneShotEvent.OpenRecordDashboard)
+                viewModelScope.launch {
+                    awaitReconciled()
+                    safetyCoordinator.dispatch(SafetyEvent.WidgetQuickRecordToggle(elapsedMs))
+                }
             }
 
             ShortcutResolution.OPEN_RECORD_SETUP -> {

@@ -1,5 +1,6 @@
 package com.camnam.app.direct.widget
 
+import com.camnam.app.coordinator.ModePriority
 import com.camnam.app.coordinator.SafetyState
 
 /**
@@ -40,9 +41,7 @@ object Sos3TapWidgetPolicy {
     const val RESET_WINDOW_MS = 2_000L
 
     fun isBusyState(state: SafetyState): Boolean =
-        state is SafetyState.SosCountdown ||
-            state is SafetyState.SosActive ||
-            state is SafetyState.RemoteWipe
+        state.priority.dominatesOrEquals(ModePriority.P2_SOS)
 
     fun onTap(
         current: SosTapSequenceState,

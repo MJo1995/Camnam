@@ -20,7 +20,6 @@ enum class QsTileVisualState {
  */
 enum class QsTileClickAction {
     DISPATCH_TOGGLE,
-    OPEN_SETUP,
     IGNORE,
 }
 
@@ -63,11 +62,31 @@ object QsTilePolicy {
         QsTileVisualState.ACTIVE_RECORDING,
         -> QsTileClickAction.DISPATCH_TOGGLE
 
-        QsTileVisualState.UNAVAILABLE_SETUP -> QsTileClickAction.OPEN_SETUP
-
+        QsTileVisualState.UNAVAILABLE_SETUP,
         QsTileVisualState.UNAVAILABLE_SAVING,
         QsTileVisualState.UNAVAILABLE_EMERGENCY,
         -> QsTileClickAction.IGNORE
+    }
+
+    /**
+     * Awaits cold-start coordinator reconciliation before evaluating [resolveClickAction],
+     * preventing stale `Idle` state (`revision == 0`) from misclassifying a tile click.
+     */
+    suspend fun handleClickAfterReconcile(
+        awaitReconciled: suspend () -> Unit,
+        currentState: () -> SafetyState,
+        hasCameraPermission: () -> Boolean,
+        dispatchToggle: () -> Unit,
+    ): QsTileClickAction {
+        awaitReconciled()
+        val action = resolveClickAction(
+            state = currentState(),
+            hasCameraPermission = hasCameraPermission(),
+        )
+        if (action == QsTileClickAction.DISPATCH_TOGGLE) {
+            dispatchToggle()
+        }
+        return action
     }
 
     /**

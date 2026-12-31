@@ -1,7 +1,6 @@
 package com.camnam.app.service
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.SystemClock
@@ -19,9 +18,9 @@ import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.di.ApplicationScope
 import com.camnam.app.di.IoDispatcher
 import com.camnam.app.receiver.BootReconcileOrchestrator
-import com.camnam.app.ui.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -123,35 +122,28 @@ class CamNamTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val action = QsTilePolicy.resolveClickAction(
-            state = safetyCoordinator.snapshot.value.state,
-            hasCameraPermission = hasCameraPermission(),
-        )
-        when (action) {
-            QsTileClickAction.DISPATCH_TOGGLE -> {
-                val elapsedMs = SystemClock.elapsedRealtime()
-                // Run on @ApplicationScope so shade collapse (onStopListening) never cancels dispatch.
-                applicationScope.launch(ioDispatcher) {
-                    runCatching { bootReconcileOrchestrator.ensureReconciledAndAwaitSettled() }
+        val elapsedMs = SystemClock.elapsedRealtime()
+        // Run on @ApplicationScope so shade collapse (onStopListening) never cancels dispatch,
+        // and await cold-start reconciliation before evaluating click action.
+        applicationScope.launch(ioDispatcher) {
+            QsTilePolicy.handleClickAfterReconcile(
+                awaitReconciled = {
+                    try {
+                        bootReconcileOrchestrator.ensureReconciledAndAwaitSettled()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        // Bounded best-effort reconciliation before evaluating tile click.
+                    }
+                },
+                currentState = { safetyCoordinator.snapshot.value.state },
+                hasCameraPermission = ::hasCameraPermission,
+                dispatchToggle = {
                     safetyCoordinator.dispatch(
                         SafetyEvent.QsTileRecordToggle(elapsedMs = elapsedMs),
                     )
-                }
-            }
-
-            QsTileClickAction.OPEN_SETUP -> {
-                val intent = Intent(this, MainActivity::class.java).apply {
-                    this.action = Intent.ACTION_MAIN
-                    addFlags(
-                        Intent.FLAG_ACTIVITY_NEW_TASK or
-                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
-                            Intent.FLAG_ACTIVITY_CLEAR_TOP,
-                    )
-                }
-                runCatching { TileCompat.startActivityAndCollapseCompat(this, intent) }
-            }
-
-            QsTileClickAction.IGNORE -> Unit
+                },
+            )
         }
     }
 

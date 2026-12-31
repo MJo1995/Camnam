@@ -111,10 +111,10 @@ class QsTilePolicyTest {
                 QsTileVisualState.INACTIVE_READY,
                 QsTileVisualState.ACTIVE_RECORDING,
                 -> QsTileClickAction.DISPATCH_TOGGLE
+                QsTileVisualState.UNAVAILABLE_SETUP,
                 QsTileVisualState.UNAVAILABLE_SAVING,
                 QsTileVisualState.UNAVAILABLE_EMERGENCY,
                 -> QsTileClickAction.IGNORE
-                QsTileVisualState.UNAVAILABLE_SETUP -> QsTileClickAction.OPEN_SETUP
             }
 
             assertEquals("Visual mismatch for $state", expectedVisual, QsTilePolicy.resolveVisualState(state, true))
@@ -143,18 +143,109 @@ class QsTilePolicyTest {
                 -> QsTileVisualState.UNAVAILABLE_SETUP
             }
             val expectedClick = when (expectedVisual) {
-                QsTileVisualState.ACTIVE_RECORDING -> QsTileClickAction.DISPATCH_TOGGLE
-                QsTileVisualState.UNAVAILABLE_SETUP -> QsTileClickAction.OPEN_SETUP
+                QsTileVisualState.ACTIVE_RECORDING,
+                QsTileVisualState.INACTIVE_READY,
+                -> QsTileClickAction.DISPATCH_TOGGLE
+                QsTileVisualState.UNAVAILABLE_SETUP,
                 QsTileVisualState.UNAVAILABLE_SAVING,
                 QsTileVisualState.UNAVAILABLE_EMERGENCY,
                 -> QsTileClickAction.IGNORE
-                QsTileVisualState.INACTIVE_READY -> QsTileClickAction.DISPATCH_TOGGLE
             }
 
             assertEquals("Visual mismatch for $state (no cam)", expectedVisual, QsTilePolicy.resolveVisualState(state, false))
             assertEquals("Click mismatch for $state (no cam)", expectedClick, QsTilePolicy.resolveClickAction(state, false))
         }
     }
+
+    @Test
+    fun `click action enum omits unreachable OPEN_SETUP and ignores missing camera unless recording`() {
+        assertEquals(
+            listOf(QsTileClickAction.DISPATCH_TOGGLE, QsTileClickAction.IGNORE),
+            QsTileClickAction.entries,
+        )
+        assertEquals(
+            QsTileVisualState.UNAVAILABLE_SETUP,
+            QsTilePolicy.resolveVisualState(SafetyState.Idle, hasCameraPermission = false),
+        )
+        assertEquals(
+            QsTileClickAction.IGNORE,
+            QsTilePolicy.resolveClickAction(SafetyState.Idle, hasCameraPermission = false),
+        )
+        val activeRecording = SafetyState.StealthRecord(
+            sessionId = "s-active",
+            startedAtElapsedMs = 1_000L,
+            lensFacing = CameraLens.BACK,
+            audioEnabled = true,
+            torchEnabled = false,
+            source = TriggerSource.QS_TILE,
+        )
+        assertEquals(
+            QsTileVisualState.ACTIVE_RECORDING,
+            QsTilePolicy.resolveVisualState(activeRecording, hasCameraPermission = false),
+        )
+        assertEquals(
+            QsTileClickAction.DISPATCH_TOGGLE,
+            QsTilePolicy.resolveClickAction(activeRecording, hasCameraPermission = false),
+        )
+    }
+
+    @Test
+    fun `handleClickAfterReconcile skips toggle when cold start reconciles into SosActive`() =
+        kotlinx.coroutines.test.runTest {
+            var state: SafetyState = SafetyState.Idle
+            var dispatched = false
+            val order = mutableListOf<String>()
+
+            val action = QsTilePolicy.handleClickAfterReconcile(
+                awaitReconciled = {
+                    order += "reconcile"
+                    state = SafetyState.SosActive(
+                        sessionId = "s-sos",
+                        startedAtElapsedMs = 500L,
+                        source = TriggerSource.HOME_WIDGET,
+                        autoCallPlaced = false,
+                        notifiedContactsCount = 1,
+                    )
+                },
+                currentState = {
+                    order += "read_state"
+                    state
+                },
+                hasCameraPermission = { true },
+                dispatchToggle = {
+                    order += "dispatch"
+                    dispatched = true
+                },
+            )
+
+            assertEquals(QsTileClickAction.IGNORE, action)
+            assertFalse(dispatched)
+            assertEquals(listOf("reconcile", "read_state"), order)
+        }
+
+    @Test
+    fun `handleClickAfterReconcile dispatches toggle in exact order when reconciled to Idle`() =
+        kotlinx.coroutines.test.runTest {
+            val order = mutableListOf<String>()
+            var dispatched = false
+
+            val action = QsTilePolicy.handleClickAfterReconcile(
+                awaitReconciled = { order += "reconcile" },
+                currentState = {
+                    order += "read_state"
+                    SafetyState.Idle
+                },
+                hasCameraPermission = { true },
+                dispatchToggle = {
+                    order += "dispatch"
+                    dispatched = true
+                },
+            )
+
+            assertEquals(QsTileClickAction.DISPATCH_TOGGLE, action)
+            assertEquals(true, dispatched)
+            assertEquals(listOf("reconcile", "read_state", "dispatch"), order)
+        }
 
     @Test
     fun `resolveNeutralTileLabel sanitizes blank, banned EN and AR with diacritics, and emoji surrogates`() {

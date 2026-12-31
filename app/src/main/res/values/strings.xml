@@ -702,7 +702,7 @@
     <string name="qs_tile_cd_recording">%1$s, recording active. Tap to stop and save.</string>
     <string name="qs_tile_cd_saving">%1$s, saving recording.</string>
     <string name="qs_tile_cd_emergency">%1$s, unavailable while emergency mode is active.</string>
-    <string name="qs_tile_cd_setup_required">%1$s, setup required. Tap to grant camera permission.</string>
+    <string name="qs_tile_cd_setup_required">%1$s, setup required. Open the app to grant camera permission.</string>
 
     <string name="shortcut_quick_record_short_label">Record</string>
     <string name="shortcut_quick_record_long_label">Quick Capture</string>

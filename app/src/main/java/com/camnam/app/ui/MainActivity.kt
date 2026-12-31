@@ -13,11 +13,16 @@ import com.camnam.app.compat.LocaleCompat
 import com.camnam.app.ui.navigation.MainShell
 import com.camnam.app.ui.navigation.MainShellViewModel
 import com.camnam.app.ui.theme.CamNamTheme
+import com.camnam.app.widget.ExternalSurfaceSyncCoordinator
 import com.camnam.app.widget.ShortcutPolicy
 import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
+
+    @Inject
+    lateinit var externalSurfaceSyncCoordinator: ExternalSurfaceSyncCoordinator
 
     private val shellViewModel: MainShellViewModel by viewModels()
 
@@ -40,6 +45,7 @@ class MainActivity : FragmentActivity() {
                     viewModel = shellViewModel,
                     onSelectLanguage = { tag ->
                         LocaleCompat.applyAppLocale(this@MainActivity, tag)
+                        externalSurfaceSyncCoordinator.syncAll(includeShortcuts = true)
                     },
                 )
             }
@@ -55,6 +61,7 @@ class MainActivity : FragmentActivity() {
     override fun onResume() {
         super.onResume()
         shellViewModel.refreshReadiness()
+        externalSurfaceSyncCoordinator.syncAll(includeShortcuts = true)
     }
 
     private fun consumeShortcutIntent(sourceIntent: Intent?) {

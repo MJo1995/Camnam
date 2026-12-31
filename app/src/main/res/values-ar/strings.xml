@@ -752,7 +752,7 @@
     <string name="qs_tile_cd_recording">%1$s، التسجيل نشط. اضغط للإيقاف والحفظ.</string>
     <string name="qs_tile_cd_saving">%1$s، جارٍ حفظ التسجيل.</string>
     <string name="qs_tile_cd_emergency">%1$s، غير متاح أثناء نشاط وضع الطوارئ.</string>
-    <string name="qs_tile_cd_setup_required">%1$s، يتطلب الإعداد. اضغط لمنح إذن الكاميرا.</string>
+    <string name="qs_tile_cd_setup_required">%1$s، يتطلب الإعداد. افتح التطبيق لمنح إذن الكاميرا.</string>
 
     <string name="shortcut_quick_record_short_label">تسجيل</string>
     <string name="shortcut_quick_record_long_label">التقاط سريع</string>

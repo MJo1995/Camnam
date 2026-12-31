@@ -196,6 +196,97 @@ class Sos3TapWidgetPolicyTest {
     }
 
     @Test
+    fun flushingMediaWithP1OrP2PostFlushAndSafetyTimerAlarmAreBusyWhileP3AndP4FlushingAllowPreemption() {
+        val twoTaps = SosTapSequenceState(tapCount = 2, lastTapElapsedMs = 5_000L)
+        val busyStates = listOf(
+            SafetyState.SafetyTimerAlarm(
+                startedAtElapsedMs = 1_000L,
+                dndOverridden = false,
+            ),
+            SafetyState.FlushingMedia(
+                sessionId = "flush-wipe",
+                reason = FlushReason.REMOTE_WIPE_ABORT,
+                discardStaging = true,
+                postFlushAction = PostFlushAction.EnterRemoteWipe("+201000000000", 1, simulatedOnly = true),
+                previousLeases = setOf(HardwareLease.CAMERA_BACK),
+            ),
+            SafetyState.FlushingMedia(
+                sessionId = "flush-sos-cd",
+                reason = FlushReason.PREEMPTED_BY_HIGHER_PRIORITY,
+                discardStaging = false,
+                postFlushAction = PostFlushAction.EnterSosCountdown(TriggerSource.HOME_WIDGET, 5),
+                previousLeases = setOf(HardwareLease.CAMERA_BACK),
+            ),
+            SafetyState.FlushingMedia(
+                sessionId = "flush-sos-active",
+                reason = FlushReason.PREEMPTED_BY_HIGHER_PRIORITY,
+                discardStaging = false,
+                postFlushAction = PostFlushAction.EnterSosActive(TriggerSource.HOME_WIDGET, bypassCountdown = true),
+                previousLeases = setOf(HardwareLease.CAMERA_BACK),
+            ),
+            SafetyState.FlushingMedia(
+                sessionId = "flush-timer-alarm",
+                reason = FlushReason.PREEMPTED_BY_HIGHER_PRIORITY,
+                discardStaging = false,
+                postFlushAction = PostFlushAction.EnterSafetyTimerAlarm,
+                previousLeases = setOf(HardwareLease.CAMERA_BACK),
+            ),
+        )
+        for (state in busyStates) {
+            val decision = Sos3TapWidgetPolicy.onTap(
+                current = twoTaps,
+                activeState = state,
+                nowElapsedMs = 5_500L,
+            )
+            assertTrue("Expected IgnoredBusy for $state", decision is SosTapDecision.IgnoredBusy)
+            assertEquals(SosTapSequenceState(), (decision as SosTapDecision.IgnoredBusy).resetState)
+        }
+
+        val preemptibleFlushes = listOf(
+            SafetyState.FlushingMedia(
+                sessionId = "flush-at-alarm",
+                reason = FlushReason.PREEMPTED_BY_HIGHER_PRIORITY,
+                discardStaging = false,
+                postFlushAction = PostFlushAction.EnterAntiTheftAlarmFlash("+201000000000", 1),
+                previousLeases = setOf(HardwareLease.CAMERA_BACK),
+            ),
+            SafetyState.FlushingMedia(
+                sessionId = "flush-at-lock",
+                reason = FlushReason.PREEMPTED_BY_HIGHER_PRIORITY,
+                discardStaging = false,
+                postFlushAction = PostFlushAction.EnterAntiTheftLockMessage(
+                    "+201000000000",
+                    1,
+                    "+201000000001",
+                ),
+                previousLeases = setOf(HardwareLease.CAMERA_BACK),
+            ),
+            SafetyState.FlushingMedia(
+                sessionId = "flush-at-call",
+                reason = FlushReason.PREEMPTED_BY_HIGHER_PRIORITY,
+                discardStaging = false,
+                postFlushAction = PostFlushAction.EnterAntiTheftCallbackCall("+201000000000", 1),
+                previousLeases = setOf(HardwareLease.CAMERA_BACK),
+            ),
+            SafetyState.FlushingMedia(
+                sessionId = "flush-idle",
+                reason = FlushReason.USER_STOP,
+                discardStaging = false,
+                postFlushAction = PostFlushAction.ReturnToIdle,
+                previousLeases = setOf(HardwareLease.CAMERA_BACK),
+            ),
+        )
+        for (state in preemptibleFlushes) {
+            val decision = Sos3TapWidgetPolicy.onTap(
+                current = twoTaps,
+                activeState = state,
+                nowElapsedMs = 5_500L,
+            )
+            assertTrue("Expected Trigger for $state", decision is SosTapDecision.Trigger)
+        }
+    }
+
+    @Test
     fun effectiveDotCountHandlesValidBoundaryExpiredRollbackAndClamping() {
         assertEquals(0, Sos3TapWidgetPolicy.effectiveDotCount(SosTapSequenceState(), 1_000L))
         assertEquals(
