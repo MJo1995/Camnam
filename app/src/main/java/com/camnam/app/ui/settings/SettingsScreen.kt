@@ -1,9 +1,13 @@
 package com.camnam.app.ui.settings
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,6 +42,7 @@ import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.automirrored.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -65,7 +70,10 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -74,6 +82,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -90,6 +99,8 @@ import com.camnam.app.BuildConfig
 import com.camnam.app.R
 import com.camnam.app.compat.CompatLayer
 import com.camnam.app.compat.LocaleCompat
+import com.camnam.app.data.FieldDiagnosticEntry
+import com.camnam.app.data.FieldDiagnosticPolicy
 import com.camnam.app.ui.components.BiometricCapability
 import com.camnam.app.ui.theme.CamNamCard
 import com.camnam.app.ui.theme.LtrIsolated
@@ -99,6 +110,7 @@ import com.camnam.app.ui.settings.SettingsPolicy.LicenseBadgeState
 import com.camnam.app.ui.settings.SettingsPolicy.NeutralTitlePreset
 import com.camnam.app.ui.settings.SettingsPolicy.Power4xActionOption
 import com.camnam.app.ui.theme.CamNamColors
+import com.camnam.app.ui.theme.CamNamShapes
 import com.camnam.app.ui.theme.CamNamSpacing
 import com.camnam.app.ui.theme.CamNamTextStyles
 import com.camnam.app.ui.theme.NeutralPresenceIcons
@@ -125,6 +137,7 @@ fun SettingsScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    var showDiagnosticsDialog by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val view = LocalView.current
     val activity = remember(view, context) {
@@ -216,6 +229,18 @@ fun SettingsScreen(
                 SettingsFeedback.ShortcutPinUnsupported -> {
                     snackbarHostState.showSnackbar(
                         context.getString(R.string.settings_shortcuts_pin_unsupported_snackbar),
+                    )
+                }
+
+                SettingsFeedback.DiagnosticsCopied -> {
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.settings_diagnostics_copied_snackbar),
+                    )
+                }
+
+                SettingsFeedback.DiagnosticsCleared -> {
+                    snackbarHostState.showSnackbar(
+                        context.getString(R.string.settings_diagnostics_cleared_snackbar),
                     )
                 }
             }
@@ -322,10 +347,38 @@ fun SettingsScreen(
                     isDirectFlavor = uiState.isDirectFlavor,
                     licenseBadgeState = uiState.licenseBadgeState,
                     licenseTierCode = uiState.licenseTierCode,
+                    diagnosticCount = uiState.diagnosticEntries.size,
                     onOpenLicenseActivation = onOpenLicenseActivation,
+                    onOpenDiagnostics = { showDiagnosticsDialog = true },
                 )
             }
         }
+    }
+
+    if (showDiagnosticsDialog) {
+        val flavorLabel = remember(uiState.isDirectFlavor) {
+            SettingsPolicy.resolveFlavorLabel(uiState.isDirectFlavor)
+        }
+        val apiLevel = remember { CompatLayer.currentSdkInt() }
+        val deviceSummary = "${BuildConfig.VERSION_NAME} | $flavorLabel | API $apiLevel"
+        OfflineDiagnosticsDialog(
+            entries = uiState.diagnosticEntries,
+            onCopy = {
+                val report = viewModel.buildDiagnosticsReport(deviceSummary)
+                val clipboard = context.getSystemService(ClipboardManager::class.java)
+                runCatching {
+                    clipboard?.setPrimaryClip(
+                        ClipData.newPlainText(
+                            context.getString(R.string.settings_diagnostics_dialog_title),
+                            report,
+                        ),
+                    )
+                }
+                viewModel.onDiagnosticsCopied()
+            },
+            onClear = viewModel::clearDiagnostics,
+            onDismiss = { showDiagnosticsDialog = false },
+        )
     }
 }
 
@@ -886,7 +939,9 @@ private fun AboutOfflineVerificationCard(
     isDirectFlavor: Boolean,
     licenseBadgeState: LicenseBadgeState,
     licenseTierCode: String,
+    diagnosticCount: Int,
     onOpenLicenseActivation: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
 ) {
     val apiLevel = remember { CompatLayer.currentSdkInt() }
     val flavorLabel = remember(isDirectFlavor) {
@@ -1050,7 +1105,190 @@ private fun AboutOfflineVerificationCard(
                 )
             }
         }
+
+        HorizontalDivider(color = CamNamColors.OutlineVariant)
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(MaterialTheme.shapes.small)
+                .clickable(onClick = onOpenDiagnostics)
+                .heightIn(min = CamNamSpacing.MinTouchTarget)
+                .padding(vertical = CamNamSpacing.Sm),
+            horizontalArrangement = Arrangement.spacedBy(CamNamSpacing.Sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = stringResource(R.string.settings_diagnostics_title),
+                style = MaterialTheme.typography.bodyLarge,
+                color = CamNamColors.OnSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Surface(
+                color = if (diagnosticCount > 0) {
+                    CamNamColors.StatusWarningContainer
+                } else {
+                    CamNamColors.SurfaceContainerHighest
+                },
+                shape = MaterialTheme.shapes.small,
+                border = BorderStroke(
+                    width = CamNamSpacing.CardBorderWidth,
+                    color = if (diagnosticCount > 0) {
+                        CamNamColors.StatusWarning
+                    } else {
+                        CamNamColors.OutlineVariant
+                    },
+                ),
+            ) {
+                Text(
+                    text = pluralStringResource(
+                        R.plurals.settings_diagnostics_count,
+                        diagnosticCount,
+                        diagnosticCount,
+                    ),
+                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = if (diagnosticCount > 0) {
+                        CamNamColors.OnStatusWarningContainer
+                    } else {
+                        CamNamColors.OnSurfaceVariant
+                    },
+                    modifier = Modifier.padding(
+                        horizontal = CamNamSpacing.Sm,
+                        vertical = CamNamSpacing.Xs,
+                    ),
+                )
+            }
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+                contentDescription = null,
+                tint = CamNamColors.OnSurfaceVariant,
+            )
+        }
     }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun OfflineDiagnosticsDialog(
+    entries: List<FieldDiagnosticEntry>,
+    onCopy: () -> Unit,
+    onClear: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        shape = CamNamShapes.Dialog,
+        containerColor = CamNamColors.SurfaceContainerHigh,
+        titleContentColor = CamNamColors.OnSurface,
+        textContentColor = CamNamColors.OnSurfaceVariant,
+        title = {
+            Text(
+                text = stringResource(R.string.settings_diagnostics_dialog_title),
+                style = MaterialTheme.typography.titleLarge,
+                color = CamNamColors.OnSurface,
+            )
+        },
+        text = {
+            if (entries.isEmpty()) {
+                Text(
+                    text = stringResource(R.string.settings_diagnostics_empty),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = CamNamColors.OnSurfaceVariant,
+                )
+            } else {
+                LtrIsolated {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 320.dp)
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(CamNamSpacing.Sm),
+                    ) {
+                        entries.forEach { entry ->
+                            Surface(
+                                color = CamNamColors.SurfaceContainerLow,
+                                shape = MaterialTheme.shapes.small,
+                                border = BorderStroke(
+                                    CamNamSpacing.CardBorderWidth,
+                                    CamNamColors.OutlineVariant,
+                                ),
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(CamNamSpacing.Sm),
+                                    verticalArrangement = Arrangement.spacedBy(CamNamSpacing.Xs),
+                                ) {
+                                    Text(
+                                        text = "${FieldDiagnosticPolicy.formatTimestampUtc(entry.timestampEpochMs)} • ${entry.severity.name} • ${entry.tag}",
+                                        style = CamNamTextStyles.MonoCode.tabularNumbers(),
+                                        color = CamNamColors.StatusWarning,
+                                    )
+                                    val headline = if (entry.message.isNotBlank()) {
+                                        "${entry.exceptionClass}: ${entry.message}"
+                                    } else {
+                                        entry.exceptionClass
+                                    }
+                                    Text(
+                                        text = headline,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = CamNamColors.OnSurface,
+                                    )
+                                    if (entry.stackSummary.isNotBlank()) {
+                                        Text(
+                                            text = entry.stackSummary,
+                                            style = CamNamTextStyles.MonoCode,
+                                            color = CamNamColors.OnSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(CamNamSpacing.Xs),
+                verticalArrangement = Arrangement.spacedBy(CamNamSpacing.Xs),
+            ) {
+                if (entries.isNotEmpty()) {
+                    TextButton(
+                        onClick = onCopy,
+                        modifier = Modifier.heightIn(min = CamNamSpacing.MinTouchTarget),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.action_copy),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CamNamColors.Primary,
+                        )
+                    }
+                    TextButton(
+                        onClick = onClear,
+                        modifier = Modifier.heightIn(min = CamNamSpacing.MinTouchTarget),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.settings_diagnostics_clear),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CamNamColors.SosCrimson,
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = CamNamSpacing.MinTouchTarget),
+                ) {
+                    Text(
+                        text = stringResource(R.string.action_close),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = CamNamColors.OnSurface,
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable

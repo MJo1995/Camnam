@@ -106,6 +106,7 @@
     <string name="health_notice_stale_timer">Previous safety timer expired while device was off; no alert was sent.</string>
     <string name="health_notice_recording_preconditions">Camera permission or free storage is required to start recording.</string>
     <string name="health_notice_generic">System notice: %1$s</string>
+    <string name="banner_diagnostic_alert">Runtime diagnostic recorded (%1$s: %2$s). Open Settings &gt; Offline Diagnostics.</string>
 
     <string name="screen_title_onboarding">Welcome</string>
     <string name="screen_title_license">Offline License Activation</string>
@@ -664,6 +665,16 @@
     <string name="settings_about_build_version">Version</string>
     <string name="settings_about_build_flavor">Flavor</string>
     <string name="settings_about_build_api">Android API</string>
+    <string name="settings_diagnostics_title">Offline Diagnostics</string>
+    <string name="settings_diagnostics_dialog_title">Offline Diagnostics</string>
+    <string name="settings_diagnostics_empty">No runtime errors recorded.</string>
+    <string name="settings_diagnostics_clear">Clear</string>
+    <string name="settings_diagnostics_copied_snackbar">Diagnostics report copied.</string>
+    <string name="settings_diagnostics_cleared_snackbar">Offline diagnostics cleared.</string>
+    <plurals name="settings_diagnostics_count">
+        <item quantity="one">%1$d event</item>
+        <item quantity="other">%1$d events</item>
+    </plurals>
 
     <!-- T-37: Lock-Screen Charger Alarm Overlay & Notifications -->
     <string name="notif_alarm_text_charger_tap_verify">Charger Unplugged — Tap to Verify &amp; Silence</string>

@@ -36,6 +36,13 @@ object ServiceCompatExt {
     const val TYPE_MICROPHONE = 128
     const val TYPE_SPECIAL_USE = 1073741824
 
+    /**
+     * Optional lightweight diagnostic hook wired in `CamNamApplication.onCreate()` (zero Hilt
+     * coupling inside `compat/`), invoked whenever [startForegroundServiceSafe] catches a failure.
+     */
+    @Volatile
+    var onStartFailure: ((tag: String, throwable: Throwable) -> Unit)? = null
+
     fun resolveServiceTypeMask(
         type: CamNamFgsType,
         sdkInt: Int = Build.VERSION.SDK_INT,
@@ -99,6 +106,12 @@ object ServiceCompatExt {
                 t is IllegalStateException ||
                 t is SecurityException
             ) {
+                val tag = intent.component?.shortClassName
+                    ?.substringAfterLast('.')
+                    ?.takeIf { it.isNotBlank() }
+                    ?: intent.action?.substringAfterLast('.')?.takeIf { it.isNotBlank() }
+                    ?: "FGS_START"
+                runCatching { onStartFailure?.invoke(tag, t) }
                 false
             } else {
                 throw t

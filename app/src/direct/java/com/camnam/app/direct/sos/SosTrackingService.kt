@@ -24,6 +24,8 @@ import com.camnam.app.coordinator.SafetyState
 import com.camnam.app.coordinator.TrackingKind
 import com.camnam.app.data.ConfigPreferences
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.di.IoDispatcher
 import com.camnam.app.direct.sms.AlertKind
 import com.camnam.app.direct.sms.SmsEngine
@@ -587,6 +589,9 @@ class SosTrackingService : Service() {
     lateinit var safetyCoordinator: SafetyCoordinator
 
     @Inject
+    lateinit var fieldDiagnosticStore: FieldDiagnosticStore
+
+    @Inject
     @IoDispatcher
     lateinit var ioDispatcher: CoroutineDispatcher
 
@@ -784,7 +789,17 @@ class SosTrackingService : Service() {
                 if (runner.activeKinds().isNotEmpty() && currentCount != lastNotifiedCount) {
                     lastNotifiedCount = currentCount
                     val manager = getSystemService(NotificationManager::class.java)
-                    runCatching { manager?.notify(NOTIFICATION_ID, buildNotification(currentCount)) }
+                    runCatching {
+                        manager?.notify(NOTIFICATION_ID, buildNotification(currentCount))
+                    }.onFailure { err ->
+                        if (err is CancellationException) throw err
+                        if (err is Error) throw err
+                        fieldDiagnosticStore.recordAsync(
+                            severity = DiagnosticSeverity.ENGINE_ERROR,
+                            tag = TAG_SOS_FGS,
+                            throwable = err,
+                        )
+                    }
                 }
             }
         }
@@ -794,8 +809,8 @@ class SosTrackingService : Service() {
         val notifiedCount = (safetyCoordinator.snapshot.value.state as? SafetyState.SosActive)
             ?.notifiedContactsCount ?: 0
         lastNotifiedCount = notifiedCount
-        val notification = buildNotification(notifiedCount)
         return try {
+            val notification = buildNotification(notifiedCount)
             ServiceCompatExt.startForegroundTyped(
                 service = this,
                 notificationId = NOTIFICATION_ID,
@@ -804,24 +819,26 @@ class SosTrackingService : Service() {
             )
             completeStartConfirmation(confirmId, true)
             true
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (err: Error) {
+            throw err
         } catch (t: Throwable) {
-            if (ServiceCompatExt.isForegroundServiceStartNotAllowed(t) ||
-                t is SecurityException ||
-                t is IllegalStateException
-            ) {
-                completeStartConfirmation(confirmId, false)
-                safetyCoordinator.dispatch(
-                    SafetyEvent.FgsStartNotAllowed(
-                        targetService = SERVICE_NAME,
-                        reason = t.message ?: "location_fgs_start_blocked",
-                        elapsedMs = SystemClock.elapsedRealtime(),
-                    ),
-                )
-                stopSelfResult(startId)
-                false
-            } else {
-                throw t
-            }
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.FGS_BLOCKED,
+                tag = TAG_SOS_FGS,
+                throwable = t,
+            )
+            completeStartConfirmation(confirmId, false)
+            safetyCoordinator.dispatch(
+                SafetyEvent.FgsStartNotAllowed(
+                    targetService = SERVICE_NAME,
+                    reason = t.message ?: "location_fgs_start_blocked",
+                    elapsedMs = SystemClock.elapsedRealtime(),
+                ),
+            )
+            stopSelfResult(startId)
+            false
         }
     }
 
@@ -896,6 +913,7 @@ class SosTrackingService : Service() {
 
     companion object {
         const val SERVICE_NAME = "SosTrackingService"
+        private const val TAG_SOS_FGS = "SOS_FGS"
         private const val LEGACY_CHANNEL_ID = "camnam_tracking_channel"
         const val CHANNEL_ID = "camnam_tracking_channel_v2"
         private val legacyChannelDeleted = java.util.concurrent.atomic.AtomicBoolean(false)

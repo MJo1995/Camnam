@@ -58,9 +58,8 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 @Module
@@ -102,16 +101,33 @@ object CoordinatorModule {
         configPreferencesRepo: ConfigPreferencesRepo,
         deviceAdminGateway: DeviceAdminGateway,
         @ApplicationScope applicationScope: CoroutineScope,
+        @IoDispatcher ioDispatcher: CoroutineDispatcher,
     ): SafetyConfigProvider {
         // Non-blocking in-memory mirror of encrypted ConfigPreferences so the reducer
         // reads current user settings synchronously without ever calling runBlocking.
-        val cachedPrefs = configPreferencesRepo.data
-            .catch { emit(ConfigPreferences()) }
-            .stateIn(
-                scope = applicationScope,
-                started = SharingStarted.Eagerly,
-                initialValue = ConfigPreferences(),
-            )
+        val cachedPrefs = MutableStateFlow(ConfigPreferences())
+        val prefsLock = Any()
+        var collectorEmitted = false
+        applicationScope.launch(ioDispatcher) {
+            runCatching { configPreferencesRepo.current() }
+                .onSuccess { initial ->
+                    synchronized(prefsLock) {
+                        if (!collectorEmitted) {
+                            cachedPrefs.value = initial
+                        }
+                    }
+                }
+        }
+        applicationScope.launch(ioDispatcher) {
+            configPreferencesRepo.data
+                .catch { emit(cachedPrefs.value) }
+                .collect { prefs ->
+                    synchronized(prefsLock) {
+                        collectorEmitted = true
+                        cachedPrefs.value = prefs
+                    }
+                }
+        }
         return SafetyConfigProvider {
             val prefs = cachedPrefs.value
             val powerAction = when (prefs.power4xAction.trim().uppercase(Locale.ROOT)) {

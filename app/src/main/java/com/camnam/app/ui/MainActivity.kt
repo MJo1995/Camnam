@@ -10,6 +10,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.fragment.app.FragmentActivity
 import com.camnam.app.compat.LocaleCompat
+import com.camnam.app.coordinator.RecentsVisibilityController
+import com.camnam.app.coordinator.SafetyCoordinator
+import com.camnam.app.coordinator.SafetyState
+import com.camnam.app.gateway.FlavorCapabilities
+import com.camnam.app.receiver.WatchdogLauncher
+import com.camnam.app.service.WatchdogService
 import com.camnam.app.ui.navigation.MainShell
 import com.camnam.app.ui.navigation.MainShellViewModel
 import com.camnam.app.ui.theme.CamNamTheme
@@ -20,6 +26,18 @@ import javax.inject.Inject
 
 @AndroidEntryPoint
 class MainActivity : FragmentActivity() {
+
+    @Inject
+    lateinit var flavorCapabilities: FlavorCapabilities
+
+    @Inject
+    lateinit var watchdogLauncher: WatchdogLauncher
+
+    @Inject
+    lateinit var safetyCoordinator: SafetyCoordinator
+
+    @Inject
+    lateinit var recentsVisibilityController: RecentsVisibilityController
 
     @Inject
     lateinit var externalSurfaceSyncCoordinator: ExternalSurfaceSyncCoordinator
@@ -56,12 +74,23 @@ class MainActivity : FragmentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         consumeShortcutIntent(intent)
+        restoreRecentsIfIdle()
     }
 
     override fun onResume() {
         super.onResume()
+        if (flavorCapabilities.runsPersistentWatchdog && !WatchdogService.isServiceRunning) {
+            runCatching { watchdogLauncher.startWatchdog() }
+        }
+        restoreRecentsIfIdle()
         shellViewModel.refreshReadiness()
         externalSurfaceSyncCoordinator.syncAll(includeShortcuts = true)
+    }
+
+    private fun restoreRecentsIfIdle() {
+        if (safetyCoordinator.snapshot.value.state is SafetyState.Idle) {
+            recentsVisibilityController.setExcludedFromRecents(false)
+        }
     }
 
     private fun consumeShortcutIntent(sourceIntent: Intent?) {

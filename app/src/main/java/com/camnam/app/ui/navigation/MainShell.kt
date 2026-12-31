@@ -1249,6 +1249,12 @@ internal fun GlobalPinnedBanners(
                     stringResource(R.string.health_notice_recording_preconditions)
                 is HealthNoticeBanner.GenericDetail ->
                     stringResource(R.string.health_notice_generic, healthNotice.rawDetail)
+                is HealthNoticeBanner.DiagnosticAlert ->
+                    stringResource(
+                        R.string.banner_diagnostic_alert,
+                        healthNotice.tag,
+                        healthNotice.exceptionClass,
+                    )
             }
             BannerSurface(
                 backgroundColor = CamNamColors.StatusWarningContainer,
