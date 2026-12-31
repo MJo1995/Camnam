@@ -9,6 +9,8 @@ import com.camnam.app.crypto.EncryptedJsonSerializer
 import com.camnam.app.crypto.LicenseStatus
 import com.camnam.app.data.ConfigPreferences
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.data.SecurityPreferences
 import com.camnam.app.data.SecurityPreferencesRepo
 import com.camnam.app.gateway.FlavorCapabilities
@@ -22,6 +24,7 @@ import com.google.crypto.tink.KeyTemplates
 import com.google.crypto.tink.KeysetHandle
 import com.google.crypto.tink.aead.AeadConfig
 import java.io.File
+import java.nio.file.Files
 import kotlin.io.path.createTempDirectory
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -36,6 +39,8 @@ import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -106,6 +111,7 @@ class SettingsViewModelTest {
                 LicenseStatus.Unlicensed(prefs.licenseDeviceCode)
             }
         },
+        fieldDiagnosticStore: FieldDiagnosticStore? = null,
     ): Pair<SettingsViewModel, ViewModelStore> {
         val store = ViewModelStore()
         val factory = object : ViewModelProvider.Factory {
@@ -118,6 +124,7 @@ class SettingsViewModelTest {
                     flavorCapabilities = capabilities,
                     verifyPersistedLicense = verifyLicense,
                     unitTestMode = true,
+                    fieldDiagnosticStore = fieldDiagnosticStore,
                 ) as T
             }
         }
@@ -328,6 +335,52 @@ class SettingsViewModelTest {
         assertEquals("PRO", verifiedState.licenseTierCode)
 
         store.clear()
+    }
+
+    @Test
+    fun diagnosticsOpened_marksUnseenEntriesSeen_andClearWipesEntries() = runTest(testDispatcher) {
+        val diagTempDir = Files.createTempDirectory("camnam_settings_diag").toFile()
+        val configRepo = createConfigRepo(backgroundScope)
+        val securityRepo = createSecurityRepo(backgroundScope)
+        val diagStore = FieldDiagnosticStore(
+            diagnosticsFile = File(diagTempDir, "diagnostics/last_events.json"),
+            applicationScope = backgroundScope,
+            ioDispatcher = testDispatcher,
+            clockEpochMs = { 1_700_000_000_000L },
+        )
+        val (vm, store) = createVm(
+            configRepo = configRepo,
+            securityRepo = securityRepo,
+            fieldDiagnosticStore = diagStore,
+        )
+        val feedbackEvents = mutableListOf<SettingsFeedback>()
+        val feedbackJob = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            vm.feedback.collect { feedbackEvents += it }
+        }
+        try {
+            diagStore.recordAsync(
+                severity = DiagnosticSeverity.FGS_BLOCKED,
+                tag = "RECORDING_FGS",
+                throwable = IllegalStateException("blocked"),
+            )
+            assertNotNull(diagStore.latestUnseenBannerEntry.first { it != null })
+
+            val loadedState = vm.uiState.first { it.diagnosticEntries.size == 1 }
+            assertEquals(1, loadedState.diagnosticEntries.size)
+
+            vm.onDiagnosticsOpened()
+            assertNull(diagStore.latestUnseenBannerEntry.first { it == null })
+            assertEquals(1, vm.uiState.value.diagnosticEntries.size)
+
+            vm.clearDiagnostics()
+            val clearedState = vm.uiState.first { it.diagnosticEntries.isEmpty() }
+            assertTrue(clearedState.diagnosticEntries.isEmpty())
+            assertTrue(feedbackEvents.contains(SettingsFeedback.DiagnosticsCleared))
+        } finally {
+            feedbackJob.cancel()
+            store.clear()
+            diagTempDir.deleteRecursively()
+        }
     }
 
     private class MutableBiometricCapabilityProvider(

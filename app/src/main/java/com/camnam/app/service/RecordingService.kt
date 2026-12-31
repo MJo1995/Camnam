@@ -84,6 +84,10 @@ class RecordingService : Service() {
     lateinit var ioDispatcher: CoroutineDispatcher
 
     private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable is Error) {
+            fieldDiagnosticStore.recordFatalSync(tag = SERVICE_NAME, throwable = throwable)
+            throw throwable
+        }
         fieldDiagnosticStore.recordAsync(
             severity = DiagnosticSeverity.ENGINE_ERROR,
             tag = SERVICE_NAME,

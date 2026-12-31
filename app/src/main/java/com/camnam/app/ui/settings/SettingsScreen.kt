@@ -349,7 +349,10 @@ fun SettingsScreen(
                     licenseTierCode = uiState.licenseTierCode,
                     diagnosticCount = uiState.diagnosticEntries.size,
                     onOpenLicenseActivation = onOpenLicenseActivation,
-                    onOpenDiagnostics = { showDiagnosticsDialog = true },
+                    onOpenDiagnostics = {
+                        viewModel.onDiagnosticsOpened()
+                        showDiagnosticsDialog = true
+                    },
                 )
             }
         }
@@ -375,8 +378,12 @@ fun SettingsScreen(
                     )
                 }
                 viewModel.onDiagnosticsCopied()
+                showDiagnosticsDialog = false
             },
-            onClear = viewModel::clearDiagnostics,
+            onClear = {
+                viewModel.clearDiagnostics()
+                showDiagnosticsDialog = false
+            },
             onDismiss = { showDiagnosticsDialog = false },
         )
     }

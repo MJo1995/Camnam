@@ -478,6 +478,10 @@ class SettingsViewModel internal constructor(
             deviceSummary = deviceSummary,
         )
 
+    fun onDiagnosticsOpened() {
+        fieldDiagnosticStore?.markAllSeen()
+    }
+
     fun onDiagnosticsCopied() {
         _feedback.tryEmit(SettingsFeedback.DiagnosticsCopied)
     }
