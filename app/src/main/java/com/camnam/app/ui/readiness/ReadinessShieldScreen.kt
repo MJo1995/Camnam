@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.os.SystemClock
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -33,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -71,6 +73,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -85,6 +88,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -142,7 +147,14 @@ fun ReadinessShieldScreen(
     var blockedDialogKind by rememberSaveable { mutableStateOf<String?>(null) }
 
     var pendingCheckIdName by rememberSaveable { mutableStateOf<String?>(null) }
-    var pendingPermissions by rememberSaveable { mutableStateOf<ArrayList<String>>(arrayListOf()) }
+    var pendingRationaleBefore by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    var permissionLaunchedAtElapsedMs by remember { mutableStateOf(0L) }
+
+    LaunchedEffect(uiState.locationPermissionStep) {
+        if (uiState.locationPermissionStep != LocationPermissionStep.NEEDS_BACKGROUND) {
+            showBgLocationDialog = false
+        }
+    }
 
     val showSnackbar: (String) -> Unit = remember(coroutineScope, snackbarHostState) {
         { message ->
@@ -168,35 +180,42 @@ fun ReadinessShieldScreen(
         viewModel.refresh()
         onReadinessChanged()
 
-        val requested = pendingPermissions.toList()
         val checkId = pendingCheckIdName?.let { name ->
             ReadinessCheckId.entries.firstOrNull { it.name == name }
         }
-        pendingPermissions = arrayListOf()
-        pendingCheckIdName = null
+        val rationaleBefore = pendingRationaleBefore
+        val launchedAt = permissionLaunchedAtElapsedMs
+        val elapsedSinceLaunchMs = if (launchedAt > 0L) {
+            (SystemClock.elapsedRealtime() - launchedAt).coerceAtLeast(0L)
+        } else {
+            Long.MAX_VALUE
+        }
 
-        val denied = requested.filter { perm -> results[perm] != true }
-        if (denied.isNotEmpty()) {
-            val approximateOnlyGranted = checkId == ReadinessCheckId.LOCATION &&
-                results[Manifest.permission.ACCESS_COARSE_LOCATION] == true &&
-                results[Manifest.permission.ACCESS_FINE_LOCATION] != true
-            if (approximateOnlyGranted) {
+        pendingCheckIdName = null
+        pendingRationaleBefore = emptyMap()
+        permissionLaunchedAtElapsedMs = 0L
+
+        val activity = context.findActivity()
+        val rationaleAfter = results.filterValues { !it }.keys.associateWith { perm ->
+            activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
+        }
+        when (
+            ReadinessPolicy.evaluatePermissionCallback(
+                results = results,
+                checkId = checkId,
+                locksSmsBehindRestrictedSettings = uiState.locksSmsBehindRestrictedSettings,
+                rationaleBeforeRequest = rationaleBefore,
+                rationaleAfterRequest = rationaleAfter,
+                elapsedSinceLaunchMs = elapsedSinceLaunchMs,
+            )
+        ) {
+            ReadinessPolicy.PermissionBlockedDialog.NONE -> Unit
+            ReadinessPolicy.PermissionBlockedDialog.LOCATION_PRECISE ->
                 blockedDialogKind = BLOCKED_DIALOG_LOCATION_PRECISE
-            } else {
-                val activity = context.findActivity()
-                val canShowRationale = activity != null && denied.any { perm ->
-                    ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
-                }
-                if (!canShowRationale) {
-                    blockedDialogKind = if (checkId == ReadinessCheckId.SMS &&
-                        uiState.locksSmsBehindRestrictedSettings
-                    ) {
-                        BLOCKED_DIALOG_SMS_RESTRICTED
-                    } else {
-                        BLOCKED_DIALOG_GENERIC
-                    }
-                }
-            }
+            ReadinessPolicy.PermissionBlockedDialog.SMS_RESTRICTED ->
+                blockedDialogKind = BLOCKED_DIALOG_SMS_RESTRICTED
+            ReadinessPolicy.PermissionBlockedDialog.GENERIC ->
+                blockedDialogKind = BLOCKED_DIALOG_GENERIC
         }
     }
 
@@ -206,9 +225,15 @@ fun ReadinessShieldScreen(
     }
 
     val requestPermissionsForCheck: (ReadinessCheckId, List<String>) -> Unit = { checkId, perms ->
-        pendingCheckIdName = checkId.name
-        pendingPermissions = ArrayList(perms)
-        permissionLauncher.launch(perms.toTypedArray())
+        if (pendingCheckIdName == null) {
+            val activity = context.findActivity()
+            pendingCheckIdName = checkId.name
+            pendingRationaleBefore = perms.associateWith { perm ->
+                activity != null && ActivityCompat.shouldShowRequestPermissionRationale(activity, perm)
+            }
+            permissionLaunchedAtElapsedMs = SystemClock.elapsedRealtime()
+            permissionLauncher.launch(perms.toTypedArray())
+        }
     }
 
     val onFixCheck: (ReadinessCheckItem) -> Unit = { check ->
@@ -302,10 +327,11 @@ fun ReadinessShieldScreen(
     }
 
     val barInsets = if (applyTopInset) {
-        WindowInsets.statusBars.union(WindowInsets.displayCutout)
+        WindowInsets.systemBars.union(WindowInsets.displayCutout)
             .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
     } else {
-        WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal)
+        WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+            .only(WindowInsetsSides.Horizontal)
     }
 
     val scaffoldInsets = WindowInsets.navigationBars.union(WindowInsets.displayCutout)
@@ -436,7 +462,11 @@ fun ReadinessShieldScreen(
                     onSelectFamily = viewModel::selectOemFamily,
                     onToggleConfirmed = viewModel::setOemStepConfirmed,
                     onOpenItemSettings = { oemItem ->
-                        openIntentSafely(OemReadinessRegistry.resolveBestIntent(context, oemItem))
+                        launchIntentChainSafely(
+                            context = context,
+                            intents = OemReadinessRegistry.candidateIntents(context, oemItem),
+                            onAllFailed = { showSnackbar(settingsFailedMsg) },
+                        )
                     },
                 )
             }
@@ -448,8 +478,8 @@ fun ReadinessShieldScreen(
         }
     }
 
-    // Two-step Background Location explanation dialog (only shown after Fine is granted).
-    if (showBgLocationDialog) {
+    // Two-step Background Location explanation dialog (only shown while Fine is granted and BG is missing).
+    if (showBgLocationDialog && uiState.locationPermissionStep == LocationPermissionStep.NEEDS_BACKGROUND) {
         AlertDialog(
             onDismissRequest = { showBgLocationDialog = false },
             containerColor = CamNamColors.SurfaceContainerHigh,
@@ -781,12 +811,19 @@ private fun ReadinessCheckRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(CamNamSpacing.Md),
     ) {
-        Box(
-            modifier = Modifier
+        val dotModifier = if (check.status != ReadinessCheckStatus.READY) {
+            Modifier
                 .size(10.dp)
                 .clip(CircleShape)
-                .background(dotColor),
-        )
+                .background(dotColor)
+                .semantics { contentDescription = statusCd }
+        } else {
+            Modifier
+                .size(10.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        }
+        Box(modifier = dotModifier)
 
         Column(
             modifier = Modifier.weight(1f),
@@ -1286,23 +1323,30 @@ private fun launchIntentSafely(
     intent: Intent,
     onAllFailed: () -> Unit,
 ) {
-    val launcherContext: Context = context.findActivity() ?: context
-    try {
-        launcherContext.startActivity(intent)
-        return
-    } catch (_: ActivityNotFoundException) {
-        // Fall through to App Info fallback.
-    } catch (_: SecurityException) {
-        // Fall through to App Info fallback.
-    }
+    launchIntentChainSafely(
+        context = context,
+        intents = listOf(intent, CompatLayer.createAppDetailsIntent(context.packageName)),
+        onAllFailed = onAllFailed,
+    )
+}
 
-    try {
-        launcherContext.startActivity(CompatLayer.createAppDetailsIntent(context.packageName))
-    } catch (_: ActivityNotFoundException) {
-        onAllFailed()
-    } catch (_: SecurityException) {
-        onAllFailed()
+private fun launchIntentChainSafely(
+    context: Context,
+    intents: List<Intent>,
+    onAllFailed: () -> Unit,
+) {
+    val launcherContext: Context = context.findActivity() ?: context
+    for (candidate in intents) {
+        try {
+            launcherContext.startActivity(candidate)
+            return
+        } catch (_: ActivityNotFoundException) {
+            // Try next candidate in fallback chain.
+        } catch (_: SecurityException) {
+            // Try next candidate in fallback chain.
+        }
     }
+    onAllFailed()
 }
 
 private const val BLOCKED_DIALOG_GENERIC = "GENERIC"

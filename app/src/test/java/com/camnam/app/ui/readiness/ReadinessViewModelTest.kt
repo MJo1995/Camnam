@@ -228,4 +228,92 @@ class ReadinessViewModelTest {
             assertEquals(ReadinessBadgeLevel.READY, readyPlayState.badgeLevel)
             assertEquals(ReadinessBadgeLevel.READY, summaryProvider.evaluateReadiness(configRepo.current()))
         }
+
+    @Test
+    fun `sub-brand OEM override persists across ViewModel recreation and syncs Top Bar summary`() =
+        runTest(testDispatcher) {
+            val configRepo = ConfigPreferencesRepo(
+                DataStoreFactory.create(
+                    serializer = EncryptedJsonSerializer(
+                        aeadProvider = { aead },
+                        associatedData = "TEST_READINESS_SUBBRAND".encodeToByteArray(),
+                        kSerializer = ConfigPreferences.serializer(),
+                        defaultValue = ConfigPreferences(),
+                    ),
+                    scope = backgroundScope,
+                    produceFile = { File(tempFolder.root, "readiness_subbrand.pb") },
+                ),
+            )
+            val snapshot = ReadinessEnvironmentSnapshot(
+                sdkInt = 35,
+                androidVersionRelease = "15",
+                manufacturer = "Honor",
+                detectedOemFamily = OemFamily.GOOGLE_AOSP,
+                hasCameraPermission = true,
+                hasRecordAudioPermission = true,
+                hasPostNotificationsPermission = true,
+                isDeviceSecure = true,
+                canScheduleExactAlarms = true,
+                hasDndPolicyAccess = true,
+            )
+            val playCaps = fakeCapabilities(isDirect = false)
+            val envProvider = ReadinessEnvironmentProvider { snapshot }
+            val summaryProvider = AndroidReadinessSummaryProvider(envProvider, playCaps)
+
+            val vm1 = ReadinessViewModel(
+                configPreferencesRepo = configRepo,
+                capabilities = playCaps,
+                environmentProvider = envProvider,
+                deviceAdminGateway = fakeDeviceAdminGateway,
+                testMarker = true,
+            )
+            val store1 = androidx.lifecycle.ViewModelStore().apply { put("vm1", vm1) }
+            try {
+                vm1.uiState.first { it.selectedOemFamily == OemFamily.GOOGLE_AOSP }
+                assertEquals(OemFamily.GOOGLE_AOSP, vm1.uiState.value.selectedOemFamily)
+
+                vm1.selectOemFamily(OemFamily.XIAOMI)
+                val persistedOverride = configRepo.data.first {
+                    it.selectedOemFamilyOverride == "XIAOMI"
+                }
+                assertEquals("XIAOMI", persistedOverride.selectedOemFamilyOverride)
+                val xiaomiState = vm1.uiState.first { it.selectedOemFamily == OemFamily.XIAOMI }
+                assertEquals(OemFamily.XIAOMI, xiaomiState.selectedOemFamily)
+                assertEquals(ReadinessBadgeLevel.WARNING, summaryProvider.evaluateReadiness(persistedOverride))
+
+                for (step in xiaomiState.oemItems) {
+                    vm1.setOemStepConfirmed(step.item.id, true)
+                }
+                val readyState1 = vm1.uiState.first {
+                    it.selectedOemFamily == OemFamily.XIAOMI && it.oemItems.all { s -> s.confirmed }
+                }
+                assertEquals(ReadinessBadgeLevel.READY, readyState1.badgeLevel)
+                assertEquals(ReadinessBadgeLevel.READY, summaryProvider.evaluateReadiness(configRepo.current()))
+            } finally {
+                store1.clear()
+            }
+
+            // Recreate ViewModel (simulates closing and re-opening S10)
+            val vm2 = ReadinessViewModel(
+                configPreferencesRepo = configRepo,
+                capabilities = playCaps,
+                environmentProvider = envProvider,
+                deviceAdminGateway = fakeDeviceAdminGateway,
+                testMarker = true,
+            )
+            val store2 = androidx.lifecycle.ViewModelStore().apply { put("vm2", vm2) }
+            try {
+                val restored = vm2.uiState.first { it.selectedOemFamily == OemFamily.XIAOMI }
+                assertEquals(OemFamily.XIAOMI, restored.selectedOemFamily)
+                assertEquals(ReadinessBadgeLevel.READY, restored.badgeLevel)
+                assertEquals(ReadinessBadgeLevel.READY, summaryProvider.evaluateReadiness(configRepo.current()))
+
+                // Selecting back the detected family clears the override cleanly
+                vm2.selectOemFamily(OemFamily.GOOGLE_AOSP)
+                val cleared = configRepo.data.first { it.selectedOemFamilyOverride == null }
+                assertNull(cleared.selectedOemFamilyOverride)
+            } finally {
+                store2.clear()
+            }
+        }
 }

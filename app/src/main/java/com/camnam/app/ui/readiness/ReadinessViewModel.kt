@@ -53,7 +53,7 @@ class ReadinessViewModel internal constructor(
     }.getOrDefault(ReadinessEnvironmentSnapshot(sdkInt = 29))
 
     private val _environmentSnapshot = MutableStateFlow(initialSnapshot)
-    private val _selectedOemFamily = MutableStateFlow(initialSnapshot.detectedOemFamily)
+    private val _pendingOemFamily = MutableStateFlow<OemFamily?>(null)
 
     private val _uiState = MutableStateFlow(
         ReadinessPolicy.evaluate(
@@ -71,13 +71,17 @@ class ReadinessViewModel internal constructor(
             combine(
                 safeConfigFlow,
                 _environmentSnapshot,
-                _selectedOemFamily,
-            ) { configPrefs, snapshot, selectedOem ->
+                _pendingOemFamily,
+            ) { configPrefs, snapshot, pendingOem ->
+                val effectiveOem = pendingOem ?: ReadinessPolicy.resolveEffectiveOemFamily(
+                    detectedFamily = snapshot.detectedOemFamily,
+                    overrideName = configPrefs.selectedOemFamilyOverride,
+                )
                 ReadinessPolicy.evaluate(
                     snapshot = snapshot,
                     capabilities = capabilities,
                     config = configPrefs,
-                    selectedOemFamily = selectedOem,
+                    selectedOemFamily = effectiveOem,
                 )
             }.collect { evaluated ->
                 _uiState.value = evaluated
@@ -91,9 +95,21 @@ class ReadinessViewModel internal constructor(
         _environmentSnapshot.value = latest
     }
 
-    /** Switches the displayed OEM persistence profile (e.g. for sub-brands). */
+    /** Switches and persists the OEM persistence profile override (e.g. for sub-brands). */
     fun selectOemFamily(family: OemFamily) {
-        _selectedOemFamily.value = family
+        _pendingOemFamily.value = family
+        val persistedOverride = if (family == _environmentSnapshot.value.detectedOemFamily) {
+            null
+        } else {
+            family.name
+        }
+        viewModelScope.launch {
+            runCatching {
+                configPreferencesRepo.update { prefs ->
+                    prefs.copy(selectedOemFamilyOverride = persistedOverride)
+                }
+            }
+        }
     }
 
     /** Persists the `direct`-only 4x Power gesture conflict manual confirmation checkbox. */

@@ -193,6 +193,67 @@ object ReadinessPolicy {
         return false
     }
 
+    const val INSTANT_OS_DENIAL_THRESHOLD_MS = 350L
+
+    enum class PermissionBlockedDialog {
+        NONE,
+        LOCATION_PRECISE,
+        SMS_RESTRICTED,
+        GENERIC,
+    }
+
+    /**
+     * Resolves the effective OEM profile family from persisted sub-brand override (falling back
+     * cleanly to [detectedFamily] when null, blank, or unrecognized).
+     */
+    fun resolveEffectiveOemFamily(
+        detectedFamily: OemFamily,
+        overrideName: String?,
+    ): OemFamily {
+        val cleaned = overrideName?.trim().orEmpty()
+        if (cleaned.isEmpty()) return detectedFamily
+        return OemFamily.entries.firstOrNull { it.name == cleaned } ?: detectedFamily
+    }
+
+    /**
+     * Pure-Kotlin classifier for `RequestMultiplePermissions` results preventing false
+     * "Android blocked permission" dialogs on empty interrupted results, double-tap races,
+     * and API 30–36 first-time Back / tap-outside dismissals.
+     */
+    fun evaluatePermissionCallback(
+        results: Map<String, Boolean>,
+        checkId: ReadinessCheckId?,
+        locksSmsBehindRestrictedSettings: Boolean,
+        rationaleBeforeRequest: Map<String, Boolean>,
+        rationaleAfterRequest: Map<String, Boolean>,
+        elapsedSinceLaunchMs: Long,
+        coarsePermissionName: String = "android.permission.ACCESS_COARSE_LOCATION",
+        finePermissionName: String = "android.permission.ACCESS_FINE_LOCATION",
+    ): PermissionBlockedDialog {
+        if (results.isEmpty()) return PermissionBlockedDialog.NONE
+        val denied = results.filterValues { !it }.keys
+        if (denied.isEmpty()) return PermissionBlockedDialog.NONE
+
+        val approximateOnlyGranted = checkId == ReadinessCheckId.LOCATION &&
+            results[coarsePermissionName] == true &&
+            results[finePermissionName] != true
+        if (approximateOnlyGranted) return PermissionBlockedDialog.LOCATION_PRECISE
+
+        val canShowRationaleAfter = denied.any { perm -> rationaleAfterRequest[perm] == true }
+        if (canShowRationaleAfter) return PermissionBlockedDialog.NONE
+
+        val hadRationaleBefore = denied.any { perm -> rationaleBeforeRequest[perm] == true }
+        val instantOsAutoDenial = elapsedSinceLaunchMs in 0L until INSTANT_OS_DENIAL_THRESHOLD_MS
+        if (!hadRationaleBefore && !instantOsAutoDenial) {
+            return PermissionBlockedDialog.NONE
+        }
+        return if (checkId == ReadinessCheckId.SMS && locksSmsBehindRestrictedSettings) {
+            PermissionBlockedDialog.SMS_RESTRICTED
+        } else {
+            PermissionBlockedDialog.GENERIC
+        }
+    }
+
     fun resolveLocationStep(
         hasFineLocation: Boolean,
         hasBackgroundLocation: Boolean,
@@ -210,7 +271,10 @@ object ReadinessPolicy {
         snapshot: ReadinessEnvironmentSnapshot,
         capabilities: FlavorCapabilities,
         config: ConfigPreferences,
-        selectedOemFamily: OemFamily = snapshot.detectedOemFamily,
+        selectedOemFamily: OemFamily = resolveEffectiveOemFamily(
+            detectedFamily = snapshot.detectedOemFamily,
+            overrideName = config.selectedOemFamilyOverride,
+        ),
     ): ReadinessUiState {
         val locationStep = if (capabilities.supportsLocation) {
             resolveLocationStep(

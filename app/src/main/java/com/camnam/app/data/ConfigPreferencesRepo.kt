@@ -48,6 +48,7 @@ data class ConfigPreferences(
     val neutralNotificationIconId: Int = 0,
     val powerConflictGuideConfirmed: Boolean = false,
     val oemStepsConfirmedMask: Long = 0L,
+    val selectedOemFamilyOverride: String? = null,
 ) {
     fun emergencyContacts(): List<EmergencyContact> = buildList {
         if (emergencyContact1Phone.isNotBlank()) {
