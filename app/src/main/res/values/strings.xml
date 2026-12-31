@@ -658,7 +658,7 @@
     <string name="settings_about_title">About &amp; Offline Verification</string>
     <string name="settings_about_license_label">Offline License Status</string>
     <string name="settings_about_license_basic">Basic Mode</string>
-    <string name="settings_about_zero_internet_title">0% Internet Verification</string>
+    <string name="settings_about_zero_internet_title" formatted="false">0% Internet Verification</string>
     <string name="settings_about_zero_internet_subtitle">Network permissions are permanently excluded from the APK manifest.</string>
     <string name="settings_about_stripped_from_manifest">Stripped from Manifest</string>
     <string name="settings_about_build_version">Version</string>

@@ -120,8 +120,8 @@
     <string name="battery_alerts_safe_charging_title">Send Safe-Charging Reassurance SMS</string>
     <string name="battery_alerts_safe_charging_body">Automatically sends 1 short reassurance SMS (zero links) when plugged into power after a low-battery alert.</string>
     <string name="battery_alerts_safe_charging_disabled_hint">Enable Low-Battery Distress SMS above to configure safe-charging reassurance.</string>
-    <string name="battery_alerts_emergency_3pct_title">Emergency 3% Video Auto-Save (Always Active)</string>
-    <string name="battery_alerts_emergency_3pct_body">If battery drops to 3% during Stealth Recording, CamNam immediately flushes the MP4 moov atom, encrypts the video to your Private Vault, and stops recording cleanly.</string>
+    <string name="battery_alerts_emergency_3pct_title" formatted="false">Emergency 3% Video Auto-Save (Always Active)</string>
+    <string name="battery_alerts_emergency_3pct_body" formatted="false">If battery drops to 3% during Stealth Recording, CamNam immediately flushes the MP4 moov atom, encrypts the video to your Private Vault, and stops recording cleanly.</string>
     <string name="battery_alerts_emergency_3pct_badge">Always Active</string>
 
     <plurals name="battery_alerts_distress_footer">

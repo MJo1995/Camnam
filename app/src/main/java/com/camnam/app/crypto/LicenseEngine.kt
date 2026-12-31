@@ -1,5 +1,6 @@
 package com.camnam.app.crypto
 
+import com.camnam.app.BuildConfig
 import com.camnam.app.data.SecurityPreferencesRepo
 import com.google.crypto.tink.subtle.Ed25519Verify
 import java.security.GeneralSecurityException
@@ -20,6 +21,50 @@ data class DeviceIdentitySeed(
  */
 interface DeviceIdentityProvider {
     fun getDeviceIdentitySeed(): DeviceIdentitySeed
+}
+
+/**
+ * Pure-Kotlin runtime defense-in-depth resolver for the embedded Ed25519 public key.
+ * Decodes a 64-character hex string into 32 raw bytes and refuses the RFC 8032
+ * development test key whenever [isDebugBuild] is `false`.
+ */
+object LicensePublicKeyResolver {
+    const val ED25519_PUBLIC_KEY_BYTE_LENGTH = 32
+    const val ED25519_PUBLIC_KEY_HEX_LENGTH = ED25519_PUBLIC_KEY_BYTE_LENGTH * 2
+    const val DEV_ED25519_PUBLIC_KEY_HEX =
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+
+    private val HEX_64_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
+    fun resolve(hex: String, isDebugBuild: Boolean): ByteArray {
+        val normalized = hex.trim().lowercase(Locale.ROOT)
+        if (normalized.isEmpty()) {
+            throw IllegalStateException(
+                "Ed25519 public key is blank. Configure CAMNAM_ED25519_PUBLIC_KEY_HEX for release builds.",
+            )
+        }
+        if (!HEX_64_REGEX.matches(normalized)) {
+            throw IllegalStateException(
+                "Ed25519 public key must be exactly $ED25519_PUBLIC_KEY_HEX_LENGTH hex characters.",
+            )
+        }
+        if (!isDebugBuild && normalized == DEV_ED25519_PUBLIC_KEY_HEX) {
+            throw IllegalStateException(
+                "Release build cannot use the RFC 8032 development Ed25519 public key.",
+            )
+        }
+        return decodeHex32(normalized)
+    }
+
+    private fun decodeHex32(hex: String): ByteArray {
+        val out = ByteArray(ED25519_PUBLIC_KEY_BYTE_LENGTH)
+        for (i in 0 until ED25519_PUBLIC_KEY_BYTE_LENGTH) {
+            val hi = Character.digit(hex[i * 2], 16)
+            val lo = Character.digit(hex[i * 2 + 1], 16)
+            out[i] = ((hi shl 4) or lo).toByte()
+        }
+        return out
+    }
 }
 
 sealed interface LicenseVerificationResult {
@@ -62,7 +107,10 @@ class LicenseEngine internal constructor(
     ) : this(
         deviceIdentityProvider = deviceIdentityProvider,
         securityPreferencesRepo = securityPreferencesRepo,
-        publicKeyBytes = REPLACEABLE_DEV_ED25519_PUBLIC_KEY,
+        publicKeyBytes = LicensePublicKeyResolver.resolve(
+            hex = BuildConfig.ED25519_PUBLIC_KEY_HEX,
+            isDebugBuild = BuildConfig.DEBUG,
+        ),
     )
 
     private val verifier: Ed25519Verify = Ed25519Verify(publicKeyBytes.copyOf())
@@ -197,7 +245,8 @@ class LicenseEngine internal constructor(
 
         /**
          * Replaceable development Ed25519 public key (RFC 8032 test vector #1 public key).
-         * MUST be replaced with the publisher's production Ed25519 public key prior to release.
+         * Release builds reject this key at both Gradle packaging time and runtime via
+         * [LicensePublicKeyResolver].
          */
         val REPLACEABLE_DEV_ED25519_PUBLIC_KEY: ByteArray = byteArrayOf(
             0xd7.toByte(), 0x5a, 0x98.toByte(), 0x01, 0x82.toByte(), 0xb1.toByte(), 0x0a, 0xb7.toByte(),

@@ -992,7 +992,8 @@ class SosTrackingService : Service() {
 
         fun stop(context: Context, kind: TrackingKind? = null) {
             if (kind == null) {
-                runCatching { context.stopService(Intent(context, SosTrackingService::class.java)) }
+                val stopIntent = Intent(context, SosTrackingService::class.java)
+                runCatching { context.stopService(stopIntent) }
             } else {
                 val intent = Intent(context, SosTrackingService::class.java).apply {
                     action = ACTION_STOP_TRACKING

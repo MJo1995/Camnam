@@ -28,6 +28,12 @@ android {
         buildConfig = true
     }
 
+    bundle {
+        language {
+            enableSplit = false // 100% offline EN/AR parity in Play AAB
+        }
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = false // Android 16 / Play 16 KB ELF page-size compliance
@@ -46,10 +52,18 @@ android {
         }
     }
 
+    val devEd25519PublicKeyHex =
+        "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"
+    val ed25519HexPattern = Regex("^[0-9a-fA-F]{64}$")
+
     val releaseKeystorePath = System.getenv("CAMNAM_KEYSTORE_PATH")
     val releaseStorePass = System.getenv("CAMNAM_KEYSTORE_PASSWORD")
     val releaseKeyAlias = System.getenv("CAMNAM_KEY_ALIAS")
     val releaseKeyPass = System.getenv("CAMNAM_KEY_PASSWORD")
+    val releaseEd25519PublicKeyHex = System.getenv("CAMNAM_ED25519_PUBLIC_KEY_HEX")?.trim()
+    val isValidReleaseEd25519Key = !releaseEd25519PublicKeyHex.isNullOrBlank() &&
+        ed25519HexPattern.matches(releaseEd25519PublicKeyHex) &&
+        !releaseEd25519PublicKeyHex.equals(devEd25519PublicKeyHex, ignoreCase = true)
 
     gradle.taskGraph.whenReady {
         val hasReleasePackagingTask = allTasks.any { task ->
@@ -79,6 +93,22 @@ android {
                     "FAIL-FAST SIGNING GUARD: Keystore file not found at $releaseKeystorePath"
                 )
             }
+            if (releaseEd25519PublicKeyHex.isNullOrBlank()) {
+                throw GradleException(
+                    "FAIL-FAST ED25519 GUARD: Missing required CAMNAM_ED25519_PUBLIC_KEY_HEX env var. " +
+                        "Release builds must embed a 64-hex-char production Ed25519 public key."
+                )
+            }
+            if (!ed25519HexPattern.matches(releaseEd25519PublicKeyHex)) {
+                throw GradleException(
+                    "FAIL-FAST ED25519 GUARD: CAMNAM_ED25519_PUBLIC_KEY_HEX must be exactly 64 hex characters (32 bytes)."
+                )
+            }
+            if (releaseEd25519PublicKeyHex.equals(devEd25519PublicKeyHex, ignoreCase = true)) {
+                throw GradleException(
+                    "FAIL-FAST ED25519 GUARD: CAMNAM_ED25519_PUBLIC_KEY_HEX must not be the RFC 8032 development test key."
+                )
+            }
         }
     }
 
@@ -97,10 +127,18 @@ android {
     }
 
     buildTypes {
+        debug {
+            buildConfigField("String", "ED25519_PUBLIC_KEY_HEX", "\"$devEd25519PublicKeyHex\"")
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             signingConfig = signingConfigs.getByName("release")
+            buildConfigField(
+                "String",
+                "ED25519_PUBLIC_KEY_HEX",
+                if (isValidReleaseEd25519Key) "\"${releaseEd25519PublicKeyHex!!.lowercase()}\"" else "\"\"",
+            )
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

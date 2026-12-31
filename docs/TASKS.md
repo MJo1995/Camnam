@@ -239,7 +239,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
 
 ## Phase 5 — Hardening, Battery Audit & Real-Device OEM Sign-Off
 
-- [ ] **T-39: Harden Release R8/ProGuard Rules & Verify Signed `directRelease` / `playRelease` Artifacts**
+- [x] **T-39: Harden Release R8/ProGuard Rules & Verify Signed `directRelease` / `playRelease` Artifacts**
   - **Target:** `src/main` | `src/direct` | `src/play` | `CI` (`app/proguard-rules.pro`, release APK & Play AAB, 16 KB page-size alignment check if native `.so` present)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 5.4), §2.3, §5.3`, `docs/ARCHITECTURE.md §1.4, §1.5`
   - **Done Gate:** `./gradlew assembleDirectRelease bundlePlayRelease assemblePlayRelease`, `scripts/verify_apk_invariants.sh` passes on both release APKs, and `apksigner verify --verbose --print-certs` confirms V2/V3 production signatures
