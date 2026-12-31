@@ -1,6 +1,10 @@
 package com.camnam.app.ui.navigation
 
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.SystemClock
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.camnam.app.coordinator.SafetyCoordinator
@@ -11,13 +15,19 @@ import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.data.SecurityPreferences
 import com.camnam.app.data.SecurityPreferencesRepo
 import com.camnam.app.gateway.FlavorCapabilities
+import com.camnam.app.widget.ShortcutPolicy
+import com.camnam.app.widget.ShortcutResolution
 import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -28,6 +38,14 @@ import kotlinx.coroutines.launch
 sealed interface StartGateState {
     data object Loading : StartGateState
     data class Ready(val startRoute: CamNamRoute) : StartGateState
+}
+
+/**
+ * One-shot navigation events emitted to `MainShell` (e.g., from launcher pinned/dynamic shortcuts).
+ */
+sealed interface MainShellOneShotEvent {
+    data object OpenRecordDashboard : MainShellOneShotEvent
+    data object OpenSosDashboard : MainShellOneShotEvent
 }
 
 /**
@@ -48,7 +66,7 @@ data class MainShellUiState(
  * Shared ViewModel backing `MainShell`:
  * - Resolves and latches the persisted start-destination gate (`onboardingCompleted` + `hasVaultPin`).
  * - Projects `SafetyCoordinator.snapshot` + persisted Safe Simulation flag into global banners.
- * - Routes all global banner actions strictly through `SafetyCoordinator.dispatch(...)`.
+ * - Routes all global banner & shortcut actions strictly through `SafetyCoordinator.dispatch(...)`.
  */
 @HiltViewModel
 class MainShellViewModel internal constructor(
@@ -59,10 +77,12 @@ class MainShellViewModel internal constructor(
     val flavorNavContributor: FlavorNavContributor,
     private val readinessSummaryProvider: ReadinessSummaryProvider,
     private val elapsedClockMs: () -> Long,
+    private val hasCameraPermission: () -> Boolean = { false },
 ) : ViewModel() {
 
     @Inject
     constructor(
+        @ApplicationContext appContext: Context,
         configPreferencesRepo: ConfigPreferencesRepo,
         securityPreferencesRepo: SecurityPreferencesRepo,
         safetyCoordinator: SafetyCoordinator,
@@ -77,10 +97,19 @@ class MainShellViewModel internal constructor(
         flavorNavContributor = flavorNavContributor,
         readinessSummaryProvider = readinessSummaryProvider,
         elapsedClockMs = SystemClock::elapsedRealtime,
+        hasCameraPermission = { checkCameraPermission(appContext) },
     )
 
     @Volatile
     private var latestConfigPrefs: ConfigPreferences = ConfigPreferences()
+
+    @Volatile
+    private var latestSecurityPrefs: SecurityPreferences = SecurityPreferences()
+
+    @Volatile
+    private var prefsLoaded: Boolean = false
+
+    private var pendingShortcutTarget: String? = null
 
     private val _uiState = MutableStateFlow(
         MainShellUiState(
@@ -90,6 +119,9 @@ class MainShellViewModel internal constructor(
         ),
     )
     val uiState: StateFlow<MainShellUiState> = _uiState.asStateFlow()
+
+    private val _oneShotEvents = Channel<MainShellOneShotEvent>(Channel.BUFFERED)
+    val oneShotEvents: Flow<MainShellOneShotEvent> = _oneShotEvents.receiveAsFlow()
 
     init {
         val safeConfigFlow = configPreferencesRepo.data.catch {
@@ -106,6 +138,8 @@ class MainShellViewModel internal constructor(
                 Triple(configPrefs, securityPrefs, snapshot)
             }.collect { (configPrefs, securityPrefs, snapshot: SafetySnapshot) ->
                 latestConfigPrefs = configPrefs
+                latestSecurityPrefs = securityPrefs
+                prefsLoaded = true
                 val state = snapshot.state
                 val readinessLevel = runCatching {
                     readinessSummaryProvider.evaluateReadiness(configPrefs)
@@ -133,6 +167,44 @@ class MainShellViewModel internal constructor(
                         activeChargerAlarmTriggeredAtElapsedMs = (state as? com.camnam.app.coordinator.SafetyState.ChargerAlarm)?.triggeredAtElapsedMs,
                     )
                 }
+                tryConsumePendingShortcut()
+            }
+        }
+    }
+
+    fun onShortcutTargetReceived(target: String?) {
+        val cleaned = target?.trim()?.takeIf { it.isNotEmpty() } ?: return
+        pendingShortcutTarget = cleaned
+        tryConsumePendingShortcut()
+    }
+
+    private fun tryConsumePendingShortcut() {
+        if (!prefsLoaded || _uiState.value.startGate !is StartGateState.Ready) return
+        val target = pendingShortcutTarget ?: return
+        // Clear immediately so configuration changes or subsequent emissions never replay.
+        pendingShortcutTarget = null
+
+        val resolution = ShortcutPolicy.resolveTarget(
+            target = target,
+            isDirectFlavor = _uiState.value.isDirectFlavor,
+            onboardingCompleted = latestConfigPrefs.onboardingCompleted,
+            hasVaultPin = latestSecurityPrefs.hasVaultPin,
+            hasCameraPermission = runCatching { hasCameraPermission() }.getOrDefault(false),
+        )
+        when (resolution) {
+            ShortcutResolution.NONE -> Unit
+
+            ShortcutResolution.DISPATCH_QUICK_RECORD -> {
+                safetyCoordinator.dispatch(SafetyEvent.WidgetQuickRecordToggle(elapsedClockMs()))
+                _oneShotEvents.trySend(MainShellOneShotEvent.OpenRecordDashboard)
+            }
+
+            ShortcutResolution.OPEN_RECORD_SETUP -> {
+                _oneShotEvents.trySend(MainShellOneShotEvent.OpenRecordDashboard)
+            }
+
+            ShortcutResolution.OPEN_SOS_DASHBOARD -> {
+                _oneShotEvents.trySend(MainShellOneShotEvent.OpenSosDashboard)
             }
         }
     }
@@ -168,4 +240,13 @@ class MainShellViewModel internal constructor(
     }
 
     fun currentElapsedMs(): Long = elapsedClockMs()
+
+    companion object {
+        private fun checkCameraPermission(appContext: Context): Boolean = kotlin.runCatching {
+            ContextCompat.checkSelfPermission(
+                appContext,
+                Manifest.permission.CAMERA,
+            ) == PackageManager.PERMISSION_GRANTED
+        }.getOrDefault(false)
+    }
 }

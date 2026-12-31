@@ -307,6 +307,21 @@ fun MainShell(
         hasAnyTopBannerState.value = hasAnyTopBanner
     }
 
+    LaunchedEffect(viewModel, navController, contributor) {
+        viewModel.oneShotEvents.collect { event ->
+            when (event) {
+                MainShellOneShotEvent.OpenRecordDashboard -> {
+                    onTabSelected(MainNavTabId.RECORD)
+                }
+                MainShellOneShotEvent.OpenSosDashboard -> {
+                    if (contributor.thirdTabIsSos) {
+                        onTabSelected(MainNavTabId.SOS)
+                    }
+                }
+            }
+        }
+    }
+
     // Edge-triggered auto-open of SOS modals on newly entered session IDs (zero-op in play).
     var lastAutoOpenedCountdownSessionId by androidx.compose.runtime.saveable.rememberSaveable {
         androidx.compose.runtime.mutableStateOf<String?>(null)
@@ -854,7 +869,7 @@ private fun ReadinessShieldPill(
 }
 
 @Composable
-private fun GlobalPinnedBanners(
+internal fun GlobalPinnedBanners(
     banners: GlobalBannersState,
     applyTopInset: Boolean,
     showSafetyBanner: Boolean = true,

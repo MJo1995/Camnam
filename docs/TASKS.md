@@ -230,7 +230,7 @@ To keep context lean and accuracy at maximum without mid-session context bloat, 
   - **Refs:** `docs/UI_UX_SPEC.md §4.1, §4.2, §4.4`, `docs/ARCHITECTURE.md §3.1, §6.1, §6.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play`
 
-- [ ] **T-38: Build External Surfaces — Home Widgets (`AppWidgetProvider` + `RemoteViews`), Pinned Shortcuts & `CamNamTileService`**
+- [x] **T-38: Build External Surfaces — Home Widgets (`AppWidgetProvider` + `RemoteViews`), Pinned Shortcuts & `CamNamTileService`**
   - **Target:** `src/main` | `src/direct` (`com.camnam.app.service.CamNamTileService`, `com.camnam.app.widget.QuickRecordWidgetProvider`, `com.camnam.app.direct.widget.Sos3TapWidgetProvider`, widget XML/layouts, manifest entries, EN/AR strings)
   - **Refs:** `docs/BUILD_AND_TEST_PLAN.md §1 (Phase 4.3 & Exit Gates)`, `docs/UI_UX_SPEC.md §4.3`, `docs/ARCHITECTURE.md §3.1, §4.1, §6.1, §6.2`
   - **Done Gate:** `./gradlew assembleDirectDebug assemblePlayDebug testDirectDebugUnitTest testPlayDebugUnitTest lintDirectDebug lintPlayDebug && scripts/verify_apk_invariants.sh app/build/outputs/apk/direct/debug/app-direct-debug.apk direct && scripts/verify_apk_invariants.sh app/build/outputs/apk/play/debug/app-play-debug.apk play` + AR/EN `<string>` & `<plurals>` parity check passes + UI smoke test verifies RTL rendering, global Safe Simulation banner, and zero restricted/dead UI controls in `play`

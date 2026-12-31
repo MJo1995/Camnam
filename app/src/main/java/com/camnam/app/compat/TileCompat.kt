@@ -1,16 +1,20 @@
 package com.camnam.app.compat
 
 import android.annotation.SuppressLint
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 
 /**
  * Android 10–16 Quick Settings Tile compatibility helper.
- * Uses `startActivityAndCollapse(PendingIntent)` on API 34+ (where the legacy `Intent`
- * overload throws `UnsupportedOperationException`) and `startActivityAndCollapse(Intent)`
- * on API 29–33.
+ * - Uses `startActivityAndCollapse(PendingIntent)` on API 34+ (where the legacy `Intent`
+ *   overload throws `UnsupportedOperationException`) and `startActivityAndCollapse(Intent)`
+ *   on API 29–33.
+ * - Isolates API 30+ `Tile.setContentDescription` and `TileService.requestListeningState`.
  */
 object TileCompat {
 
@@ -42,11 +46,28 @@ object TileCompat {
         state: Int,
         label: CharSequence,
         subtitle: CharSequence? = null,
+        icon: Icon? = null,
+        contentDescription: CharSequence? = null,
     ) {
         if (tile == null) return
         tile.state = state
         tile.label = label
         tile.subtitle = subtitle
+        if (icon != null) {
+            tile.icon = icon
+        }
+        if (contentDescription != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            tile.contentDescription = contentDescription
+        }
         tile.updateTile()
+    }
+
+    fun requestListeningState(
+        context: Context,
+        componentName: ComponentName,
+    ) {
+        runCatching {
+            TileService.requestListeningState(context, componentName)
+        }
     }
 }

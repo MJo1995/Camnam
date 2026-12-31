@@ -42,6 +42,7 @@ import com.camnam.app.direct.sos.TrackingWakeLockPort
 import com.camnam.app.direct.trampoline.AndroidTrampolinePlatformPort
 import com.camnam.app.direct.trampoline.DirectTrampolineLaunchGateway
 import com.camnam.app.direct.trampoline.TrampolinePlatformPort
+import com.camnam.app.direct.widget.DirectShortcutGateway
 import com.camnam.app.direct.widget.DirectWidgetSyncGateway
 import com.camnam.app.gateway.BatteryAlertGateway
 import com.camnam.app.gateway.CallDispatchGateway
@@ -50,6 +51,7 @@ import com.camnam.app.gateway.FlavorCapabilities
 import com.camnam.app.gateway.FlavorSafetyEffectGateway
 import com.camnam.app.gateway.FullScreenIntentGateway
 import com.camnam.app.gateway.RemoteGpsGateway
+import com.camnam.app.gateway.ShortcutGateway
 import com.camnam.app.gateway.SimMonitorGateway
 import com.camnam.app.gateway.SmsDispatchGateway
 import com.camnam.app.gateway.TrampolineLaunchGateway
@@ -177,6 +179,10 @@ abstract class FlavorBindingsModule {
     @Binds
     @Singleton
     abstract fun bindWidgetSyncGateway(impl: DirectWidgetSyncGateway): WidgetSyncGateway
+
+    @Binds
+    @Singleton
+    abstract fun bindShortcutGateway(impl: DirectShortcutGateway): ShortcutGateway
 
     @Binds
     @Singleton

@@ -85,6 +85,18 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <!-- Quick Settings Tile -->
+        <service
+            android:name=".service.CamNamTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_qs_tile_neutral"
+            android:label="@string/qs_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <!-- Boot & App Update Recovery (Launches specialUse WatchdogService ONLY) -->
         <receiver
             android:name=".receiver.BootCompletedReceiver"
