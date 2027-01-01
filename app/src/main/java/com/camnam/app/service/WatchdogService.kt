@@ -19,6 +19,8 @@ import com.camnam.app.compat.ServiceCompatExt
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.coordinator.SafetyEvent
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.di.IoDispatcher
 import com.camnam.app.engine.alarm.SirenStrobeEngine
 import com.camnam.app.engine.power.PowerTriggerEngine
@@ -32,7 +34,9 @@ import com.camnam.app.ui.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -89,10 +93,27 @@ class WatchdogService : Service() {
     lateinit var sirenStrobeEngine: SirenStrobeEngine
 
     @Inject
+    lateinit var fieldDiagnosticStore: FieldDiagnosticStore
+
+    @Inject
     @IoDispatcher
     lateinit var ioDispatcher: CoroutineDispatcher
 
-    private val serviceScope by lazy { CoroutineScope(SupervisorJob() + ioDispatcher) }
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable is Error) {
+            fieldDiagnosticStore.recordFatalSync(tag = TAG_WATCHDOG_FGS, throwable = throwable)
+            throw throwable
+        }
+        fieldDiagnosticStore.recordAsync(
+            severity = DiagnosticSeverity.ENGINE_ERROR,
+            tag = TAG_WATCHDOG_FGS,
+            throwable = throwable,
+        )
+    }
+
+    private val serviceScope by lazy {
+        CoroutineScope(SupervisorJob() + ioDispatcher + serviceExceptionHandler)
+    }
     private val monitorLock = Any()
     private val notificationLock = Any()
     private val reconciledReady = AtomicBoolean(false)
@@ -121,19 +142,30 @@ class WatchdogService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        isServiceRunning = true
+        synchronized(notificationLock) {
+            isServiceRunning = true
+        }
         // Synchronously satisfy the 5-second FGS SLA before any async I/O.
-        promoteToForeground(
+        val promoted = promoteToForeground(
             customTitle = lastNeutralTitle,
             iconId = lastNeutralIconId,
             chargerArmed = safetyCoordinator.snapshot.value.telemetry.chargerAlarmArmed,
         )
+        if (!promoted) {
+            synchronized(notificationLock) {
+                isServiceRunning = false
+            }
+            stopSelf()
+            return
+        }
         registerEventDrivenMonitors()
         startStartupReconcileAndObservation()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        isServiceRunning = true
+        synchronized(notificationLock) {
+            isServiceRunning = true
+        }
         when (intent?.action) {
             ACTION_START_FALLBACK_ALARM -> {
                 val mode = AlarmService.parseMode(intent.getStringExtra(AlarmService.EXTRA_ALARM_MODE))
@@ -164,11 +196,15 @@ class WatchdogService : Service() {
         }
 
         // Re-ensure foreground promotion synchronously on every start command.
-        promoteToForeground(
+        val promoted = promoteToForeground(
             customTitle = lastNeutralTitle,
             iconId = lastNeutralIconId,
             chargerArmed = safetyCoordinator.snapshot.value.telemetry.chargerAlarmArmed,
         )
+        if (!promoted) {
+            stopWatchdogCleanly()
+            return START_NOT_STICKY
+        }
         registerEventDrivenMonitors()
 
         return if (capabilities.runsPersistentWatchdog ||
@@ -253,18 +289,32 @@ class WatchdogService : Service() {
         customTitle: String?,
         iconId: Int,
         chargerArmed: Boolean,
-    ) {
-        val notification = buildWatchdogNotification(
-            customTitle = customTitle,
-            iconId = iconId,
-            chargerArmed = chargerArmed,
-        )
-        ServiceCompatExt.startForegroundTyped(
-            service = this,
-            notificationId = NOTIFICATION_ID,
-            notification = notification,
-            type = CamNamFgsType.SPECIAL_USE,
-        )
+    ): Boolean {
+        return try {
+            val notification = buildWatchdogNotification(
+                customTitle = customTitle,
+                iconId = iconId,
+                chargerArmed = chargerArmed,
+            )
+            ServiceCompatExt.startForegroundTyped(
+                service = this,
+                notificationId = NOTIFICATION_ID,
+                notification = notification,
+                type = CamNamFgsType.SPECIAL_USE,
+            )
+            true
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (err: Error) {
+            throw err
+        } catch (t: Throwable) {
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.FGS_BLOCKED,
+                tag = TAG_WATCHDOG_FGS,
+                throwable = t,
+            )
+            false
+        }
     }
 
     private fun updateForegroundNotification(
@@ -274,13 +324,23 @@ class WatchdogService : Service() {
     ) {
         synchronized(notificationLock) {
             if (!isServiceRunning) return
-            val notification = buildWatchdogNotification(
-                customTitle = customTitle,
-                iconId = iconId,
-                chargerArmed = chargerArmed,
-            )
-            val manager = getSystemService(NotificationManager::class.java)
-            runCatching { manager?.notify(NOTIFICATION_ID, notification) }
+            runCatching {
+                val notification = buildWatchdogNotification(
+                    customTitle = customTitle,
+                    iconId = iconId,
+                    chargerArmed = chargerArmed,
+                )
+                val manager = getSystemService(NotificationManager::class.java)
+                manager?.notify(NOTIFICATION_ID, notification)
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                if (err is Error) throw err
+                fieldDiagnosticStore.recordAsync(
+                    severity = DiagnosticSeverity.ENGINE_ERROR,
+                    tag = TAG_WATCHDOG_FGS,
+                    throwable = err,
+                )
+            }
         }
     }
 
@@ -381,16 +441,24 @@ class WatchdogService : Service() {
             withTorch = withTorch,
             overrideDnd = overrideDnd,
         )
-        val notification = AlarmService.buildAlarmNotification(
-            context = this,
-            mode = mode,
-            isDirectFlavor = capabilities.isDirectFlavor,
-            fullScreenIntentGateway = fullScreenIntentGateway,
-        )
-        val notificationId = AlarmService.notificationIdFor(mode, isFallback = true)
-        val manager = getSystemService(NotificationManager::class.java)
         runCatching {
+            val notification = AlarmService.buildAlarmNotification(
+                context = this,
+                mode = mode,
+                isDirectFlavor = capabilities.isDirectFlavor,
+                fullScreenIntentGateway = fullScreenIntentGateway,
+            )
+            val notificationId = AlarmService.notificationIdFor(mode, isFallback = true)
+            val manager = getSystemService(NotificationManager::class.java)
             manager?.notify(notificationId, notification)
+        }.onFailure { err ->
+            if (err is CancellationException) throw err
+            if (err is Error) throw err
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.ENGINE_ERROR,
+                tag = TAG_WATCHDOG_FGS,
+                throwable = err,
+            )
         }
     }
 
@@ -501,6 +569,7 @@ class WatchdogService : Service() {
     }
 
     companion object {
+        private const val TAG_WATCHDOG_FGS = "WATCHDOG_FGS"
         private const val LEGACY_CHANNEL_ID = "camnam_watchdog_channel"
         const val CHANNEL_ID = "camnam_watchdog_channel_v2"
         private val legacyChannelDeleted = AtomicBoolean(false)
