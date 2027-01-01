@@ -12,6 +12,8 @@ import com.camnam.app.coordinator.SafetyEvent
 import com.camnam.app.coordinator.SafetySnapshot
 import com.camnam.app.data.ConfigPreferences
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.FieldDiagnosticEntry
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.data.SecurityPreferences
 import com.camnam.app.data.SecurityPreferencesRepo
 import com.camnam.app.gateway.FlavorCapabilities
@@ -29,6 +31,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -81,6 +84,7 @@ class MainShellViewModel internal constructor(
     private val elapsedClockMs: () -> Long,
     private val hasCameraPermission: () -> Boolean = { false },
     private val awaitReconciled: suspend () -> Unit = {},
+    private val fieldDiagnosticStore: FieldDiagnosticStore? = null,
 ) : ViewModel() {
 
     @Inject
@@ -93,6 +97,7 @@ class MainShellViewModel internal constructor(
         flavorNavContributor: FlavorNavContributor,
         readinessSummaryProvider: ReadinessSummaryProvider,
         bootReconcileOrchestrator: BootReconcileOrchestrator,
+        fieldDiagnosticStore: FieldDiagnosticStore,
     ) : this(
         configPreferencesRepo = configPreferencesRepo,
         securityPreferencesRepo = securityPreferencesRepo,
@@ -111,6 +116,7 @@ class MainShellViewModel internal constructor(
                 // Bounded best-effort reconciliation before shortcut dispatch.
             }
         },
+        fieldDiagnosticStore = fieldDiagnosticStore,
     )
 
     @Volatile
@@ -142,14 +148,17 @@ class MainShellViewModel internal constructor(
             emit(ConfigPreferences(safeSimulationModeEnabled = true))
         }
         val safeSecurityFlow = securityPreferencesRepo.data.catch { emit(SecurityPreferences()) }
+        val diagnosticBannerFlow: Flow<FieldDiagnosticEntry?> =
+            fieldDiagnosticStore?.latestUnseenBannerEntry?.catch { emit(null) } ?: flowOf(null)
         viewModelScope.launch {
             combine(
                 safeConfigFlow,
                 safeSecurityFlow,
                 safetyCoordinator.snapshot,
-            ) { configPrefs, securityPrefs, snapshot ->
-                Triple(configPrefs, securityPrefs, snapshot)
-            }.collect { (configPrefs, securityPrefs, snapshot: SafetySnapshot) ->
+                diagnosticBannerFlow,
+            ) { configPrefs, securityPrefs, snapshot, unseenDiagnostic ->
+                ShellInputs(configPrefs, securityPrefs, snapshot, unseenDiagnostic)
+            }.collect { (configPrefs, securityPrefs, snapshot, unseenDiagnostic) ->
                 latestConfigPrefs = configPrefs
                 latestSecurityPrefs = securityPrefs
                 prefsLoaded = true
@@ -157,6 +166,20 @@ class MainShellViewModel internal constructor(
                 val readinessLevel = runCatching {
                     readinessSummaryProvider.evaluateReadiness(configPrefs)
                 }.getOrDefault(ReadinessBadgeLevel.WARNING)
+                val baseBanners = MainShellPolicy.evaluateGlobalBanners(
+                    snapshot = snapshot,
+                    persistedSimulationEnabled = configPrefs.safeSimulationModeEnabled,
+                )
+                val resolvedBanners = if (baseBanners.healthNotice == null && unseenDiagnostic != null) {
+                    baseBanners.copy(
+                        healthNotice = HealthNoticeBanner.DiagnosticAlert(
+                            tag = unseenDiagnostic.tag,
+                            exceptionClass = unseenDiagnostic.exceptionClass,
+                        ),
+                    )
+                } else {
+                    baseBanners
+                }
                 _uiState.update { current ->
                     val latchedStartGate = when (current.startGate) {
                         StartGateState.Loading -> StartGateState.Ready(
@@ -169,10 +192,7 @@ class MainShellViewModel internal constructor(
                     }
                     current.copy(
                         startGate = latchedStartGate,
-                        banners = MainShellPolicy.evaluateGlobalBanners(
-                            snapshot = snapshot,
-                            persistedSimulationEnabled = configPrefs.safeSimulationModeEnabled,
-                        ),
+                        banners = resolvedBanners,
                         neutralAppTitle = configPrefs.neutralNotificationTitle.trim(),
                         readinessLevel = readinessLevel,
                         activeSosCountdownSessionId = (state as? com.camnam.app.coordinator.SafetyState.SosCountdown)?.sessionId,
@@ -253,10 +273,20 @@ class MainShellViewModel internal constructor(
     }
 
     fun dismissHealthNotice() {
+        if (_uiState.value.banners.healthNotice is HealthNoticeBanner.DiagnosticAlert) {
+            fieldDiagnosticStore?.markAllSeen()
+        }
         safetyCoordinator.dispatch(SafetyEvent.UiDismissHealthNotice(elapsedClockMs()))
     }
 
     fun currentElapsedMs(): Long = elapsedClockMs()
+
+    private data class ShellInputs(
+        val configPrefs: ConfigPreferences,
+        val securityPrefs: SecurityPreferences,
+        val snapshot: SafetySnapshot,
+        val unseenDiagnostic: FieldDiagnosticEntry?,
+    )
 
     companion object {
         private fun checkCameraPermission(appContext: Context): Boolean = kotlin.runCatching {

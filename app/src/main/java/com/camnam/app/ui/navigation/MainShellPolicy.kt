@@ -60,6 +60,7 @@ sealed interface HealthNoticeBanner {
     data object StaleSafetyTimerMissed : HealthNoticeBanner
     data object RecordingPreconditionsFailed : HealthNoticeBanner
     data class GenericDetail(val rawDetail: String) : HealthNoticeBanner
+    data class DiagnosticAlert(val tag: String, val exceptionClass: String) : HealthNoticeBanner
 }
 
 /**

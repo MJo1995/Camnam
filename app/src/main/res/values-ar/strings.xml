@@ -104,6 +104,7 @@
     <string name="health_notice_stale_timer">انتهى مؤقت الأمان السابق أثناء إغلاق الجهاز؛ لم يتم إرسال أي تنبيه.</string>
     <string name="health_notice_recording_preconditions">يتطلب بدء التسجيل منح صلاحية الكاميرا وتوفر مساحة تخزين كافية.</string>
     <string name="health_notice_generic">تنبيه النظام: \u2066%1$s\u2069</string>
+    <string name="banner_diagnostic_alert">تم تسجيل تشخيص تشغيل (\u2066%1$s: %2$s\u2069). افتح الإعدادات ثم التشخيص دون إنترنت.</string>
 
     <string name="screen_title_onboarding">مرحباً</string>
     <string name="screen_title_license">تفعيل الترخيص دون إنترنت</string>
@@ -714,6 +715,20 @@
     <string name="settings_about_build_version">الإصدار</string>
     <string name="settings_about_build_flavor">النسخة</string>
     <string name="settings_about_build_api">واجهة أندرويد ⁦API⁩</string>
+    <string name="settings_diagnostics_title">التشخيص دون إنترنت</string>
+    <string name="settings_diagnostics_dialog_title">التشخيص دون إنترنت</string>
+    <string name="settings_diagnostics_empty">لا توجد أخطاء تشغيل مسجلة.</string>
+    <string name="settings_diagnostics_clear">مسح</string>
+    <string name="settings_diagnostics_copied_snackbar">تم نسخ تقرير التشخيص.</string>
+    <string name="settings_diagnostics_cleared_snackbar">تم مسح سجلات التشخيص دون إنترنت.</string>
+    <plurals name="settings_diagnostics_count">
+        <item quantity="zero">لا توجد أحداث</item>
+        <item quantity="one">حدث واحد</item>
+        <item quantity="two">حدثان</item>
+        <item quantity="few">\u2066%1$d\u2069 أحداث</item>
+        <item quantity="many">\u2066%1$d\u2069 حدثاً</item>
+        <item quantity="other">\u2066%1$d\u2069 حدث</item>
+    </plurals>
 
     <!-- T-37: Lock-Screen Charger Alarm Overlay & Notifications -->
     <string name="notif_alarm_text_charger_tap_verify">تم فصل الشاحن — اضغط للتحقق وإسكات الإنذار</string>

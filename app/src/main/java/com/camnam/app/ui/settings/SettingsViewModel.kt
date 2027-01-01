@@ -9,6 +9,9 @@ import com.camnam.app.crypto.LicenseEngine
 import com.camnam.app.crypto.LicenseStatus
 import com.camnam.app.data.ConfigPreferences
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.FieldDiagnosticEntry
+import com.camnam.app.data.FieldDiagnosticPolicy
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.data.SecurityPreferences
 import com.camnam.app.data.SecurityPreferencesRepo
 import com.camnam.app.gateway.FlavorCapabilities
@@ -57,6 +60,7 @@ data class SettingsUiState(
     val awaitingBiometricVerification: Boolean = false,
     val licenseBadgeState: LicenseBadgeState = LicenseBadgeState.BASIC_MODE,
     val licenseTierCode: String = "",
+    val diagnosticEntries: List<FieldDiagnosticEntry> = emptyList(),
 )
 
 sealed interface SettingsFeedback {
@@ -69,6 +73,8 @@ sealed interface SettingsFeedback {
     data object PreferenceSaveFailed : SettingsFeedback
     data object ShortcutPinRequested : SettingsFeedback
     data object ShortcutPinUnsupported : SettingsFeedback
+    data object DiagnosticsCopied : SettingsFeedback
+    data object DiagnosticsCleared : SettingsFeedback
 }
 
 /**
@@ -87,6 +93,7 @@ class SettingsViewModel internal constructor(
     private val verifyPersistedLicense: suspend () -> LicenseStatus,
     private val unitTestMode: Boolean,
     private val shortcutGateway: ShortcutGateway = NoOpShortcutGatewayForTests,
+    private val fieldDiagnosticStore: FieldDiagnosticStore? = null,
 ) : ViewModel() {
 
     @Inject
@@ -97,6 +104,7 @@ class SettingsViewModel internal constructor(
         flavorCapabilities: FlavorCapabilities,
         licenseEngine: LicenseEngine,
         shortcutGateway: ShortcutGateway,
+        fieldDiagnosticStore: FieldDiagnosticStore,
     ) : this(
         configPreferencesRepo = configPreferencesRepo,
         securityPreferencesRepo = securityPreferencesRepo,
@@ -105,6 +113,7 @@ class SettingsViewModel internal constructor(
         verifyPersistedLicense = licenseEngine::verifyPersistedLicense,
         unitTestMode = false,
         shortcutGateway = shortcutGateway,
+        fieldDiagnosticStore = fieldDiagnosticStore,
     )
 
     private var latestConfigPrefs: ConfigPreferences = ConfigPreferences()
@@ -142,6 +151,16 @@ class SettingsViewModel internal constructor(
 
     init {
         observePreferences()
+        observeDiagnostics()
+    }
+
+    private fun observeDiagnostics() {
+        val store = fieldDiagnosticStore ?: return
+        viewModelScope.launch {
+            store.entries.collect { entries ->
+                _uiState.update { current -> current.copy(diagnosticEntries = entries) }
+            }
+        }
     }
 
     private fun observePreferences() {
@@ -451,6 +470,25 @@ class SettingsViewModel internal constructor(
         if (!_uiState.value.awaitingBiometricVerification) return
         _uiState.update { it.copy(awaitingBiometricVerification = false) }
         _feedback.tryEmit(SettingsFeedback.BiometricUnavailable)
+    }
+
+    fun buildDiagnosticsReport(deviceSummary: String): String =
+        FieldDiagnosticPolicy.formatShareableReport(
+            entries = _uiState.value.diagnosticEntries,
+            deviceSummary = deviceSummary,
+        )
+
+    fun onDiagnosticsOpened() {
+        fieldDiagnosticStore?.markAllSeen()
+    }
+
+    fun onDiagnosticsCopied() {
+        _feedback.tryEmit(SettingsFeedback.DiagnosticsCopied)
+    }
+
+    fun clearDiagnostics() {
+        fieldDiagnosticStore?.clearAll()
+        _feedback.tryEmit(SettingsFeedback.DiagnosticsCleared)
     }
 
     private fun safeCheckBiometricCapability(): BiometricCapability =

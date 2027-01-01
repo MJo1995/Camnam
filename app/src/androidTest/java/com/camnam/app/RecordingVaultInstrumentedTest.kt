@@ -21,6 +21,7 @@ import com.camnam.app.crypto.VaultCryptoEngine
 import com.camnam.app.crypto.VaultDataSource
 import com.camnam.app.crypto.VaultStreamFormat
 import com.camnam.app.crypto.VideoThumbnailGenerator
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.data.VaultMediaType
 import com.camnam.app.data.VaultRepository
 import com.camnam.app.engine.recording.Camera2SessionController
@@ -97,6 +98,11 @@ class RecordingVaultInstrumentedTest {
             ioDispatcher = Dispatchers.IO,
         )
         val testScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val diagnosticStore = FieldDiagnosticStore(
+            context = context,
+            applicationScope = testScope,
+            ioDispatcher = Dispatchers.IO,
+        )
         val recordingEngine = RecordingEngine(
             context = context,
             camera2SessionController = cameraController,
@@ -105,6 +111,7 @@ class RecordingVaultInstrumentedTest {
             vaultRepository = vaultRepository,
             applicationScope = testScope,
             ioDispatcher = Dispatchers.IO,
+            fieldDiagnosticStore = diagnosticStore,
         )
 
         val sessionId = "inst-rec-${System.currentTimeMillis()}"

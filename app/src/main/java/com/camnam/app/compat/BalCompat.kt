@@ -23,12 +23,110 @@ enum class BalStartMode {
 }
 
 /**
+ * Role determining which `ActivityOptions` BAL mode setter is legal on Android 14–16.
+ * Passing [SENDER] mode to `PendingIntent.getActivity(...)` crashes on API 35–36 (`targetSdk >= 35`).
+ */
+internal enum class BalOptionsRole {
+    CREATOR,
+    SENDER,
+}
+
+internal data class BalOptionsPlan(
+    val creatorMode: Int?,
+    val senderMode: Int?,
+)
+
+/**
  * Android 14–16 Background Activity Launch (BAL) & Safer Intents helper.
- * Always produces immutable PendingIntents (`FLAG_IMMUTABLE`) and rejects nested `Intent`
- * extras to comply with Android 16 Intent Redirection protections.
+ * Always produces immutable PendingIntents (`FLAG_IMMUTABLE`), isolates creator-only vs
+ * sender-only BAL options, and rejects nested `Intent` extras to comply with Android 16
+ * Intent Redirection protections.
  */
 object BalCompat {
 
+    // Exact numeric constants matching android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_*
+    // defined as pure constants so mode/role planning is unit-testable on JVM across API 29–36.
+    internal const val MODE_ALLOWED = 1
+    internal const val MODE_DENIED = 2
+    internal const val MODE_ALLOW_ALWAYS = 3
+    internal const val MODE_ALLOW_IF_VISIBLE = 4
+
+    internal fun resolvePlatformBalMode(
+        mode: BalStartMode,
+        sdkInt: Int,
+    ): Int? = when {
+        sdkInt >= CompatLayer.SDK_ANDROID_16 -> when (mode) {
+            BalStartMode.ALLOWED -> MODE_ALLOW_ALWAYS
+            BalStartMode.ALLOW_IF_VISIBLE -> MODE_ALLOW_IF_VISIBLE
+            BalStartMode.DENIED -> MODE_DENIED
+        }
+
+        sdkInt >= CompatLayer.SDK_ANDROID_14 -> when (mode) {
+            BalStartMode.ALLOWED,
+            BalStartMode.ALLOW_IF_VISIBLE,
+            -> MODE_ALLOWED
+
+            BalStartMode.DENIED -> MODE_DENIED
+        }
+
+        else -> null
+    }
+
+    internal fun resolveBalOptionsPlan(
+        role: BalOptionsRole,
+        mode: BalStartMode,
+        sdkInt: Int,
+    ): BalOptionsPlan {
+        val resolved = resolvePlatformBalMode(mode, sdkInt)
+            ?: return BalOptionsPlan(creatorMode = null, senderMode = null)
+        return when (role) {
+            BalOptionsRole.CREATOR -> BalOptionsPlan(creatorMode = resolved, senderMode = null)
+            BalOptionsRole.SENDER -> BalOptionsPlan(creatorMode = null, senderMode = resolved)
+        }
+    }
+
+    /**
+     * Creates creator-only BAL options for `PendingIntent.getActivity(...)` across Android 14–16.
+     *
+     * Android 15/16 (`targetSdk >= 35`) throws `IllegalArgumentException` if the sender option
+     * (`setPendingIntentBackgroundActivityStartMode`) is attached when creating a `PendingIntent`.
+     */
+    fun createPendingIntentCreatorOptions(
+        mode: BalStartMode = BalStartMode.ALLOW_IF_VISIBLE,
+    ): ActivityOptions? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return null
+        }
+        val options = ActivityOptions.makeBasic()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.BAKLAVA) {
+            val platformMode = when (mode) {
+                BalStartMode.ALLOWED -> ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+                BalStartMode.ALLOW_IF_VISIBLE -> ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_IF_VISIBLE
+                BalStartMode.DENIED -> ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED
+            }
+            options.setPendingIntentCreatorBackgroundActivityStartMode(platformMode)
+        } else {
+            @Suppress("DEPRECATION")
+            val platformMode = when (mode) {
+                BalStartMode.ALLOWED,
+                BalStartMode.ALLOW_IF_VISIBLE,
+                -> ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+
+                BalStartMode.DENIED -> ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED
+            }
+            options.setPendingIntentCreatorBackgroundActivityStartMode(platformMode)
+        }
+        return options
+    }
+
+    fun createPendingIntentCreatorOptionsBundle(
+        mode: BalStartMode = BalStartMode.ALLOW_IF_VISIBLE,
+    ): Bundle? = createPendingIntentCreatorOptions(mode)?.toBundle()
+
+    /**
+     * Creates sender-only BAL options for sending a `PendingIntent` or launching an `Activity`
+     * across Android 14–16. Never sets creator mode.
+     */
     fun createActivityLaunchOptions(
         mode: BalStartMode = BalStartMode.ALLOW_IF_VISIBLE,
     ): ActivityOptions {
@@ -40,18 +138,6 @@ object BalCompat {
                 BalStartMode.DENIED -> ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED
             }
             options.setPendingIntentBackgroundActivityStartMode(platformMode)
-            options.setPendingIntentCreatorBackgroundActivityStartMode(platformMode)
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
-            @Suppress("DEPRECATION")
-            val platformMode = when (mode) {
-                BalStartMode.ALLOWED,
-                BalStartMode.ALLOW_IF_VISIBLE,
-                -> ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-
-                BalStartMode.DENIED -> ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_DENIED
-            }
-            options.setPendingIntentBackgroundActivityStartMode(platformMode)
-            options.setPendingIntentCreatorBackgroundActivityStartMode(platformMode)
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             @Suppress("DEPRECATION")
             val platformMode = when (mode) {
@@ -174,7 +260,7 @@ object BalCompat {
             requestCode,
             intent,
             flags,
-            createActivityLaunchOptionsBundle(mode),
+            createPendingIntentCreatorOptionsBundle(mode),
         )
     }
 

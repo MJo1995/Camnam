@@ -3,6 +3,8 @@ package com.camnam.app.engine.recording
 import android.content.Context
 import android.os.PowerManager
 import com.camnam.app.coordinator.CameraLens
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.data.VaultRepository
 import com.camnam.app.di.ApplicationScope
 import com.camnam.app.di.IoDispatcher
@@ -11,6 +13,7 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -54,6 +57,7 @@ class RecordingEngine internal constructor(
     private val vaultRepository: VaultRepository,
     private val applicationScope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher,
+    private val fieldDiagnosticStore: FieldDiagnosticStore? = null,
 ) {
     @Inject
     constructor(
@@ -64,6 +68,7 @@ class RecordingEngine internal constructor(
         vaultRepository: VaultRepository,
         @ApplicationScope applicationScope: CoroutineScope,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
+        fieldDiagnosticStore: FieldDiagnosticStore,
     ) : this(
         cameraPort = camera2SessionController,
         wakeLockPort = AndroidRecordingWakeLockPort(context),
@@ -72,6 +77,7 @@ class RecordingEngine internal constructor(
         vaultRepository = vaultRepository,
         applicationScope = applicationScope,
         ioDispatcher = ioDispatcher,
+        fieldDiagnosticStore = fieldDiagnosticStore,
     )
 
     private val lifecycleMutex = Mutex()
@@ -116,90 +122,90 @@ class RecordingEngine internal constructor(
             return@withLock false
         }
 
-        vaultRepository.ensureVaultStructure()
-        val freeBytes = storageBatteryGuard.availableBytes()
-        if (StorageBatteryGuard.isLowStorage(freeBytes)) {
-            callbacks.onLowStorage(freeBytes)
-            return@withLock false
-        }
-
-        val currentBatteryPct = storageBatteryGuard.currentBatteryPct()
-        if (currentBatteryPct != null && StorageBatteryGuard.isEmergencyBatteryCutoff(currentBatteryPct)) {
-            callbacks.onBatteryEmergencyCutoff(currentBatteryPct)
-            return@withLock false
-        }
-
-        val initialChunkFile = chunkSegmentManager.prepareInitialChunk(sessionId)
-        activeLens = config.lensFacing
-        lastEncryptedEntryId = null
-        discardRequested.set(false)
-        synchronized(rollingJobsLock) {
-            rollingEncryptionJobs.clear()
-            activeRollingSessionId = sessionId
-            acceptingRollingJobs = true
-        }
-
-        val sessionListener = object : Camera2SessionListener {
-            override fun onChunkRolloverApproaching(): File? {
-                storageBatteryGuard.checkStorageNow()
-                return chunkSegmentManager.prepareNextChunk(sessionId)
-            }
-
-            override fun onNextOutputFileStarted() {
-                val completed = chunkSegmentManager.onNextChunkStarted(sessionId) ?: return
-                val lensSnapshot = activeLens
-                val job: Job? = synchronized(rollingJobsLock) {
-                    if (!acceptingRollingJobs || discardRequested.get()) {
-                        completed.file.delete()
-                        null
-                    } else {
-                        val created = applicationScope.launch(
-                            context = ioDispatcher,
-                            start = CoroutineStart.LAZY,
-                        ) {
-                            runCatching {
-                                chunkSegmentManager.finalizeAndEncryptChunk(
-                                    chunk = completed,
-                                    lensFacing = lensSnapshot,
-                                    discardStaging = false,
-                                    isDiscardRequested = { discardRequested.get() },
-                                )
-                            }.onSuccess { entryId ->
-                                if (entryId != null && !discardRequested.get()) {
-                                    lastEncryptedEntryId = entryId
-                                    callbacks.onChunkEncrypted(entryId)
-                                }
-                            }.onFailure { err ->
-                                if (!discardRequested.get()) {
-                                    callbacks.onHardwareError(
-                                        component = "VaultCryptoEngine",
-                                        message = err.message ?: "Chunk encryption failed",
-                                        fatal = false,
-                                    )
-                                }
-                            }
-                        }
-                        rollingEncryptionJobs += created
-                        created.invokeOnCompletion {
-                            if (discardRequested.get() && completed.file.exists()) {
-                                completed.file.delete()
-                            }
-                            synchronized(rollingJobsLock) {
-                                rollingEncryptionJobs.remove(created)
-                            }
-                        }
-                        created
-                    }
-                }
-                job?.start()
-            }
-
-            override fun onHardwareError(component: String, message: String, fatal: Boolean) {
-                callbacks.onHardwareError(component, message, fatal)
-            }
-        }
-
         return@withLock try {
+            vaultRepository.ensureVaultStructure()
+            val freeBytes = storageBatteryGuard.availableBytes()
+            if (StorageBatteryGuard.isLowStorage(freeBytes)) {
+                callbacks.onLowStorage(freeBytes)
+                return@withLock false
+            }
+
+            val currentBatteryPct = storageBatteryGuard.currentBatteryPct()
+            if (currentBatteryPct != null && StorageBatteryGuard.isEmergencyBatteryCutoff(currentBatteryPct)) {
+                callbacks.onBatteryEmergencyCutoff(currentBatteryPct)
+                return@withLock false
+            }
+
+            val initialChunkFile = chunkSegmentManager.prepareInitialChunk(sessionId)
+            activeLens = config.lensFacing
+            lastEncryptedEntryId = null
+            discardRequested.set(false)
+            synchronized(rollingJobsLock) {
+                rollingEncryptionJobs.clear()
+                activeRollingSessionId = sessionId
+                acceptingRollingJobs = true
+            }
+
+            val sessionListener = object : Camera2SessionListener {
+                override fun onChunkRolloverApproaching(): File? {
+                    storageBatteryGuard.checkStorageNow()
+                    return chunkSegmentManager.prepareNextChunk(sessionId)
+                }
+
+                override fun onNextOutputFileStarted() {
+                    val completed = chunkSegmentManager.onNextChunkStarted(sessionId) ?: return
+                    val lensSnapshot = activeLens
+                    val job: Job? = synchronized(rollingJobsLock) {
+                        if (!acceptingRollingJobs || discardRequested.get()) {
+                            completed.file.delete()
+                            null
+                        } else {
+                            val created = applicationScope.launch(
+                                context = ioDispatcher,
+                                start = CoroutineStart.LAZY,
+                            ) {
+                                runCatching {
+                                    chunkSegmentManager.finalizeAndEncryptChunk(
+                                        chunk = completed,
+                                        lensFacing = lensSnapshot,
+                                        discardStaging = false,
+                                        isDiscardRequested = { discardRequested.get() },
+                                    )
+                                }.onSuccess { entryId ->
+                                    if (entryId != null && !discardRequested.get()) {
+                                        lastEncryptedEntryId = entryId
+                                        callbacks.onChunkEncrypted(entryId)
+                                    }
+                                }.onFailure { err ->
+                                    if (!discardRequested.get()) {
+                                        callbacks.onHardwareError(
+                                            component = "VaultCryptoEngine",
+                                            message = err.message ?: "Chunk encryption failed",
+                                            fatal = false,
+                                        )
+                                    }
+                                }
+                            }
+                            rollingEncryptionJobs += created
+                            created.invokeOnCompletion {
+                                if (discardRequested.get() && completed.file.exists()) {
+                                    completed.file.delete()
+                                }
+                                synchronized(rollingJobsLock) {
+                                    rollingEncryptionJobs.remove(created)
+                                }
+                            }
+                            created
+                        }
+                    }
+                    job?.start()
+                }
+
+                override fun onHardwareError(component: String, message: String, fatal: Boolean) {
+                    callbacks.onHardwareError(component, message, fatal)
+                }
+            }
+
             cameraPort.startSession(
                 config = config,
                 initialOutputFile = initialChunkFile,
@@ -213,17 +219,18 @@ class RecordingEngine internal constructor(
                 onBatteryEmergencyCutoff = { pct -> callbacks.onBatteryEmergencyCutoff(pct) },
             )
             true
+        } catch (ce: CancellationException) {
+            cleanupFailedStart(sessionId)
+            throw ce
+        } catch (err: Error) {
+            throw err
         } catch (t: Throwable) {
-            synchronized(rollingJobsLock) {
-                acceptingRollingJobs = false
-                if (activeRollingSessionId == sessionId) {
-                    activeRollingSessionId = null
-                }
-            }
-            storageBatteryGuard.stopMonitoring()
-            chunkSegmentManager.takeActiveChunkForFinalization(sessionId)?.file?.delete()
-            _activeSessionId.value = null
-            _isRecording.value = false
+            fieldDiagnosticStore?.recordAsync(
+                severity = DiagnosticSeverity.ENGINE_ERROR,
+                tag = TAG_RECORDING_ENGINE,
+                throwable = t,
+            )
+            cleanupFailedStart(sessionId)
             callbacks.onHardwareError(
                 component = "RecordingEngine",
                 message = t.message ?: "Failed to start Camera2 stealth recording",
@@ -366,6 +373,19 @@ class RecordingEngine internal constructor(
         }
     }
 
+    private fun cleanupFailedStart(sessionId: String) {
+        synchronized(rollingJobsLock) {
+            acceptingRollingJobs = false
+            if (activeRollingSessionId == sessionId) {
+                activeRollingSessionId = null
+            }
+        }
+        runCatching { storageBatteryGuard.stopMonitoring() }
+        runCatching { chunkSegmentManager.takeActiveChunkForFinalization(sessionId)?.file?.delete() }
+        _activeSessionId.value = null
+        _isRecording.value = false
+    }
+
     private fun recordCancelledSessionLocked(sessionId: String) {
         if (sessionId in cancelledSessionIds) return
         cancelledSessionIds.addLast(sessionId)
@@ -395,6 +415,7 @@ class RecordingEngine internal constructor(
 
     companion object {
         const val FLUSH_WAKELOCK_TAG = "camnam:recording_flush"
+        private const val TAG_RECORDING_ENGINE = "RECORDING_ENGINE"
         const val FLUSH_WAKELOCK_TIMEOUT_MS = 60_000L
         private const val MAX_CANCELLED_SESSION_HISTORY = 32
     }

@@ -140,4 +140,84 @@ class CompatLayerAndOemRegistryTest {
         assertTrue(LocaleCompat.usesPlatformLocaleManager(33))
         assertTrue(LocaleCompat.usesPlatformLocaleManager(36))
     }
+
+    @Test
+    fun `BalCompat creator options plan never sets sender mode across API 29-36`() {
+        for (sdkInt in listOf(29, 33)) {
+            for (mode in BalStartMode.entries) {
+                assertEquals(
+                    BalOptionsPlan(creatorMode = null, senderMode = null),
+                    BalCompat.resolveBalOptionsPlan(BalOptionsRole.CREATOR, mode, sdkInt),
+                )
+            }
+        }
+
+        for (sdkInt in listOf(34, 35)) {
+            assertEquals(
+                BalOptionsPlan(creatorMode = BalCompat.MODE_ALLOWED, senderMode = null),
+                BalCompat.resolveBalOptionsPlan(BalOptionsRole.CREATOR, BalStartMode.ALLOWED, sdkInt),
+            )
+            assertEquals(
+                BalOptionsPlan(creatorMode = BalCompat.MODE_ALLOWED, senderMode = null),
+                BalCompat.resolveBalOptionsPlan(BalOptionsRole.CREATOR, BalStartMode.ALLOW_IF_VISIBLE, sdkInt),
+            )
+            assertEquals(
+                BalOptionsPlan(creatorMode = BalCompat.MODE_DENIED, senderMode = null),
+                BalCompat.resolveBalOptionsPlan(BalOptionsRole.CREATOR, BalStartMode.DENIED, sdkInt),
+            )
+        }
+
+        assertEquals(
+            BalOptionsPlan(creatorMode = BalCompat.MODE_ALLOW_ALWAYS, senderMode = null),
+            BalCompat.resolveBalOptionsPlan(BalOptionsRole.CREATOR, BalStartMode.ALLOWED, 36),
+        )
+        assertEquals(
+            BalOptionsPlan(creatorMode = BalCompat.MODE_ALLOW_IF_VISIBLE, senderMode = null),
+            BalCompat.resolveBalOptionsPlan(BalOptionsRole.CREATOR, BalStartMode.ALLOW_IF_VISIBLE, 36),
+        )
+        assertEquals(
+            BalOptionsPlan(creatorMode = BalCompat.MODE_DENIED, senderMode = null),
+            BalCompat.resolveBalOptionsPlan(BalOptionsRole.CREATOR, BalStartMode.DENIED, 36),
+        )
+    }
+
+    @Test
+    fun `BalCompat sender options plan never sets creator mode across API 29-36`() {
+        for (sdkInt in listOf(29, 33)) {
+            for (mode in BalStartMode.entries) {
+                assertEquals(
+                    BalOptionsPlan(creatorMode = null, senderMode = null),
+                    BalCompat.resolveBalOptionsPlan(BalOptionsRole.SENDER, mode, sdkInt),
+                )
+            }
+        }
+
+        for (sdkInt in listOf(34, 35)) {
+            assertEquals(
+                BalOptionsPlan(creatorMode = null, senderMode = BalCompat.MODE_ALLOWED),
+                BalCompat.resolveBalOptionsPlan(BalOptionsRole.SENDER, BalStartMode.ALLOWED, sdkInt),
+            )
+            assertEquals(
+                BalOptionsPlan(creatorMode = null, senderMode = BalCompat.MODE_ALLOWED),
+                BalCompat.resolveBalOptionsPlan(BalOptionsRole.SENDER, BalStartMode.ALLOW_IF_VISIBLE, sdkInt),
+            )
+            assertEquals(
+                BalOptionsPlan(creatorMode = null, senderMode = BalCompat.MODE_DENIED),
+                BalCompat.resolveBalOptionsPlan(BalOptionsRole.SENDER, BalStartMode.DENIED, sdkInt),
+            )
+        }
+
+        assertEquals(
+            BalOptionsPlan(creatorMode = null, senderMode = BalCompat.MODE_ALLOW_ALWAYS),
+            BalCompat.resolveBalOptionsPlan(BalOptionsRole.SENDER, BalStartMode.ALLOWED, 36),
+        )
+        assertEquals(
+            BalOptionsPlan(creatorMode = null, senderMode = BalCompat.MODE_ALLOW_IF_VISIBLE),
+            BalCompat.resolveBalOptionsPlan(BalOptionsRole.SENDER, BalStartMode.ALLOW_IF_VISIBLE, 36),
+        )
+        assertEquals(
+            BalOptionsPlan(creatorMode = null, senderMode = BalCompat.MODE_DENIED),
+            BalCompat.resolveBalOptionsPlan(BalOptionsRole.SENDER, BalStartMode.DENIED, 36),
+        )
+    }
 }

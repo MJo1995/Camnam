@@ -4,17 +4,23 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import com.camnam.app.compat.ServiceCompatExt
 import com.camnam.app.compat.StrictModeCompat
 import com.camnam.app.coordinator.RecentsVisibilityController
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.coordinator.SafetyState
 import com.camnam.app.crypto.VaultAuthGate
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.di.ApplicationScope
 import com.camnam.app.di.IoDispatcher
+import com.camnam.app.gateway.FlavorCapabilities
 import com.camnam.app.gateway.FlavorGatewaySet
 import com.camnam.app.gateway.ShortcutGateway
 import com.camnam.app.receiver.BootReconcileOrchestrator
+import com.camnam.app.receiver.WatchdogLauncher
+import com.camnam.app.service.WatchdogService
 import com.camnam.app.widget.ExternalSurfaceSyncCoordinator
 import com.camnam.app.widget.NeutralShortcutFactory
 import dagger.hilt.android.HiltAndroidApp
@@ -32,7 +38,16 @@ import kotlinx.coroutines.launch
 class CamNamApplication : Application() {
 
     @Inject
+    lateinit var flavorCapabilities: FlavorCapabilities
+
+    @Inject
     lateinit var flavorGateways: FlavorGatewaySet
+
+    @Inject
+    lateinit var watchdogLauncher: WatchdogLauncher
+
+    @Inject
+    lateinit var fieldDiagnosticStore: FieldDiagnosticStore
 
     @Inject
     lateinit var vaultAuthGate: VaultAuthGate
@@ -71,6 +86,7 @@ class CamNamApplication : Application() {
         if (BuildConfig.DEBUG) {
             StrictModeCompat.enableDebugPolicies()
         }
+        installOfflineDiagnostics()
         vaultAuthGate.attachProcessLifecycle()
         // Always restore Recents visibility on cold process start so OEM users can Lock in Recents
         // even after a crash during StealthRecord in play flavor (where WatchdogService does not run).
@@ -78,6 +94,10 @@ class CamNamApplication : Application() {
         // Reconcile persisted runtime state, timers, and orphaned staging files strictly off Main thread.
         applicationScope.launch(ioDispatcher) {
             runCatching { bootReconcileOrchestrator.ensureReconciledOnProcessStart() }
+            // Direct flavor runs persistent 24/7 WatchdogService; Play flavor stays on-demand only.
+            if (flavorCapabilities.runsPersistentWatchdog && !WatchdogService.isServiceRunning) {
+                runCatching { watchdogLauncher.startWatchdog() }
+            }
             runCatching {
                 val prefs = configPreferencesRepo.current()
                 neutralShortcutFactory.updateCachedNeutralPresence(
@@ -88,6 +108,24 @@ class CamNamApplication : Application() {
             runCatching { shortcutGateway.syncDynamicShortcuts(this@CamNamApplication) }
         }
         observeWidgetSync()
+    }
+
+    private fun installOfflineDiagnostics() {
+        val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                fieldDiagnosticStore.recordFatalSync(tag = TAG_UNCAUGHT, throwable = throwable)
+            }
+            previousHandler?.uncaughtException(thread, throwable)
+        }
+        ServiceCompatExt.onStartFailure = { tag, throwable ->
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.FGS_BLOCKED,
+                tag = tag,
+                throwable = throwable,
+            )
+        }
+        fieldDiagnosticStore.loadInitialAsync()
     }
 
     private fun observeWidgetSync() {
@@ -136,4 +174,8 @@ class CamNamApplication : Application() {
         val neutralIconId: Int,
         val hasCameraPermission: Boolean,
     )
+
+    companion object {
+        private const val TAG_UNCAUGHT = "UNCAUGHT"
+    }
 }

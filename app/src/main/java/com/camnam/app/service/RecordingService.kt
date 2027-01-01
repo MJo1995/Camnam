@@ -22,6 +22,8 @@ import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.coordinator.SafetyEvent
 import com.camnam.app.coordinator.SafetyState
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.di.ApplicationScope
 import com.camnam.app.di.IoDispatcher
 import com.camnam.app.engine.recording.RecordingCallbacks
@@ -31,8 +33,10 @@ import com.camnam.app.ui.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -69,6 +73,9 @@ class RecordingService : Service() {
     lateinit var configPreferencesRepo: ConfigPreferencesRepo
 
     @Inject
+    lateinit var fieldDiagnosticStore: FieldDiagnosticStore
+
+    @Inject
     @ApplicationScope
     lateinit var applicationScope: CoroutineScope
 
@@ -76,7 +83,34 @@ class RecordingService : Service() {
     @IoDispatcher
     lateinit var ioDispatcher: CoroutineDispatcher
 
-    private val serviceScope by lazy { CoroutineScope(SupervisorJob() + ioDispatcher) }
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable is Error) {
+            fieldDiagnosticStore.recordFatalSync(tag = SERVICE_NAME, throwable = throwable)
+            throw throwable
+        }
+        fieldDiagnosticStore.recordAsync(
+            severity = DiagnosticSeverity.ENGINE_ERROR,
+            tag = SERVICE_NAME,
+            throwable = throwable,
+        )
+        safetyCoordinator.dispatch(
+            SafetyEvent.HardwareError(
+                component = SERVICE_NAME,
+                message = throwable.message ?: "Unexpected recording service failure",
+                fatalToActiveMode = true,
+                elapsedMs = SystemClock.elapsedRealtime(),
+            ),
+        )
+        synchronized(notificationLock) {
+            isFlushingOrStopped = true
+        }
+        runCatching { ServiceCompatExt.stopForegroundCompat(this, removeNotification = true) }
+        runCatching { stopSelf() }
+    }
+
+    private val serviceScope by lazy {
+        CoroutineScope(SupervisorJob() + ioDispatcher + serviceExceptionHandler)
+    }
     private val notificationLock = Any()
     private var neutralPrefsObserverJob: Job? = null
 
@@ -422,12 +456,12 @@ class RecordingService : Service() {
         customTitle: String?,
         iconId: Int,
     ): Boolean {
-        val notification = buildRecordingNotification(
-            startWallClockMs = startWallClockMs,
-            customTitle = customTitle,
-            iconId = iconId,
-        )
         return try {
+            val notification = buildRecordingNotification(
+                startWallClockMs = startWallClockMs,
+                customTitle = customTitle,
+                iconId = iconId,
+            )
             ServiceCompatExt.startForegroundTyped(
                 service = this,
                 notificationId = NOTIFICATION_ID,
@@ -435,15 +469,17 @@ class RecordingService : Service() {
                 type = fgsType,
             )
             true
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (err: Error) {
+            throw err
         } catch (t: Throwable) {
-            if (ServiceCompatExt.isForegroundServiceStartNotAllowed(t) ||
-                t is SecurityException ||
-                t is IllegalStateException
-            ) {
-                false
-            } else {
-                throw t
-            }
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.FGS_BLOCKED,
+                tag = TAG_RECORDING_FGS,
+                throwable = t,
+            )
+            false
         }
     }
 
@@ -455,18 +491,29 @@ class RecordingService : Service() {
     ) {
         synchronized(notificationLock) {
             if (isFlushingOrStopped || !isSessionActiveInCoordinator(sessionId)) return
-            val notification = buildRecordingNotification(
-                startWallClockMs = startWallClockMs,
-                customTitle = customTitle,
-                iconId = iconId,
-            )
-            val manager = getSystemService(NotificationManager::class.java)
-            runCatching { manager?.notify(NOTIFICATION_ID, notification) }
+            runCatching {
+                val notification = buildRecordingNotification(
+                    startWallClockMs = startWallClockMs,
+                    customTitle = customTitle,
+                    iconId = iconId,
+                )
+                val manager = getSystemService(NotificationManager::class.java)
+                manager?.notify(NOTIFICATION_ID, notification)
+            }.onFailure { err ->
+                if (err is CancellationException) throw err
+                if (err is Error) throw err
+                fieldDiagnosticStore.recordAsync(
+                    severity = DiagnosticSeverity.ENGINE_ERROR,
+                    tag = TAG_RECORDING_FGS,
+                    throwable = err,
+                )
+            }
         }
     }
 
     companion object {
         const val SERVICE_NAME = "RecordingService"
+        private const val TAG_RECORDING_FGS = "RECORDING_FGS"
         const val CHANNEL_ID = "camnam_recording_channel"
         const val NOTIFICATION_ID = NotificationCompatExt.NotificationIds.RECORDING
         private const val REQUEST_CODE_OPEN_APP = 1002
