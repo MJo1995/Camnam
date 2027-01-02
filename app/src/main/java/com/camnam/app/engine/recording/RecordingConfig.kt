@@ -84,7 +84,7 @@ data class RecordingConfig(
                 lensFacing = lens,
                 resolution = resolution,
                 audioEnabled = audioOverride ?: prefs.recAudioEnabled,
-                torchEnabled = torchOverride ?: prefs.recTorchEnabled,
+                torchEnabled = torchOverride ?: false,
                 chunkDurationMs = clampedMinutes * 60_000L,
             )
         }

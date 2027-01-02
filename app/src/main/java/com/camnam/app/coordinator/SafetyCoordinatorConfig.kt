@@ -18,7 +18,7 @@ data class SafetyCoordinatorConfig(
     val powerButtonAction: PowerButtonAction = PowerButtonAction.STEALTH_RECORD,
     val sosCountdownSeconds: Int = DEFAULT_SOS_COUNTDOWN_SEC,
     val sosBypassCountdown: Boolean = false,
-    val sosAutoCallEnabled: Boolean = true,
+    val sosAutoCallEnabled: Boolean = false,
     val emergencyContactsCount: Int = 1,
     val sosTrackingIntervalMinutes: Int = DEFAULT_TRACKING_INTERVAL_MIN,
     val antiTheftTrackingIntervalMinutes: Int = DEFAULT_TRACKING_INTERVAL_MIN,

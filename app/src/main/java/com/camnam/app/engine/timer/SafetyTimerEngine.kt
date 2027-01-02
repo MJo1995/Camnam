@@ -11,6 +11,8 @@ import com.camnam.app.compat.BalCompat
 import com.camnam.app.compat.BalStartMode
 import com.camnam.app.compat.CompatLayer
 import com.camnam.app.compat.NotificationCompatExt
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.receiver.SafetyTimerAlarmReceiver
 import com.camnam.app.ui.MainActivity
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -51,11 +53,31 @@ internal interface SafetyTimerAlarmPort {
 @Singleton
 class SafetyTimerEngine internal constructor(
     private val alarmPort: SafetyTimerAlarmPort,
+    private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
 ) {
     @Inject
     constructor(
         @ApplicationContext context: Context,
-    ) : this(AndroidSafetyTimerAlarmPort(context))
+        fieldDiagnosticStore: FieldDiagnosticStore,
+    ) : this(
+        alarmPort = AndroidSafetyTimerAlarmPort(
+            context = context,
+            onDiagnosticError = { tag, throwable ->
+                fieldDiagnosticStore.recordAsync(
+                    severity = DiagnosticSeverity.ENGINE_ERROR,
+                    tag = tag,
+                    throwable = throwable,
+                )
+            },
+        ),
+        onDiagnosticError = { tag, throwable ->
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.ENGINE_ERROR,
+                tag = tag,
+                throwable = throwable,
+            )
+        },
+    )
 
     fun canScheduleExactAlarms(): Boolean = alarmPort.canScheduleExactAlarms()
 
@@ -89,20 +111,26 @@ class SafetyTimerEngine internal constructor(
         requestCode: Int,
     ): TimerSchedulePrecision {
         if (alarmPort.canScheduleExactAlarms()) {
-            val exactOk = runCatching {
+            val exactResult = runCatching {
                 alarmPort.scheduleExactAlarmClock(triggerAtEpochMs, action, requestCode)
-            }.isSuccess
-            if (exactOk) {
+            }
+            if (exactResult.isSuccess) {
                 return TimerSchedulePrecision.EXACT_ALARM_CLOCK
+            }
+            exactResult.exceptionOrNull()?.let { t ->
+                onDiagnosticError(TAG_SAFETY_TIMER, t)
             }
         }
 
-        val fallbackOk = runCatching {
+        val fallbackResult = runCatching {
             alarmPort.scheduleInexactAllowWhileIdle(triggerAtEpochMs, action, requestCode)
-        }.isSuccess
-        return if (fallbackOk) {
+        }
+        return if (fallbackResult.isSuccess) {
             TimerSchedulePrecision.INEXACT_FALLBACK
         } else {
+            fallbackResult.exceptionOrNull()?.let { t ->
+                onDiagnosticError(TAG_SAFETY_TIMER, t)
+            }
             TimerSchedulePrecision.UNAVAILABLE
         }
     }
@@ -112,6 +140,7 @@ class SafetyTimerEngine internal constructor(
         const val ACTION_GRACE_EXPIRED = "com.camnam.app.timer.ACTION_GRACE_EXPIRED"
         const val ACTION_CANCEL_FROM_NOTIFICATION = "com.camnam.app.timer.ACTION_CANCEL_FROM_NOTIFICATION"
         const val GRACE_CHANNEL_ID = "camnam_timer_grace_channel"
+        const val TAG_SAFETY_TIMER = "SAFETY_TIMER"
 
         const val REQUEST_CODE_MAIN = 2001
         const val REQUEST_CODE_GRACE = 2002
@@ -123,6 +152,7 @@ class SafetyTimerEngine internal constructor(
 
 private class AndroidSafetyTimerAlarmPort(
     private val context: Context,
+    private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
 ) : SafetyTimerAlarmPort {
 
     private val alarmManager: AlarmManager?
@@ -163,6 +193,7 @@ private class AndroidSafetyTimerAlarmPort(
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
         ) ?: return
         runCatching { am.cancel(existing) }
+            .onFailure { t -> onDiagnosticError(SafetyTimerEngine.TAG_SAFETY_TIMER, t) }
         existing.cancel()
     }
 
@@ -200,6 +231,7 @@ private class AndroidSafetyTimerAlarmPort(
 
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         runCatching { manager.notify(SafetyTimerEngine.GRACE_NOTIFICATION_ID, notification) }
+            .onFailure { t -> onDiagnosticError(SafetyTimerEngine.TAG_SAFETY_TIMER, t) }
     }
 
     override fun cancelGraceCheckInNotification() {

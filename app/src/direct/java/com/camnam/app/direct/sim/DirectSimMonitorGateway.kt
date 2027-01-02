@@ -10,6 +10,8 @@ import com.camnam.app.compat.SimFingerprint
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.coordinator.SafetyEvent
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.data.RuntimeStateRepo
 import com.camnam.app.di.ApplicationScope
 import com.camnam.app.di.IoDispatcher
@@ -182,7 +184,8 @@ class AndroidSimSubscriptionPort @Inject constructor(
  *   post-boot [verifyActiveSims]. Zero static `SIM_STATE_CHANGED` manifest receiver.
  * - Uses privacy-safe [SimFingerprint] (`subscriptionId`, `carrierId`, `simSlotIndex`,
  *   `mccString`, `mncString`). Zero `getIccId()` calls.
- * - Ignores transient empty `current` SIM lists (airplane mode / modem reset) and transient
+ * - Ignores transient empty `current` SIM lists (airplane mode / modem reset), transient
+ *   incomplete roaming/carrier-config metadata for already-trusted slots, and transient
  *   dual-SIM partial lists where every active SIM is already in the trusted baseline.
  * - Debounces listener bursts and deduplicates repeated alerts for the same unrecognized inventory.
  */
@@ -197,6 +200,7 @@ class DirectSimMonitorGateway internal constructor(
     private val ioDispatcher: CoroutineDispatcher,
     private val elapsedClockMs: () -> Long,
     private val settleDelayMs: Long = DEFAULT_SETTLE_DELAY_MS,
+    private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
 ) : SimMonitorGateway {
 
     @Inject
@@ -205,19 +209,12 @@ class DirectSimMonitorGateway internal constructor(
         configPreferencesRepo: ConfigPreferencesRepo,
         runtimeStateRepo: RuntimeStateRepo,
         safetyCoordinatorProvider: Provider<SafetyCoordinator>,
+        fieldDiagnosticStore: FieldDiagnosticStore,
         @ApplicationScope applicationScope: CoroutineScope,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
     ) : this(
         simPort = simPort,
-        isSimAlertEnabled = {
-            try {
-                configPreferencesRepo.current().simChangeAlertEnabled
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                false
-            }
-        },
+        isSimAlertEnabled = { configPreferencesRepo.current().simChangeAlertEnabled },
         loadKnownSimJson = {
             runtimeStateRepo.current().knownSimFingerprintsJson
         },
@@ -239,6 +236,13 @@ class DirectSimMonitorGateway internal constructor(
         ioDispatcher = ioDispatcher,
         elapsedClockMs = SystemClock::elapsedRealtime,
         settleDelayMs = DEFAULT_SETTLE_DELAY_MS,
+        onDiagnosticError = { tag, throwable ->
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.ENGINE_ERROR,
+                tag = tag,
+                throwable = throwable,
+            )
+        },
     )
 
     private val listenerLock = Any()
@@ -325,8 +329,8 @@ class DirectSimMonitorGateway internal constructor(
                     verifyActiveSims()
                 } catch (ce: CancellationException) {
                     throw ce
-                } catch (_: Throwable) {
-                    // Best effort verification; next subscription event or boot check will retry.
+                } catch (t: Throwable) {
+                    onDiagnosticError(TAG_SIM_MONITOR, t)
                 }
             }
             pendingVerifyJob = job
@@ -341,7 +345,8 @@ class DirectSimMonitorGateway internal constructor(
             isSimAlertEnabled()
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onDiagnosticError(TAG_SIM_MONITOR, t)
             false
         }
         if (!enabled) return@withLock true
@@ -350,7 +355,8 @@ class DirectSimMonitorGateway internal constructor(
             simPort.readActiveSimFingerprints()
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onDiagnosticError(TAG_SIM_MONITOR, t)
             return@withLock true
         }
 
@@ -361,7 +367,8 @@ class DirectSimMonitorGateway internal constructor(
             loadKnownSimJson()
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onDiagnosticError(TAG_SIM_MONITOR, t)
             return@withLock true
         }
         // Corrupt non-blank JSON must never silently enroll an unrecognized SIM as trusted baseline.
@@ -374,8 +381,8 @@ class DirectSimMonitorGateway internal constructor(
                 synchronized(listenerLock) { lastAlertedKeys = null }
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
-                // Leave dedup state untouched if persistence failed.
+            } catch (t: Throwable) {
+                onDiagnosticError(TAG_SIM_MONITOR, t)
             }
             return@withLock true
         }
@@ -386,8 +393,12 @@ class DirectSimMonitorGateway internal constructor(
         }
 
         val baselineKeys = baseline.mapTo(HashSet()) { it.stableKey() }
-        // Ignore transient dual-SIM partial inventory where all currently visible SIMs are trusted.
-        val unrecognized = current.firstOrNull { it.stableKey() !in baselineKeys } ?: return@withLock true
+        // Ignore transient dual-SIM partial inventory and transient roaming/carrier-config
+        // incomplete metadata on an already-trusted (subscriptionId, simSlotIndex).
+        val unrecognized = current.firstOrNull { candidate ->
+            candidate.stableKey() !in baselineKeys &&
+                !SimCompat.isTransientIncompleteForTrustedSlot(baseline, candidate)
+        } ?: return@withLock true
 
         val currentKeys = current.mapTo(HashSet()) { it.stableKey() }
         val alreadyAlerted = synchronized(listenerLock) {
@@ -416,7 +427,8 @@ class DirectSimMonitorGateway internal constructor(
             simPort.readActiveSimFingerprints()
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onDiagnosticError(TAG_SIM_MONITOR, t)
             emptyList()
         }
         if (current.isNotEmpty()) {
@@ -425,8 +437,8 @@ class DirectSimMonitorGateway internal constructor(
                 synchronized(listenerLock) { lastAlertedKeys = null }
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
-                // Leave dedup state untouched if persistence failed.
+            } catch (t: Throwable) {
+                onDiagnosticError(TAG_SIM_MONITOR, t)
             }
         }
         current
@@ -436,7 +448,8 @@ class DirectSimMonitorGateway internal constructor(
         if (rawJson.isBlank()) return emptyList()
         return try {
             json.decodeFromString(listSerializer, rawJson)
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onDiagnosticError(TAG_SIM_MONITOR, t)
             null
         }
     }
@@ -446,6 +459,7 @@ class DirectSimMonitorGateway internal constructor(
 
     companion object {
         const val DEFAULT_SETTLE_DELAY_MS = 2_000L
+        const val TAG_SIM_MONITOR = "SIM_MONITOR"
 
         fun formatSummary(sim: SimFingerprint): String {
             val mcc = sim.mccString.orEmpty()

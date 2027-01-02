@@ -182,7 +182,6 @@ class RecordDashboardViewModel internal constructor(
                     prefs.copy(
                         recLens = lens.name,
                         recResolution = clampedResKey,
-                        recTorchEnabled = if (lens == CameraLens.FRONT) false else prefs.recTorchEnabled,
                     )
                 }
             }

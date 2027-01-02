@@ -1205,4 +1205,57 @@ class SafetyCoordinatorTest {
             assertEquals(200L, startSos.audioSettleDelayMs)
         }
     }
+
+    @Test
+    fun `effect failure invokes onEffectFailure diagnostic callback without breaking subsequent effects`() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val executed = mutableListOf<SafetyEffect>()
+        val reported = mutableListOf<Pair<SafetyEffect, Throwable>>()
+        val coordinator = SafetyCoordinator(
+            scope = backgroundScope,
+            reducerDispatcher = dispatcher,
+            effectDispatcher = dispatcher,
+            configProvider = SafetyConfigProvider { SafetyCoordinatorConfig(isDirectFlavor = true) },
+            recentsVisibilityController = object : RecentsVisibilityController {
+                override fun setExcludedFromRecents(excluded: Boolean) = Unit
+            },
+            effectExecutor = SafetyEffectExecutor { effect ->
+                if (effect is SafetyEffect.PersistRuntimeState) {
+                    throw IllegalStateException("disk_full_persist_error")
+                }
+                executed += effect
+            },
+            onEffectFailure = { effect, t -> reported += effect to t },
+        )
+
+        // UiArmChargerAlarm emits PersistRuntimeState (throws) + UpdateChargerAlarmMonitoring (must still run!)
+        coordinator.dispatch(SafetyEvent.UiArmChargerAlarm(elapsedMs = 1_000L))
+        runCurrent()
+
+        assertEquals(1, reported.size)
+        assertTrue(reported.single().first is SafetyEffect.PersistRuntimeState)
+        assertTrue(executed.any { it is SafetyEffect.UpdateChargerAlarmMonitoring && it.armed })
+    }
+
+    @Test
+    fun `ChargerDisconnected while busy disarms chargerAlarmArmed without preempting active state`() = runTest {
+        val h = TestHarness(this)
+        with(h) {
+            send(
+                SafetyEvent.UiArmChargerAlarm(elapsedMs = 1_000L),
+                SafetyEvent.UiStartStealthRecord(elapsedMs = 2_000L),
+            )
+            assertTrue(coordinator.snapshot.value.state is SafetyState.StealthRecord)
+            assertTrue(coordinator.snapshot.value.telemetry.chargerAlarmArmed)
+            effects.clear()
+
+            send(SafetyEvent.ChargerDisconnected(elapsedMs = 3_000L))
+
+            assertTrue(coordinator.snapshot.value.state is SafetyState.StealthRecord)
+            assertFalse(coordinator.snapshot.value.telemetry.chargerAlarmArmed)
+            assertTrue(effects.none { it is SafetyEffect.StartChargerAlarm })
+            assertTrue(effects.any { it is SafetyEffect.UpdateChargerAlarmMonitoring && !it.armed })
+            assertTrue(effects.any { it is SafetyEffect.PersistRuntimeState && !it.persisted.chargerAlarmArmed })
+        }
+    }
 }

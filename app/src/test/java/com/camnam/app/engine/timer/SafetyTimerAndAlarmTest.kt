@@ -68,14 +68,19 @@ class SafetyTimerAndAlarmTest {
         assertTrue(deniedPort.exactCalls.isEmpty())
         assertEquals(1, deniedPort.inexactCalls.size)
 
+        val diagnostics = mutableListOf<Pair<String, Throwable>>()
         val throwingPort = FakeSafetyTimerAlarmPort(exactAllowed = true, throwSecurityOnExact = true)
-        val throwingEngine = SafetyTimerEngine(throwingPort)
+        val throwingEngine = SafetyTimerEngine(
+            alarmPort = throwingPort,
+            onDiagnosticError = { tag, t -> diagnostics += tag to t },
+        )
 
         assertEquals(
             TimerSchedulePrecision.INEXACT_FALLBACK,
             throwingEngine.scheduleGraceExpiry(1_700_000_120_000L),
         )
         assertEquals(1, throwingPort.inexactCalls.size)
+        assertTrue(diagnostics.any { it.first == SafetyTimerEngine.TAG_SAFETY_TIMER })
     }
 
     @Test

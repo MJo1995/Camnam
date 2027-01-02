@@ -93,21 +93,41 @@ class CamNamApplication : Application() {
         recentsVisibilityController.setExcludedFromRecents(false)
         // Reconcile persisted runtime state, timers, and orphaned staging files strictly off Main thread.
         applicationScope.launch(ioDispatcher) {
-            runCatching { bootReconcileOrchestrator.ensureReconciledOnProcessStart() }
+            runStartupStep("APP_RECONCILE") {
+                bootReconcileOrchestrator.ensureReconciledOnProcessStart()
+            }
             // Direct flavor runs persistent 24/7 WatchdogService; Play flavor stays on-demand only.
             if (flavorCapabilities.runsPersistentWatchdog && !WatchdogService.isServiceRunning) {
-                runCatching { watchdogLauncher.startWatchdog() }
+                runStartupStep("APP_WATCHDOG") {
+                    watchdogLauncher.startWatchdog()
+                }
             }
-            runCatching {
+            runStartupStep("APP_PRESENCE") {
                 val prefs = configPreferencesRepo.current()
                 neutralShortcutFactory.updateCachedNeutralPresence(
                     neutralTitle = prefs.neutralNotificationTitle,
                     neutralIconId = prefs.neutralNotificationIconId,
                 )
             }
-            runCatching { shortcutGateway.syncDynamicShortcuts(this@CamNamApplication) }
+            runStartupStep("APP_SHORTCUTS") {
+                shortcutGateway.syncDynamicShortcuts(this@CamNamApplication)
+            }
         }
         observeWidgetSync()
+    }
+
+    private suspend inline fun runStartupStep(tag: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (ce: kotlinx.coroutines.CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.ENGINE_ERROR,
+                tag = tag,
+                throwable = t,
+            )
+        }
     }
 
     private fun installOfflineDiagnostics() {
@@ -135,7 +155,14 @@ class CamNamApplication : Application() {
                 safetyCoordinator.snapshot.map { it.state to it.telemetry.safeSimulationEnabled },
                 configPreferencesRepo.data
                     .map { it.neutralNotificationTitle to it.neutralNotificationIconId }
-                    .catch { emit("" to 0) },
+                    .catch { t ->
+                        fieldDiagnosticStore.recordAsync(
+                            severity = DiagnosticSeverity.ENGINE_ERROR,
+                            tag = TAG_WIDGET_SYNC,
+                            throwable = t,
+                        )
+                        emit("" to 0)
+                    },
             ) { (state, safeSimulationEnabled), (neutralTitle, neutralIconId) ->
                 WidgetSyncSnapshot(
                     state = state,
@@ -177,5 +204,6 @@ class CamNamApplication : Application() {
 
     companion object {
         private const val TAG_UNCAUGHT = "UNCAUGHT"
+        private const val TAG_WIDGET_SYNC = "WIDGET_SYNC"
     }
 }

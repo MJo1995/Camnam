@@ -15,6 +15,8 @@ import com.camnam.app.coordinator.SafetyState
 import com.camnam.app.coordinator.TrackingKind
 import com.camnam.app.data.ConfigPreferences
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.data.SimulationCategory
 import com.camnam.app.data.SimulationLogStore
 import com.camnam.app.data.VaultRepository
@@ -30,6 +32,7 @@ import com.camnam.app.direct.sos.SosTrackingService
 import com.camnam.app.engine.location.LocationEngine
 import com.camnam.app.engine.location.LocationOutcome
 import com.camnam.app.gateway.CallDispatchGateway
+import com.camnam.app.gateway.CallDispatchResult
 import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.FlavorSafetyEffectGateway
 import com.camnam.app.gateway.RemoteGpsGateway
@@ -254,6 +257,7 @@ class DirectSafetyEffectGateway internal constructor(
         override suspend fun launchFromLockScreen(actionToken: String): TrampolineLaunchResult =
             TrampolineLaunchResult.UnsupportedInFlavor
     },
+    private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
 ) : FlavorSafetyEffectGateway {
 
     @Inject
@@ -274,6 +278,7 @@ class DirectSafetyEffectGateway internal constructor(
         locationEngine: LocationEngine,
         telemetryPort: DirectTelemetryPort,
         trackingServicePort: DirectTrackingServicePort,
+        fieldDiagnosticStore: FieldDiagnosticStore,
     ) : this(
         effectScope = applicationScope,
         ioDispatcher = ioDispatcher,
@@ -293,6 +298,13 @@ class DirectSafetyEffectGateway internal constructor(
         wallClockMs = System::currentTimeMillis,
         elapsedClockMs = SystemClock::elapsedRealtime,
         trampolineLaunchGateway = trampolineLaunchGateway,
+        onDiagnosticError = { tag, throwable ->
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.ENGINE_ERROR,
+                tag = tag,
+                throwable = throwable,
+            )
+        },
     )
 
     private val countdownLock = Any()
@@ -414,6 +426,7 @@ class DirectSafetyEffectGateway internal constructor(
                         placeCallRespectingSim(
                             effectSimulated = effect.safeSimulationEnabled,
                             phoneNumber = primaryContact.phone,
+                            callSiteTag = TAG_SOS_AUTO_CALL,
                         )
                     }
                 }
@@ -442,6 +455,7 @@ class DirectSafetyEffectGateway internal constructor(
                         placeCallRespectingSim(
                             effectSimulated = effect.safeSimulationEnabled,
                             phoneNumber = primaryContact.phone,
+                            callSiteTag = TAG_SOS_AUTO_CALL,
                         )
                     }
                 }
@@ -460,7 +474,7 @@ class DirectSafetyEffectGateway internal constructor(
                 val config = readConfigFailSafe()
                 val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
                 if (contacts.isEmpty()) return@withTelemetryWakeLock
-                runCatching { remoteGpsGateway.ensureLocationEnabled() }
+                ensureRemoteGpsSafely()
                 val location = acquireLocationSafely()
                 if (!isSosSessionStillActive(effect.sessionId)) return@withTelemetryWakeLock
                 val pair = smsMessageFormatter.formatLocationAlert(
@@ -487,6 +501,7 @@ class DirectSafetyEffectGateway internal constructor(
                     placeCallRespectingSim(
                         effectSimulated = effect.safeSimulationEnabled,
                         phoneNumber = contacts.first().phone,
+                        callSiteTag = TAG_SOS_AUTO_CALL,
                     )
                 }
             }
@@ -543,6 +558,7 @@ class DirectSafetyEffectGateway internal constructor(
         placeCallRespectingSim(
             effectSimulated = effect.safeSimulationEnabled,
             phoneNumber = effect.senderNumber,
+            callSiteTag = TAG_CALLBACK_CALL,
         )
     }
 
@@ -646,9 +662,26 @@ class DirectSafetyEffectGateway internal constructor(
             }
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onDiagnosticError(VaultRepository.TAG_REMOTE_WIPE, t)
             // Never swallow without completing P1 RemoteWipe — otherwise SafetyCoordinator deadlocks in RemoteWipe.
-            com.camnam.app.data.RemoteWipeResult(success = false, filesDeleted = 0)
+            com.camnam.app.data.RemoteWipeResult(
+                success = false,
+                filesDeleted = 0,
+                kekDestroyed = false,
+                purgeError = t::class.java.simpleName.ifBlank { "remote_wipe_exception" },
+            )
+        }
+        if (!wipeResult.success) {
+            onDiagnosticError(
+                VaultRepository.TAG_REMOTE_WIPE,
+                IllegalStateException(
+                    "remote_wipe_incomplete:kekDestroyed=${wipeResult.kekDestroyed}," +
+                        "kekError=${wipeResult.kekError ?: "none"}," +
+                        "purgeError=${wipeResult.purgeError ?: "none"}," +
+                        "filesDeleted=${wipeResult.filesDeleted}",
+                ),
+            )
         }
         safetyCoordinatorProvider().dispatch(
             SafetyEvent.RemoteWipeCompleted(
@@ -702,7 +735,7 @@ class DirectSafetyEffectGateway internal constructor(
         effectScope.launch(ioDispatcher) {
             telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
                 val config = readConfigFailSafe()
-                runCatching { remoteGpsGateway.ensureLocationEnabled() }
+                ensureRemoteGpsSafely()
                 val location = acquireLocationSafely()
                 val pair = smsMessageFormatter.formatLocationAlert(
                     kind = AlertKind.LOCATE,
@@ -882,7 +915,7 @@ class DirectSafetyEffectGateway internal constructor(
             )
             telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
                 val config = readConfigFailSafe()
-                runCatching { remoteGpsGateway.ensureLocationEnabled() }
+                ensureRemoteGpsSafely()
                 val location = acquireLocationSafely()
                 val pair = smsMessageFormatter.formatLocationAlert(
                     kind = AlertKind.TRACK,
@@ -975,21 +1008,41 @@ class DirectSafetyEffectGateway internal constructor(
     private suspend fun placeCallRespectingSim(
         effectSimulated: Boolean,
         phoneNumber: String,
-    ) {
+        callSiteTag: String,
+    ): CallDispatchResult {
         if (effectSimulated || isSimulationFailClosed()) {
             val clean = SmsRateLimiter.normalizeRecipient(phoneNumber)
-            if (clean.isEmpty()) return
+            if (clean.isEmpty()) {
+                val failed = CallDispatchResult.Failed("invalid_phone_number")
+                onDiagnosticError(callSiteTag, IllegalStateException("call_failed:${failed.reason}"))
+                return failed
+            }
             simulationLogStore.append(
                 category = SimulationCategory.CALL,
                 target = phoneNumber.trim(),
                 message = "Emergency call intercepted by snapshot Safe Simulation",
             )
-            return
+            return CallDispatchResult.Simulated
         }
-        callDispatchGateway.placeEmergencyCall(
+        val result = callDispatchGateway.placeEmergencyCall(
             phoneNumber = phoneNumber,
             isUserInitiatedTap = false,
         )
+        when (result) {
+            is CallDispatchResult.Failed -> onDiagnosticError(
+                callSiteTag,
+                IllegalStateException("call_failed:${result.reason}"),
+            )
+            CallDispatchResult.UnsupportedInFlavor -> onDiagnosticError(
+                callSiteTag,
+                IllegalStateException("call_unsupported_in_flavor"),
+            )
+            CallDispatchResult.Initiated,
+            CallDispatchResult.Simulated,
+            CallDispatchResult.DialerOpened,
+            -> Unit
+        }
+        return result
     }
 
     private suspend fun isSimulationFailClosed(): Boolean {
@@ -1000,7 +1053,8 @@ class DirectSafetyEffectGateway internal constructor(
             configProvider().safeSimulationModeEnabled
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            onDiagnosticError(TAG_DIRECT_CONFIG, t)
             true // Fail-closed: never run destructive wipe if simulation pref cannot be read.
         }
     }
@@ -1009,8 +1063,19 @@ class DirectSafetyEffectGateway internal constructor(
         configProvider()
     } catch (ce: CancellationException) {
         throw ce
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        onDiagnosticError(TAG_DIRECT_CONFIG, t)
         ConfigPreferences(safeSimulationModeEnabled = true)
+    }
+
+    private suspend fun ensureRemoteGpsSafely() {
+        try {
+            remoteGpsGateway.ensureLocationEnabled()
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            onDiagnosticError(TAG_REMOTE_GPS, t)
+        }
     }
 
     private suspend fun acquireLocationSafely(): LocationOutcome = try {
@@ -1018,6 +1083,7 @@ class DirectSafetyEffectGateway internal constructor(
     } catch (ce: CancellationException) {
         throw ce
     } catch (t: Throwable) {
+        onDiagnosticError(TAG_LOCATION, t)
         LocationOutcome.Unavailable(t.message ?: "location_error")
     }
 
@@ -1062,5 +1128,10 @@ class DirectSafetyEffectGateway internal constructor(
         const val MAX_SOS_CONTACTS = 3
         const val COUNTDOWN_TICK_MS = 1_000L
         const val SOS_FALLBACK_WAKE_LOCK_TIMEOUT_MS = 35_000L
+        const val TAG_SOS_AUTO_CALL = "SOS_AUTO_CALL"
+        const val TAG_CALLBACK_CALL = "CALLBACK_CALL"
+        const val TAG_DIRECT_CONFIG = "DIRECT_CONFIG"
+        const val TAG_REMOTE_GPS = "REMOTE_GPS"
+        const val TAG_LOCATION = "LOCATION"
     }
 }

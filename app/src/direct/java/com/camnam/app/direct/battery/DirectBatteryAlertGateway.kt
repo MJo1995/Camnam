@@ -9,6 +9,8 @@ import com.camnam.app.compat.CompatLayer
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.coordinator.SafetyEvent
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.data.RuntimeStateRepo
 import com.camnam.app.di.ApplicationScope
 import com.camnam.app.di.IoDispatcher
@@ -163,6 +165,7 @@ class DirectBatteryAlertGateway internal constructor(
     private val gatewayScope: CoroutineScope,
     private val ioDispatcher: CoroutineDispatcher,
     private val elapsedClockMs: () -> Long,
+    private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
 ) : BatteryAlertGateway {
 
     @Inject
@@ -171,6 +174,7 @@ class DirectBatteryAlertGateway internal constructor(
         configPreferencesRepo: ConfigPreferencesRepo,
         runtimeStateRepo: RuntimeStateRepo,
         safetyCoordinatorProvider: Provider<SafetyCoordinator>,
+        fieldDiagnosticStore: FieldDiagnosticStore,
         @ApplicationScope applicationScope: CoroutineScope,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
     ) : this(
@@ -184,13 +188,7 @@ class DirectBatteryAlertGateway internal constructor(
             if (snap.revision > 0L) {
                 snap.telemetry.lowBatteryAlertSentLatch
             } else {
-                try {
-                    runtimeStateRepo.current().lowBatteryAlertSentLatch
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Throwable) {
-                    false
-                }
+                runtimeStateRepo.current().lowBatteryAlertSentLatch
             }
         },
         onThresholdReached = { batteryPct, elapsedMs ->
@@ -217,6 +215,13 @@ class DirectBatteryAlertGateway internal constructor(
         gatewayScope = applicationScope,
         ioDispatcher = ioDispatcher,
         elapsedClockMs = SystemClock::elapsedRealtime,
+        onDiagnosticError = { tag, throwable ->
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.ENGINE_ERROR,
+                tag = tag,
+                throwable = throwable,
+            )
+        },
     )
 
     private val receiverLock = Any()
@@ -275,8 +280,10 @@ class DirectBatteryAlertGateway internal constructor(
             if (stage2Attached) {
                 stage2Attached = false
                 runCatching { receiverPort.unregisterStage2BatteryChanged(ctx) }
+                    .onFailure { t -> onDiagnosticError(TAG_BATTERY_ALERT, t) }
             }
             runCatching { receiverPort.unregisterStage1(ctx) }
+                .onFailure { t -> onDiagnosticError(TAG_BATTERY_ALERT, t) }
             val jobs = pendingJobs.toList()
             pendingJobs.clear()
             jobs
@@ -294,7 +301,8 @@ class DirectBatteryAlertGateway internal constructor(
                 readBatteryConfig()
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                onDiagnosticError(TAG_BATTERY_ALERT, t)
                 return@launchTrackedJob
             }
             if (!enabled) return@launchTrackedJob
@@ -303,7 +311,8 @@ class DirectBatteryAlertGateway internal constructor(
                 isLowBatteryLatchSet()
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                onDiagnosticError(TAG_BATTERY_ALERT, t)
                 return@launchTrackedJob
             }
             if (latched) return@launchTrackedJob
@@ -383,7 +392,8 @@ class DirectBatteryAlertGateway internal constructor(
                 readBatteryConfig()
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                onDiagnosticError(TAG_BATTERY_ALERT, t)
                 resetStage2PctIfMatches(expectedGen, expectedCycle, batteryPct)
                 return@launchTrackedJob
             }
@@ -396,7 +406,8 @@ class DirectBatteryAlertGateway internal constructor(
                 isLowBatteryLatchSet()
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                onDiagnosticError(TAG_BATTERY_ALERT, t)
                 resetStage2PctIfMatches(expectedGen, expectedCycle, batteryPct)
                 return@launchTrackedJob
             }
@@ -441,6 +452,7 @@ class DirectBatteryAlertGateway internal constructor(
             } catch (t: Throwable) {
                 stage2Attached = false
                 lastStage2Pct = null
+                onDiagnosticError(TAG_BATTERY_ALERT, t)
                 throw t
             }
         }
@@ -462,6 +474,7 @@ class DirectBatteryAlertGateway internal constructor(
         if (!stage2Attached) return
         stage2Attached = false
         runCatching { receiverPort.unregisterStage2BatteryChanged(registeredContext) }
+            .onFailure { t -> onDiagnosticError(TAG_BATTERY_ALERT, t) }
     }
 
     private fun launchTrackedJob(block: suspend () -> Unit) {
@@ -497,6 +510,7 @@ class DirectBatteryAlertGateway internal constructor(
     companion object {
         const val MIN_THRESHOLD_PCT = 5
         const val MAX_THRESHOLD_PCT = 15
+        const val TAG_BATTERY_ALERT = "BATTERY_ALERT"
         private const val STARTUP_RECONCILE_WAIT_MS = 2_000L
     }
 }

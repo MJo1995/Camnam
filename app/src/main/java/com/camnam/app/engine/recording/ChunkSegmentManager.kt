@@ -4,11 +4,14 @@ import android.media.MediaMetadataRetriever
 import com.camnam.app.coordinator.CameraLens
 import com.camnam.app.crypto.VaultCryptoEngine
 import com.camnam.app.crypto.VideoThumbnailGenerator
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.data.VaultEntry
 import com.camnam.app.data.VaultMediaType
 import com.camnam.app.data.VaultRepository
 import com.camnam.app.di.IoDispatcher
 import java.io.File
+import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -41,12 +44,14 @@ class ChunkSegmentManager internal constructor(
     private val idGenerator: () -> String,
     private val clockEpochMs: () -> Long,
     private val ioDispatcher: CoroutineDispatcher,
+    private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
 ) {
     @Inject
     constructor(
         vaultRepository: VaultRepository,
         vaultCryptoEngine: VaultCryptoEngine,
         videoThumbnailGenerator: VideoThumbnailGenerator,
+        fieldDiagnosticStore: FieldDiagnosticStore,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
     ) : this(
         vaultRepository = vaultRepository,
@@ -58,6 +63,13 @@ class ChunkSegmentManager internal constructor(
         idGenerator = { UUID.randomUUID().toString() },
         clockEpochMs = System::currentTimeMillis,
         ioDispatcher = ioDispatcher,
+        onDiagnosticError = { tag, throwable ->
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.ENGINE_ERROR,
+                tag = tag,
+                throwable = throwable,
+            )
+        },
     )
 
     private val lock = Any()
@@ -75,9 +87,7 @@ class ChunkSegmentManager internal constructor(
     fun prepareInitialChunk(sessionId: String): File {
         vaultRepository.ensureVaultStructure()
         val file = vaultRepository.stagingFileFor(sessionId, sequence = 0)
-        if (file.exists()) {
-            file.delete()
-        }
+        deleteStagingChecked(file, "prepare_initial_chunk")
         synchronized(lock) {
             activeSessionId = sessionId
             activeSequence = 0
@@ -99,9 +109,7 @@ class ChunkSegmentManager internal constructor(
             pendingNextFile?.let { return it }
             val nextSeq = activeSequence + 1
             val nextFile = vaultRepository.stagingFileFor(sessionId, sequence = nextSeq)
-            if (nextFile.exists()) {
-                nextFile.delete()
-            }
+            deleteStagingChecked(nextFile, "prepare_next_chunk")
             pendingNextSequence = nextSeq
             pendingNextFile = nextFile
             return nextFile
@@ -165,8 +173,8 @@ class ChunkSegmentManager internal constructor(
             pendingNextSequence = null
             pendingNextFile = null
         }
-        if (unusedNext != null && unusedNext.exists()) {
-            unusedNext.delete()
+        if (unusedNext != null) {
+            deleteStagingChecked(unusedNext, "unused_next_chunk")
         }
         return completed
     }
@@ -198,9 +206,7 @@ class ChunkSegmentManager internal constructor(
     ): String? = withContext(NonCancellable + ioDispatcher) {
         val stagingFile = chunk.file
         if (discardStaging || isDiscardRequested() || !stagingFile.exists() || stagingFile.length() <= 0L) {
-            if (stagingFile.exists()) {
-                stagingFile.delete()
-            }
+            deleteStagingChecked(stagingFile, "discard_or_empty_staging")
             return@withContext null
         }
 
@@ -210,7 +216,7 @@ class ChunkSegmentManager internal constructor(
 
         try {
             if (isDiscardRequested() || vaultRepository.currentWipeGeneration() != wipeGen) {
-                stagingFile.delete()
+                deleteStagingChecked(stagingFile, "abort_before_encrypt")
                 return@withContext null
             }
 
@@ -239,35 +245,52 @@ class ChunkSegmentManager internal constructor(
                         destThumbFile = thumbFile
                         runCatching {
                             generateThumbnail(stagingFile, thumbFile)
+                        }.onFailure { t ->
+                            onDiagnosticError(TAG_CHUNK_SEGMENT, t)
                         }
                     },
                 )
             }
 
             if (encryptedFile == null) {
-                destThumbFile?.delete()
-                stagingFile.delete()
+                destThumbFile?.let { deleteStagingChecked(it, "aborted_thumb_cleanup") }
+                deleteStagingChecked(stagingFile, "aborted_staging_cleanup")
                 return@withContext null
             }
 
-            stagingFile.delete()
+            deleteStagingChecked(stagingFile, "post_encrypt_staging_cleanup")
             entryId
         } catch (fnf: java.io.FileNotFoundException) {
-            destThumbFile?.delete()
-            stagingFile.delete()
+            destThumbFile?.let { deleteStagingChecked(it, "fnf_thumb_cleanup") }
+            deleteStagingChecked(stagingFile, "fnf_staging_cleanup")
             if (isDiscardRequested() || vaultRepository.currentWipeGeneration() != wipeGen) {
                 null
             } else {
+                onDiagnosticError(TAG_CHUNK_SEGMENT, fnf)
                 throw fnf
             }
         } catch (t: Throwable) {
-            destThumbFile?.delete()
-            stagingFile.delete()
+            destThumbFile?.let { deleteStagingChecked(it, "error_thumb_cleanup") }
+            deleteStagingChecked(stagingFile, "error_staging_cleanup")
+            onDiagnosticError(TAG_CHUNK_SEGMENT, t)
             throw t
         }
     }
 
+    private fun deleteStagingChecked(file: File, reason: String) {
+        if (!file.exists()) return
+        val deleted = runCatching { file.delete() }.getOrElse { t ->
+            onDiagnosticError(TAG_CHUNK_SEGMENT, IOException("delete_failed:$reason:${t::class.java.simpleName}", t))
+            return
+        }
+        if (!deleted && file.exists()) {
+            onDiagnosticError(TAG_CHUNK_SEGMENT, IOException("delete_returned_false:$reason"))
+        }
+    }
+
     companion object {
+        const val TAG_CHUNK_SEGMENT = "CHUNK_SEGMENT"
+
         private fun extractVideoDurationMs(stagingFile: File): Long? {
             if (!stagingFile.exists() || stagingFile.length() <= 0L) return null
             val retriever = MediaMetadataRetriever()

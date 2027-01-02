@@ -199,6 +199,43 @@ class DirectSimMonitorGatewayTest {
         assertEquals("Slot 1 MCC:602 MNC:03", alerts.single().second)
     }
 
+    @Test
+    fun transientRoamingIncompleteMetadataForTrustedSlotDoesNotFalseAlertAndErrorsLogDiagnostics() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val port = FakeSimPort()
+        var storedJson = "[]"
+        val alerts = mutableListOf<Pair<Int, String>>()
+        val diagnostics = mutableListOf<Pair<String, Throwable>>()
+
+        val gateway = DirectSimMonitorGateway(
+            simPort = port,
+            isSimAlertEnabled = { true },
+            loadKnownSimJson = { storedJson },
+            saveKnownSimJson = { storedJson = it },
+            onSimChangeDetected = { subId, summary, _ -> alerts += subId to summary },
+            monitorScope = backgroundScope,
+            ioDispatcher = dispatcher,
+            elapsedClockMs = { 9_000L },
+            onDiagnosticError = { tag, t -> diagnostics += tag to t },
+        )
+
+        // Seed trusted simA (subId=1, slot=0, carrierId=100, mcc=602, mnc=01)
+        port.activeSims = listOf(simA)
+        assertTrue(gateway.verifyActiveSims())
+        assertTrue(alerts.isEmpty())
+
+        // Transient roaming/carrier-config reload with UNKNOWN_CARRIER_ID (-1) or blank MCC/MNC on same slot+subId -> NO false alert
+        port.activeSims = listOf(simA.copy(carrierId = -1, mccString = "", mncString = ""))
+        assertTrue(gateway.verifyActiveSims())
+        assertTrue("Transient incomplete metadata on trusted slot MUST NOT false-alert", alerts.isEmpty())
+
+        // Corrupt persisted JSON MUST log SIM_MONITOR diagnostic without overwriting
+        storedJson = "{corrupt"
+        port.activeSims = listOf(simB)
+        assertTrue(gateway.verifyActiveSims())
+        assertTrue(diagnostics.any { it.first == DirectSimMonitorGateway.TAG_SIM_MONITOR })
+    }
+
     private class FakeSimPort : SimSubscriptionPort {
         var activeSims: List<SimFingerprint> = emptyList()
         var registerCalls = 0

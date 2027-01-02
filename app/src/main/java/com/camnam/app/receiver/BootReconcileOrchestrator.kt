@@ -9,6 +9,8 @@ import com.camnam.app.coordinator.PersistedRuntimeState
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.coordinator.SafetyEvent
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.data.RuntimeStateRepo
 import com.camnam.app.data.toPersistedRuntimeState
 import com.camnam.app.gateway.FlavorCapabilities
@@ -19,6 +21,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Abstraction for starting the `specialUse` [WatchdogService] safely across API 29–36.
@@ -90,6 +93,7 @@ class BootReconcileOrchestrator internal constructor(
     private val safetyCoordinator: SafetyCoordinator,
     private val elapsedClockMs: () -> Long,
     private val loadSafeSimulationEnabled: suspend () -> Boolean = { false },
+    private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
 ) {
     @Inject
     constructor(
@@ -99,6 +103,7 @@ class BootReconcileOrchestrator internal constructor(
         chargingStateProvider: ChargingStateProvider,
         watchdogLauncher: WatchdogLauncher,
         safetyCoordinator: SafetyCoordinator,
+        fieldDiagnosticStore: FieldDiagnosticStore,
     ) : this(
         capabilities = capabilities,
         loadPersistedState = { runtimeStateRepo.current().toPersistedRuntimeState() },
@@ -106,15 +111,13 @@ class BootReconcileOrchestrator internal constructor(
         watchdogLauncher = watchdogLauncher,
         safetyCoordinator = safetyCoordinator,
         elapsedClockMs = SystemClock::elapsedRealtime,
-        loadSafeSimulationEnabled = {
-            try {
-                configPreferencesRepo.current().safeSimulationModeEnabled
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-                // Fail-closed: preserve Safe Simulation Mode on transient DataStore/Keystore errors.
-                true
-            }
+        loadSafeSimulationEnabled = { configPreferencesRepo.current().safeSimulationModeEnabled },
+        onDiagnosticError = { tag, throwable ->
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.ENGINE_ERROR,
+                tag = tag,
+                throwable = throwable,
+            )
         },
     )
 
@@ -144,7 +147,14 @@ class BootReconcileOrchestrator internal constructor(
 
         var started = false
         if (shouldStart) {
-            started = runCatching { watchdogLauncher.startWatchdog() }.getOrDefault(false)
+            started = try {
+                watchdogLauncher.startWatchdog()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                onDiagnosticError(TAG_BOOT_RECONCILE, t)
+                false
+            }
             if (!started) {
                 safetyCoordinator.dispatch(
                     SafetyEvent.FgsStartNotAllowed(
@@ -220,7 +230,7 @@ class BootReconcileOrchestrator internal constructor(
         )
 
         if (safetyCoordinator.snapshot.value.revision == 0L) {
-            kotlinx.coroutines.withTimeoutOrNull(settleTimeoutMs) {
+            withTimeoutOrNull(settleTimeoutMs) {
                 safetyCoordinator.snapshot.first { it.revision > 0L }
             }
         }
@@ -237,7 +247,8 @@ class BootReconcileOrchestrator internal constructor(
         loadPersistedState() to false
     } catch (ce: CancellationException) {
         throw ce
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        onDiagnosticError(TAG_BOOT_RECONCILE, t)
         // Proceed with defaults and force safeSimulationEnabled=true so persistent Watchdog starts.
         PersistedRuntimeState() to true
     }
@@ -246,7 +257,8 @@ class BootReconcileOrchestrator internal constructor(
         loadSafeSimulationEnabled()
     } catch (ce: CancellationException) {
         throw ce
-    } catch (_: Throwable) {
+    } catch (t: Throwable) {
+        onDiagnosticError(TAG_BOOT_RECONCILE, t)
         true
     }
 
@@ -277,9 +289,50 @@ class BootReconcileOrchestrator internal constructor(
         const val ACTION_MY_PACKAGE_REPLACED = "android.intent.action.MY_PACKAGE_REPLACED"
         const val WATCHDOG_SERVICE_NAME = "WatchdogService"
         const val RECONCILE_SETTLE_TIMEOUT_MS = 2_000L
+        const val BOOT_RECEIVER_TIMEOUT_MS = 8_000L
+        const val TAG_BOOT_RECEIVER = "BOOT_RECEIVER"
+        const val TAG_BOOT_RECONCILE = "BOOT_RECONCILE"
 
         fun isSupportedBootAction(action: String?): Boolean =
             action == ACTION_BOOT_COMPLETED || action == ACTION_MY_PACKAGE_REPLACED
+
+        /**
+         * Bounded `goAsync()` execution wrapper with idempotent once-guard around [onFinish]
+         * so slow Keystore/DataStore I/O on boot never triggers a 10s BroadcastReceiver ANR.
+         */
+        suspend fun runBoundedBootWork(
+            timeoutMs: Long = BOOT_RECEIVER_TIMEOUT_MS,
+            work: suspend () -> Unit,
+            onFinish: () -> Unit,
+            onTimeout: () -> Unit = {},
+            onError: (Throwable) -> Unit = {},
+        ): Boolean {
+            val finishedOnce = AtomicBoolean(false)
+            fun finishOnce() {
+                if (finishedOnce.compareAndSet(false, true)) {
+                    onFinish()
+                }
+            }
+            return try {
+                val completed = withTimeoutOrNull(timeoutMs.coerceAtLeast(1L)) {
+                    work()
+                    true
+                }
+                if (completed == null) {
+                    onTimeout()
+                    false
+                } else {
+                    true
+                }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                onError(t)
+                false
+            } finally {
+                finishOnce()
+            }
+        }
 
         /**
          * Flavor lifecycle invariant (`BUILD_AND_TEST_PLAN.md §1 Phase 2.2`, `ARCHITECTURE.md §3.1`):
