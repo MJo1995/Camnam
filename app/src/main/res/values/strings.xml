@@ -701,7 +701,7 @@
     <string name="widget_quick_record_toast_busy">Currently busy. Finish the active task first.</string>
     <string name="widget_quick_record_toast_setup_required">Camera permission is required. Open the app to finish setup.</string>
 
-    <!-- T-38B: Quick Settings Tile, Pinned Shortcuts & S12 Quick Shortcuts Card (Neutral) -->
+    <!-- T-38B: Quick Settings Tile (Neutral) -->
     <string name="qs_tile_label">Record</string>
     <string name="qs_tile_label_recording">Recording</string>
     <string name="qs_tile_subtitle_ready">Ready</string>
@@ -714,13 +714,4 @@
     <string name="qs_tile_cd_saving">%1$s, saving recording.</string>
     <string name="qs_tile_cd_emergency">%1$s, unavailable while emergency mode is active.</string>
     <string name="qs_tile_cd_setup_required">%1$s, setup required. Open the app to grant camera permission.</string>
-
-    <string name="shortcut_quick_record_short_label">Record</string>
-    <string name="shortcut_quick_record_long_label">Quick Capture</string>
-
-    <string name="settings_shortcuts_title">Quick Shortcuts</string>
-    <string name="settings_shortcuts_subtitle">Pin one-tap neutral shortcuts to your home screen.</string>
-    <string name="settings_shortcuts_pin_record">Pin Quick Record Shortcut</string>
-    <string name="settings_shortcuts_pin_requested_snackbar">Follow the launcher prompt to add the shortcut.</string>
-    <string name="settings_shortcuts_pin_unsupported_snackbar">Your launcher does not support pinned shortcuts. Add a widget from your home screen instead.</string>
 </resources>

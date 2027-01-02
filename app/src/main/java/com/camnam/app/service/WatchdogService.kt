@@ -134,6 +134,9 @@ class WatchdogService : Service() {
     @Volatile
     private var lastNeutralIconId: Int = 0
 
+    @Volatile
+    private var lastPower4xAction: String = "STEALTH_RECORD"
+
     private var receiversRegistered: Boolean = false
     private var chargerReceiver: ChargerConnectionReceiver? = null
     private var screenToggleReceiver: BroadcastReceiver? = null
@@ -193,6 +196,14 @@ class WatchdogService : Service() {
                     return START_NOT_STICKY
                 }
             }
+
+            ACTION_REFRESH_NOTIFICATION -> {
+                updateForegroundNotification(
+                    customTitle = lastNeutralTitle,
+                    iconId = lastNeutralIconId,
+                    chargerArmed = safetyCoordinator.snapshot.value.telemetry.chargerAlarmArmed,
+                )
+            }
         }
 
         // Re-ensure foreground promotion synchronously on every start command.
@@ -240,25 +251,26 @@ class WatchdogService : Service() {
         iconId: Int,
         chargerArmed: Boolean,
     ): Notification {
+        val localizedContext = com.camnam.app.compat.LocaleCompat.wrapContextForLocale(this)
         if (legacyChannelDeleted.compareAndSet(false, true)) {
             NotificationCompatExt.deleteChannel(this, LEGACY_CHANNEL_ID)
         }
         NotificationCompatExt.ensureChannel(
             context = this,
             channelId = CHANNEL_ID,
-            name = getString(R.string.notif_channel_watchdog_name),
-            description = getString(R.string.notif_channel_watchdog_desc),
+            name = localizedContext.getString(R.string.notif_channel_watchdog_name),
+            description = localizedContext.getString(R.string.notif_channel_watchdog_desc),
             importance = NotificationManager.IMPORTANCE_MIN,
             silent = true,
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
         )
 
-        val title = NotificationCompatExt.resolveNeutralTitle(this, customTitle)
+        val title = NotificationCompatExt.resolveNeutralTitle(localizedContext, customTitle)
         val smallIconRes = NotificationCompatExt.resolveNeutralIconResId(iconId)
         val text = if (chargerArmed) {
-            getString(R.string.notif_watchdog_text_charger_armed)
+            localizedContext.getString(R.string.notif_watchdog_text_charger_armed)
         } else {
-            getString(R.string.notif_watchdog_text_default)
+            localizedContext.getString(R.string.notif_watchdog_text_default)
         }
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
@@ -372,6 +384,12 @@ class WatchdogService : Service() {
                     }
                     when (val result = powerTriggerEngine.onScreenToggle()) {
                         is PowerTriggerEngine.TriggerResult.Triggered -> {
+                            resolvePower4xHapticPattern(lastPower4xAction)?.let { pattern ->
+                                com.camnam.app.compat.HapticCompat.performPattern(
+                                    context = this@WatchdogService,
+                                    pattern = pattern,
+                                )
+                            }
                             safetyCoordinator.dispatch(
                                 SafetyEvent.PowerButton4xTriggered(elapsedMs = result.triggeredAtMs),
                             )
@@ -485,6 +503,7 @@ class WatchdogService : Service() {
             val initialPrefs = runCatching { configPreferencesRepo.current() }.getOrNull()
             lastNeutralTitle = initialPrefs?.neutralNotificationTitle
             lastNeutralIconId = initialPrefs?.neutralNotificationIconId ?: 0
+            lastPower4xAction = initialPrefs?.power4xAction ?: "STEALTH_RECORD"
 
             val effectiveChargerArmed =
                 safetyCoordinator.snapshot.value.telemetry.chargerAlarmArmed ||
@@ -502,11 +521,14 @@ class WatchdogService : Service() {
             }
 
             // Purely reactive observation (zero polling) so S12 Neutral Presence edits
-            // (title/iconId) and charger-armed state update the foreground notification live.
+            // (title/iconId), 4x Power action, and charger-armed state stay in sync live.
             neutralPrefsObserverJob?.cancel()
             neutralPrefsObserverJob = launch {
                 val neutralPrefsFlow = configPreferencesRepo.data
-                    .map { prefs -> prefs.neutralNotificationTitle to prefs.neutralNotificationIconId }
+                    .map { prefs ->
+                        lastPower4xAction = prefs.power4xAction
+                        prefs.neutralNotificationTitle to prefs.neutralNotificationIconId
+                    }
                     .catch { emit("" to 0) }
                     .distinctUntilChanged()
 
@@ -577,6 +599,8 @@ class WatchdogService : Service() {
         private const val REQUEST_CODE_OPEN_APP = 1001
         const val ACTION_START = "com.camnam.app.service.WatchdogService.ACTION_START"
         const val ACTION_STOP_IF_IDLE = "com.camnam.app.service.WatchdogService.ACTION_STOP_IF_IDLE"
+        const val ACTION_REFRESH_NOTIFICATION =
+            "com.camnam.app.service.WatchdogService.ACTION_REFRESH_NOTIFICATION"
         const val ACTION_START_FALLBACK_ALARM =
             "com.camnam.app.service.WatchdogService.ACTION_START_FALLBACK_ALARM"
         const val ACTION_STOP_FALLBACK_ALARM =
@@ -584,6 +608,18 @@ class WatchdogService : Service() {
 
         @Volatile
         internal var isServiceRunning: Boolean = false
+
+        /**
+         * Pure-Kotlin haptic pattern selector for 4x Power trigger (`ISS-12`).
+         * Returns `null` when 4x Power action is disabled (`"OFF"`).
+         */
+        internal fun resolvePower4xHapticPattern(
+            power4xAction: String,
+        ): com.camnam.app.compat.HapticPattern? = when (power4xAction.trim().uppercase()) {
+            "OFF", "DISABLED" -> null
+            "SOS" -> com.camnam.app.compat.HapticPattern.EMERGENCY_CONFIRM
+            else -> com.camnam.app.compat.HapticPattern.CONFIRM_CLICK
+        }
 
         /**
          * Pure-Kotlin evaluator for Play-flavor on-demand teardown (unit-testable on JVM).
@@ -618,6 +654,21 @@ class WatchdogService : Service() {
                 action = ACTION_START
             }
             return ServiceCompatExt.startForegroundServiceSafe(context, intent)
+        }
+
+        /**
+         * Refreshes the active Watchdog foreground notification (e.g., after live EN/AR locale switch)
+         * ONLY if [WatchdogService] is currently running — never spawns Watchdog in `play` idle.
+         */
+        fun refreshNotificationIfRunning(context: Context) {
+            val action = resolveControlActionWhenRunning(
+                running = isServiceRunning,
+                action = ACTION_REFRESH_NOTIFICATION,
+            ) ?: return
+            val intent = Intent(context, WatchdogService::class.java).apply {
+                this.action = action
+            }
+            runCatching { context.startService(intent) }
         }
 
         /**

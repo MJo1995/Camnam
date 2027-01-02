@@ -440,6 +440,7 @@ class DirectSafetyEffectGatewayTest {
             wallClockMs = { 1_700_000_000_000L },
             elapsedClockMs = { 10_000L },
             delayFn = { ms -> hHolder[0]?.delayHook?.invoke(ms) },
+            isArabicSmsLocale = { hHolder[0]?.isArabicLocale == true },
         )
         val harness = Harness(
             tempDir = tempDir,
@@ -484,6 +485,7 @@ class DirectSafetyEffectGatewayTest {
         var overlayDismissals: Int = 0,
         var delayHook: ((Long) -> Unit)? = null,
         var cameraBlockHook: (suspend () -> ByteArray)? = null,
+        var isArabicLocale: Boolean = false,
     )
 
     private data class SentPair(val recipient: String, val alert: String, val coords: String?, val subId: Int?)
@@ -655,6 +657,151 @@ class DirectSafetyEffectGatewayTest {
             assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
         } finally {
             tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun outboundSmsAutomaticallyFollowsActiveAppLocaleAcrossAllAlerts() = runTest {
+        val h = createHarness(this)
+        try {
+            h.config = ConfigPreferences(
+                emergencyContact1Name = "C1",
+                emergencyContact1Phone = "+201111111111",
+                smsArabicTemplateEnabled = false, // Legacy pref stays false; active app locale MUST win!
+                safeSimulationModeEnabled = false,
+            )
+
+            // 1. Active app locale = Arabic -> every outbound SMS uses Arabic UCS-2 <= 70 chars with zero URLs
+            h.isArabicLocale = true
+            h.coordinator.dispatch(SafetyEvent.UiTriggerSos(bypassCountdown = true, elapsedMs = 5_000L))
+            runCurrent()
+            val sosSessionId = (h.coordinator.snapshot.value.state as SafetyState.SosActive).sessionId
+            h.trackingPort.startSosSucceeds = false
+            h.trackingPort.startAntiTheftSucceeds = false
+
+            h.gateway.execute(
+                SafetyEffect.StartSosActive(
+                    sessionId = sosSessionId,
+                    source = TriggerSource.UI_TAP,
+                    autoCallEnabled = false,
+                    trackingIntervalMinutes = 5,
+                    safeSimulationEnabled = false,
+                ),
+            )
+            h.gateway.execute(
+                SafetyEffect.StopSosActive(
+                    sendReassuranceSms = true,
+                    notifiedContactsCount = 1,
+                    safeSimulationEnabled = false,
+                ),
+            )
+            h.gateway.execute(
+                SafetyEffect.ReplySmsAck(
+                    senderNumber = "+201009",
+                    subscriptionId = 1,
+                    command = "ALARM",
+                    safeSimulationEnabled = false,
+                ),
+            )
+            h.gateway.execute(
+                SafetyEffect.DispatchParallelLocate(
+                    senderNumber = "+201009",
+                    subscriptionId = 1,
+                    safeSimulationEnabled = false,
+                ),
+            )
+            h.gateway.execute(
+                SafetyEffect.DispatchParallelStatus(
+                    senderNumber = "+201009",
+                    subscriptionId = 1,
+                    safeSimulationEnabled = false,
+                ),
+            )
+            h.gateway.execute(
+                SafetyEffect.DispatchParallelIntruderSms(
+                    failedAttemptCount = 3,
+                    safeSimulationEnabled = false,
+                ),
+            )
+            h.gateway.execute(
+                SafetyEffect.DispatchParallelSimChangeAlert(
+                    newSubscriptionId = 2,
+                    fingerprintSummary = "SIM2",
+                    safeSimulationEnabled = false,
+                ),
+            )
+            h.gateway.execute(
+                SafetyEffect.DispatchParallelLowBatteryAlert(
+                    batteryPct = 10,
+                    safeSimulationEnabled = false,
+                ),
+            )
+            h.gateway.execute(
+                SafetyEffect.SendSafeChargingReassuranceSms(safeSimulationEnabled = false),
+            )
+            h.gateway.execute(
+                SafetyEffect.SendRemoteWipeConfirmation(
+                    senderNumber = "+201009",
+                    subscriptionId = 1,
+                    success = true,
+                    filesDeleted = 4,
+                    simulatedOnly = false,
+                ),
+            )
+            h.gateway.execute(
+                SafetyEffect.StartAntiTheftTracking(
+                    senderNumber = "+201009",
+                    subscriptionId = 1,
+                    intervalMinutes = 5,
+                    maxDurationMs = 600_000L,
+                    safeSimulationEnabled = false,
+                ),
+            )
+            runCurrent()
+
+            assertEquals("Expected 6 Arabic alert pairs", 6, h.smsGateway.pairs.size)
+            assertEquals("Expected 5 Arabic single SMS replies", 5, h.smsGateway.singles.size)
+
+            val allArabicAlerts = h.smsGateway.pairs.map { it.alert } + h.smsGateway.singles.map { it.body }
+            for (msg in allArabicAlerts) {
+                assertTrue("Expected Arabic script in: $msg", msg.any { it in '\u0600'..'\u06FF' })
+                assertTrue(
+                    "Arabic SMS exceeded 70 chars (${msg.length}): $msg",
+                    msg.length <= SmsMessageFormatter.MAX_AR_ALERT_CHARS,
+                )
+                assertFalse("Forbidden URL in: $msg", SmsMessageFormatter.hasForbiddenUrl(msg))
+            }
+
+            // 2. Active app locale switches back to English -> single-segment pure GSM-7 <= 150 chars
+            h.isArabicLocale = false
+            h.smsGateway.pairs.clear()
+            h.smsGateway.singles.clear()
+            h.gateway.execute(
+                SafetyEffect.DispatchParallelLocate(
+                    senderNumber = "+201009",
+                    subscriptionId = 1,
+                    safeSimulationEnabled = false,
+                ),
+            )
+            h.gateway.execute(
+                SafetyEffect.DispatchParallelStatus(
+                    senderNumber = "+201009",
+                    subscriptionId = 1,
+                    safeSimulationEnabled = false,
+                ),
+            )
+            runCurrent()
+
+            assertEquals(1, h.smsGateway.pairs.size)
+            assertEquals(1, h.smsGateway.singles.size)
+            val allEnglish = listOf(h.smsGateway.pairs.first().alert, h.smsGateway.singles.first().body)
+            for (msg in allEnglish) {
+                assertTrue("Expected pure GSM-7 English in: $msg", SmsMessageFormatter.isPureGsm7Basic(msg))
+                assertTrue("English SMS exceeded 150 chars: $msg", msg.length <= SmsMessageFormatter.MAX_EN_ALERT_CHARS)
+                assertFalse("Forbidden URL in: $msg", SmsMessageFormatter.hasForbiddenUrl(msg))
+            }
+        } finally {
+            h.tempDir.deleteRecursively()
         }
     }
 

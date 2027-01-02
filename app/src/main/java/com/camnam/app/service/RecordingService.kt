@@ -401,19 +401,20 @@ class RecordingService : Service() {
         customTitle: String?,
         iconId: Int,
     ): Notification {
+        val localizedContext = com.camnam.app.compat.LocaleCompat.wrapContextForLocale(this)
         NotificationCompatExt.ensureChannel(
             context = this,
             channelId = CHANNEL_ID,
-            name = getString(R.string.notif_channel_recording_name),
-            description = getString(R.string.notif_channel_recording_desc),
+            name = localizedContext.getString(R.string.notif_channel_recording_name),
+            description = localizedContext.getString(R.string.notif_channel_recording_desc),
             importance = NotificationManager.IMPORTANCE_LOW,
             silent = true,
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
         )
 
-        val title = NotificationCompatExt.resolveNeutralTitle(this, customTitle)
+        val title = NotificationCompatExt.resolveNeutralTitle(localizedContext, customTitle)
         val smallIconRes = NotificationCompatExt.resolveNeutralIconResId(iconId)
-        val text = getString(R.string.notif_recording_text_default)
+        val text = localizedContext.getString(R.string.notif_recording_text_default)
 
         val launchIntent = Intent(this, MainActivity::class.java).apply {
             addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
@@ -441,7 +442,7 @@ class RecordingService : Service() {
             .setContentIntent(contentIntent)
             .addAction(
                 0,
-                getString(R.string.action_stop),
+                localizedContext.getString(R.string.action_stop),
                 stopActionIntent,
             )
             .setPriority(NotificationCompat.PRIORITY_LOW)

@@ -10,21 +10,18 @@ import com.camnam.app.ui.readiness.ReadinessEnvironmentSnapshot
 import com.camnam.app.ui.readiness.ReadinessPolicy
 import com.camnam.app.ui.settings.SettingsPolicy
 import com.camnam.app.ui.simulation.SafeSimulationPolicy
-import com.camnam.app.widget.ShortcutPolicy
-import com.camnam.app.widget.ShortcutResolution
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
  * Direct-flavor Phase 4 UI smoke test verifying full SOS, Anti-Theft, Readiness,
- * Safe Simulation, Settings, and Shortcut capabilities are wired cleanly in `direct`.
+ * Safe Simulation, and Settings capabilities are wired cleanly in `direct`.
  */
 class DirectFlavorUiSmokeTest {
 
     @Test
-    fun `direct flavor exposes full SOS, Battery Alerts, Readiness, Simulation, and Shortcut set`() {
+    fun `direct flavor exposes full SOS, Battery Alerts, Readiness, Simulation, and Settings set`() {
         val capabilities = DirectCapabilities()
         assertTrue(capabilities.isDirectFlavor)
         assertTrue(capabilities.supportsSms)
@@ -46,18 +43,6 @@ class DirectFlavorUiSmokeTest {
 
         // Settings exposes 4x Power trigger card
         assertTrue(SettingsPolicy.isPower4xCardVisible(capabilities.supportsPowerTrigger))
-
-        // SOS shortcut opens S06 Dashboard safely (never instant pocket SOS)
-        assertEquals(
-            ShortcutResolution.OPEN_SOS_DASHBOARD,
-            ShortcutPolicy.resolveTarget(
-                target = ShortcutPolicy.TARGET_SOS,
-                isDirectFlavor = capabilities.isDirectFlavor,
-                onboardingCompleted = true,
-                hasVaultPin = true,
-                hasCameraPermission = true,
-            ),
-        )
 
         // Readiness Shield includes full direct-only checks
         val readiness = ReadinessPolicy.evaluate(

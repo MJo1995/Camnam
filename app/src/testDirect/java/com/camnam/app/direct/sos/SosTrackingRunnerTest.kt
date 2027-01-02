@@ -531,6 +531,80 @@ class SosTrackingRunnerTest {
         assertTrue(TrackingKind.ANTI_THEFT in scheduler.cancelCalls)
     }
 
+    @Test
+    fun outboundTrackingSmsFollowsActiveAppLocaleDynamicallyIgnoringLegacyPref() = runTest {
+        val wall = AtomicLong(1_000_000L)
+        val elapsed = AtomicLong(50_000L)
+        val wakeLock = FakeNonRefCountedWakeLock()
+        val sms = RecordingSmsGateway()
+        var arabicActive = true
+
+        val runner = SosTrackingRunner(
+            scope = backgroundScope,
+            acquireLocation = { sampleCoords },
+            smsDispatchGateway = sms,
+            smsMessageFormatter = SmsMessageFormatter(),
+            wakeLockPort = wakeLock,
+            wallClockMs = wall::get,
+            elapsedClockMs = elapsed::get,
+            batteryPctProvider = { 72 },
+            configProvider = {
+                ConfigPreferences(
+                    emergencyContact1Phone = "+201001111111",
+                    smsArabicTemplateEnabled = false, // Legacy pref intentionally false!
+                )
+            },
+            onSessionExpired = {},
+            onAllSessionsStopped = {},
+            delayFn = { waitMs ->
+                delay(waitMs)
+                wall.addAndGet(waitMs)
+                elapsed.addAndGet(waitMs)
+            },
+            isArabicLocale = { arabicActive },
+        )
+
+        // 1. Arabic active app locale -> single-segment Arabic UCS-2 (<= 70 chars, zero URLs)
+        runner.startOrKeepCap(
+            TrackingRunRequest(
+                kind = TrackingKind.SOS,
+                intervalMinutes = 5,
+                endsAtEpochMs = wall.get() + 600_000L,
+                sendImmediately = true,
+            ),
+        )
+        runCurrent()
+        assertEquals(1, sms.calls.size)
+        val arSos = sms.calls[0].alert
+        assertTrue("Expected Arabic SOS alert, got: $arSos", arSos.contains("طوارئ"))
+        assertTrue("Arabic SMS must be <= 70 chars", arSos.length <= SmsMessageFormatter.MAX_AR_ALERT_CHARS)
+        assertFalse(SmsMessageFormatter.hasForbiddenUrl(arSos))
+        assertNotNull(sms.calls[0].coords)
+        assertFalse(SmsMessageFormatter.hasForbiddenUrl(sms.calls[0].coords!!))
+
+        // 2. Flip active app locale to English mid-session -> next ANTI_THEFT update uses pure GSM-7 EN
+        arabicActive = false
+        runner.startOrKeepCap(
+            TrackingRunRequest(
+                kind = TrackingKind.ANTI_THEFT,
+                intervalMinutes = 5,
+                endsAtEpochMs = wall.get() + 600_000L,
+                antiTheftSender = "+201009998888",
+                antiTheftSubId = 2,
+                sendImmediately = true,
+            ),
+        )
+        runCurrent()
+        assertEquals(2, sms.calls.size)
+        val enTrack = sms.calls[1].alert
+        assertTrue("Expected English TRACK alert, got: $enTrack", enTrack.startsWith("TRACK:"))
+        assertTrue(SmsMessageFormatter.isPureGsm7Basic(enTrack))
+        assertTrue(enTrack.length <= SmsMessageFormatter.MAX_EN_ALERT_CHARS)
+        assertFalse(SmsMessageFormatter.hasForbiddenUrl(enTrack))
+
+        runner.stopAll()
+    }
+
     private class FakeNonRefCountedWakeLock : TrackingWakeLockPort {
         val isHeld = AtomicBoolean(false)
         var lastAcquiredTimeoutMs: Long = 0L

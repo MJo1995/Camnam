@@ -204,6 +204,7 @@ class SosTrackingRunner(
     private val onSosDeliveryOutcome: (deliveredCount: Int, failedCount: Int) -> Unit = { _, _ -> },
     private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
     private val alarmScheduler: TrackingAlarmScheduler? = null,
+    private val isArabicLocale: () -> Boolean = { false },
 ) {
     private val stateLock = Any()
     private val wakeLockStateLock = Any()
@@ -578,7 +579,7 @@ class SosTrackingRunner(
             }
             if (!isRunStillActive(session)) return
             val batteryPct = runCatching { batteryPctProvider() }.getOrDefault(0).coerceIn(0, 100)
-            val arabic = config.smsArabicTemplateEnabled
+            val arabic = isArabicLocale()
 
             when (session.kind) {
                 TrackingKind.SOS -> {
@@ -867,6 +868,10 @@ class SosTrackingService : Service() {
                 )
             },
             alarmScheduler = alarmScheduler,
+            isArabicLocale = {
+                com.camnam.app.compat.LocaleCompat.getCurrentLanguageTag(applicationContext) ==
+                    com.camnam.app.compat.LocaleCompat.LANG_AR
+            },
         )
     }
 
@@ -1086,14 +1091,15 @@ class SosTrackingService : Service() {
     }
 
     private fun buildNotification(notifiedContactsCount: Int): Notification {
+        val localizedContext = com.camnam.app.compat.LocaleCompat.wrapContextForLocale(this)
         if (legacyChannelDeleted.compareAndSet(false, true)) {
             NotificationCompatExt.deleteChannel(this, LEGACY_CHANNEL_ID)
         }
         NotificationCompatExt.ensureChannel(
             context = this,
             channelId = CHANNEL_ID,
-            name = getString(R.string.notif_channel_tracking_name),
-            description = getString(R.string.notif_channel_tracking_desc),
+            name = localizedContext.getString(R.string.notif_channel_tracking_name),
+            description = localizedContext.getString(R.string.notif_channel_tracking_desc),
             importance = NotificationManager.IMPORTANCE_HIGH,
             silent = true,
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
@@ -1116,17 +1122,17 @@ class SosTrackingService : Service() {
             intent = safeStopIntent,
         )
         val subtitle = if (notifiedContactsCount > 0) {
-            resources.getQuantityString(
+            localizedContext.resources.getQuantityString(
                 R.plurals.notif_sos_tracking_subtitle,
                 notifiedContactsCount,
                 notifiedContactsCount,
             )
         } else {
-            getString(R.string.notif_sos_tracking_subtitle_active)
+            localizedContext.getString(R.string.notif_sos_tracking_subtitle_active)
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_neutral_shield)
-            .setContentTitle(getString(R.string.notif_sos_tracking_title))
+            .setContentTitle(localizedContext.getString(R.string.notif_sos_tracking_title))
             .setContentText(subtitle)
             .setContentIntent(contentIntent)
             .setOngoing(true)
@@ -1136,7 +1142,7 @@ class SosTrackingService : Service() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .addAction(
                 0,
-                getString(R.string.action_im_safe),
+                localizedContext.getString(R.string.action_im_safe),
                 safeStopPendingIntent,
             )
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)

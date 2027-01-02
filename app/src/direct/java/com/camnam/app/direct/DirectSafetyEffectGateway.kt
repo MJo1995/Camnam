@@ -263,10 +263,12 @@ class DirectSafetyEffectGateway internal constructor(
     private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
     private val startLocationWarmUp: (CoroutineScope, Long) -> Unit = { _, _ -> },
     private val stopLocationWarmUp: () -> Unit = {},
+    private val isArabicSmsLocale: () -> Boolean = { false },
 ) : FlavorSafetyEffectGateway {
 
     @Inject
     constructor(
+        @ApplicationContext appContext: Context,
         @ApplicationScope applicationScope: CoroutineScope,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
         safetyCoordinatorProvider: Provider<SafetyCoordinator>,
@@ -314,6 +316,10 @@ class DirectSafetyEffectGateway internal constructor(
             locationEngine.startWarmUp(scope, maxDurationMs)
         },
         stopLocationWarmUp = { locationEngine.stopWarmUp() },
+        isArabicSmsLocale = {
+            com.camnam.app.compat.LocaleCompat.getCurrentLanguageTag(appContext) ==
+                com.camnam.app.compat.LocaleCompat.LANG_AR
+        },
     )
 
     private val countdownLock = Any()
@@ -494,7 +500,7 @@ class DirectSafetyEffectGateway internal constructor(
                 val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
                 if (contacts.isEmpty()) return@withTelemetryWakeLock
                 if (!isSosSessionStillActive(effect.sessionId)) return@withTelemetryWakeLock
-                val arabic = config.smsArabicTemplateEnabled
+                val arabic = isArabicSmsLocale()
                 val immediateAlertBody = smsMessageFormatter.formatImmediateAlertOnly(
                     kind = AlertKind.SOS,
                     batteryPct = readBatterySafe(),
@@ -571,7 +577,7 @@ class DirectSafetyEffectGateway internal constructor(
                 val config = readConfigFailSafe()
                 val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
                 if (contacts.isEmpty()) return@withTelemetryWakeLock
-                val body = smsMessageFormatter.formatSafeStopReassurance(config.smsArabicTemplateEnabled)
+                val body = smsMessageFormatter.formatSafeStopReassurance(isArabicSmsLocale())
                 for (contact in contacts) {
                     sendSingleRespectingSim(
                         effectSimulated = effect.safeSimulationEnabled,
@@ -747,12 +753,11 @@ class DirectSafetyEffectGateway internal constructor(
         effectScope.launch(ioDispatcher) {
             val budgetMs = WakeLockBudgetPolicy.computeSingleSmsBurstBudgetMs(contactCount = 1)
             telemetryPort.withTelemetryWakeLock(budgetMs) {
-                val config = readConfigFailSafe()
                 val body = smsMessageFormatter.formatWipeConfirmation(
                     success = effect.success,
                     filesDeleted = effect.filesDeleted,
                     simulatedOnly = effect.simulatedOnly,
-                    arabic = config.smsArabicTemplateEnabled,
+                    arabic = isArabicSmsLocale(),
                 )
                 sendSingleRespectingSim(
                     effectSimulated = effect.simulatedOnly,
@@ -768,10 +773,9 @@ class DirectSafetyEffectGateway internal constructor(
         effectScope.launch(ioDispatcher) {
             val budgetMs = WakeLockBudgetPolicy.computeSingleSmsBurstBudgetMs(contactCount = 1)
             telemetryPort.withTelemetryWakeLock(budgetMs) {
-                val config = readConfigFailSafe()
                 val body = smsMessageFormatter.formatCommandAck(
                     command = effect.command,
-                    arabic = config.smsArabicTemplateEnabled,
+                    arabic = isArabicSmsLocale(),
                 )
                 sendSingleRespectingSim(
                     effectSimulated = effect.safeSimulationEnabled,
@@ -787,14 +791,13 @@ class DirectSafetyEffectGateway internal constructor(
         effectScope.launch(ioDispatcher) {
             val budgetMs = WakeLockBudgetPolicy.computeAlertPairBurstBudgetMs(contactCount = 1)
             telemetryPort.withTelemetryWakeLock(budgetMs) {
-                val config = readConfigFailSafe()
                 ensureRemoteGpsSafely()
                 val location = acquireLocationSafely()
                 val pair = smsMessageFormatter.formatLocationAlert(
                     kind = AlertKind.LOCATE,
                     location = location,
                     batteryPct = readBatterySafe(),
-                    arabic = config.smsArabicTemplateEnabled,
+                    arabic = isArabicSmsLocale(),
                 )
                 sendAlertPairRespectingSim(
                     effectSimulated = effect.safeSimulationEnabled,
@@ -811,8 +814,7 @@ class DirectSafetyEffectGateway internal constructor(
         effectScope.launch(ioDispatcher) {
             val budgetMs = WakeLockBudgetPolicy.computeSingleSmsBurstBudgetMs(contactCount = 1)
             telemetryPort.withTelemetryWakeLock(budgetMs) {
-                val config = readConfigFailSafe()
-                val arabic = config.smsArabicTemplateEnabled
+                val arabic = isArabicSmsLocale()
                 val activeMode = formatActiveMode(safetyCoordinatorProvider().snapshot.value.state, arabic)
                 val body = smsMessageFormatter.formatStatusReply(
                     batteryPct = readBatterySafe(),
@@ -843,7 +845,7 @@ class DirectSafetyEffectGateway internal constructor(
                     kind = AlertKind.INTRUDER,
                     location = location,
                     batteryPct = readBatterySafe(),
-                    arabic = config.smsArabicTemplateEnabled,
+                    arabic = isArabicSmsLocale(),
                     failedAttempts = effect.failedAttemptCount,
                 )
                 for (contact in contacts) {
@@ -871,7 +873,7 @@ class DirectSafetyEffectGateway internal constructor(
                     kind = AlertKind.SIM_CHANGE,
                     location = location,
                     batteryPct = readBatterySafe(),
-                    arabic = config.smsArabicTemplateEnabled,
+                    arabic = isArabicSmsLocale(),
                     detail = effect.fingerprintSummary,
                 )
                 val preferredSubId = effect.newSubscriptionId.takeIf(SmsEngine::isConcreteSubscriptionId)
@@ -900,7 +902,7 @@ class DirectSafetyEffectGateway internal constructor(
                     kind = AlertKind.LOW_BATTERY,
                     location = location,
                     batteryPct = effect.batteryPct,
-                    arabic = config.smsArabicTemplateEnabled,
+                    arabic = isArabicSmsLocale(),
                 )
                 for (contact in contacts) {
                     sendAlertPairRespectingSim(
@@ -924,7 +926,7 @@ class DirectSafetyEffectGateway internal constructor(
                 if (contacts.isEmpty()) return@withTelemetryWakeLock
                 val body = smsMessageFormatter.formatSafeChargingReassurance(
                     batteryPct = readBatterySafe(),
-                    arabic = config.smsArabicTemplateEnabled,
+                    arabic = isArabicSmsLocale(),
                 )
                 for (contact in contacts) {
                     sendSingleRespectingSim(
@@ -973,14 +975,13 @@ class DirectSafetyEffectGateway internal constructor(
             )
             val fallbackBudgetMs = WakeLockBudgetPolicy.computeAlertPairBurstBudgetMs(contactCount = 1)
             telemetryPort.withTelemetryWakeLock(fallbackBudgetMs) {
-                val config = readConfigFailSafe()
                 ensureRemoteGpsSafely()
                 val location = acquireLocationSafely()
                 val pair = smsMessageFormatter.formatLocationAlert(
                     kind = AlertKind.TRACK,
                     location = location,
                     batteryPct = readBatterySafe(),
-                    arabic = config.smsArabicTemplateEnabled,
+                    arabic = isArabicSmsLocale(),
                 )
                 sendAlertPairRespectingSim(
                     effectSimulated = effect.safeSimulationEnabled,

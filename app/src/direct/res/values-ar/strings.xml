@@ -170,9 +170,4 @@
     <string name="widget_sos_3tap_cd_busy">طوارئ \u2066SOS\u2069 نشطة بالفعل.</string>
     <string name="widget_sos_3tap_cd_busy_sim">طوارئ \u2066SOS\u2069 نشطة بالفعل في المحاكاة الآمنة.</string>
     <string name="widget_sos_3tap_toast_busy">وضع الطوارئ نشط بالفعل.</string>
-
-    <!-- T-38B: Direct-Only SOS Pinned Shortcut & S12 Pin Button -->
-    <string name="shortcut_sos_short_label">\u2066SOS\u2069</string>
-    <string name="shortcut_sos_long_label">فتح لوحة طوارئ \u2066SOS\u2069</string>
-    <string name="shortcut_sos_pin_button">تثبيت اختصار طوارئ \u2066SOS\u2069</string>
 </resources>

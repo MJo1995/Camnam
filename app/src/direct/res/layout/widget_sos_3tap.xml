@@ -10,10 +10,10 @@
     android:focusable="true"
     android:gravity="center"
     android:orientation="vertical"
-    android:paddingStart="10dp"
-    android:paddingTop="6dp"
-    android:paddingEnd="10dp"
-    android:paddingBottom="6dp">
+    android:paddingStart="4dp"
+    android:paddingTop="4dp"
+    android:paddingEnd="4dp"
+    android:paddingBottom="4dp">
 
     <LinearLayout
         android:layout_width="wrap_content"
@@ -30,23 +30,23 @@
             android:maxLines="1"
             android:text="@string/widget_sos_3tap_title"
             android:textColor="#F1F5F9"
-            android:textSize="13sp"
+            android:textSize="11sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/widget_sos_3tap_sim_badge"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_marginStart="3dp"
             android:background="@drawable/widget_sos_sim_badge_bg"
             android:maxLines="1"
-            android:paddingStart="5dp"
+            android:paddingStart="3dp"
             android:paddingTop="1dp"
-            android:paddingEnd="5dp"
+            android:paddingEnd="3dp"
             android:paddingBottom="1dp"
             android:text="@string/widget_sos_3tap_sim_badge"
             android:textColor="#FDE68A"
-            android:textSize="11sp"
+            android:textSize="9sp"
             android:textStyle="bold"
             android:visibility="gone" />
     </LinearLayout>
@@ -54,7 +54,7 @@
     <LinearLayout
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:layout_marginTop="6dp"
+        android:layout_marginTop="4dp"
         android:gravity="center"
         android:importantForAccessibility="noHideDescendants"
         android:layoutDirection="ltr"
@@ -62,24 +62,24 @@
 
         <ImageView
             android:id="@+id/widget_sos_dot_1"
-            android:layout_width="10dp"
-            android:layout_height="10dp"
+            android:layout_width="8dp"
+            android:layout_height="8dp"
             android:contentDescription="@null"
             android:src="@drawable/widget_sos_dot_empty" />
 
         <ImageView
             android:id="@+id/widget_sos_dot_2"
-            android:layout_width="10dp"
-            android:layout_height="10dp"
-            android:layout_marginStart="8dp"
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:layout_marginStart="5dp"
             android:contentDescription="@null"
             android:src="@drawable/widget_sos_dot_empty" />
 
         <ImageView
             android:id="@+id/widget_sos_dot_3"
-            android:layout_width="10dp"
-            android:layout_height="10dp"
-            android:layout_marginStart="8dp"
+            android:layout_width="8dp"
+            android:layout_height="8dp"
+            android:layout_marginStart="5dp"
             android:contentDescription="@null"
             android:src="@drawable/widget_sos_dot_empty" />
     </LinearLayout>

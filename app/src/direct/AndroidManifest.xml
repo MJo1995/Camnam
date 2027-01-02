@@ -82,7 +82,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Direct-Only 3-Tap SOS Home Screen Widget -->
+        <!-- Direct-Only 1x1 3-Tap SOS Home Screen Widget -->
         <receiver
             android:name=".direct.widget.Sos3TapWidgetProvider"
             android:exported="true"
@@ -93,6 +93,16 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_sos_3tap_info" />
+        </receiver>
+
+        <!-- Internal Non-Exported Receiver for 3-Tap SOS Widget Actions (Android 16/17 enforceIntentFilter) -->
+        <receiver
+            android:name=".direct.widget.Sos3TapWidgetActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.camnam.app.direct.widget.action.SOS_TAP" />
+                <action android:name="com.camnam.app.direct.widget.action.SOS_RESET" />
+            </intent-filter>
         </receiver>
     </application>
 </manifest>

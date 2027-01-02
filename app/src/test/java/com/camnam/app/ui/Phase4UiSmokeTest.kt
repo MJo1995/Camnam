@@ -11,8 +11,6 @@ import com.camnam.app.coordinator.TriggerSource
 import com.camnam.app.ui.navigation.MainNavTabId
 import com.camnam.app.ui.navigation.MainShellPolicy
 import com.camnam.app.ui.settings.SettingsPolicy
-import com.camnam.app.widget.ShortcutPolicy
-import com.camnam.app.widget.ShortcutResolution
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -22,7 +20,7 @@ import org.junit.Test
  * Phase 4 Exit Gate JVM UI smoke tests (`docs/BUILD_AND_TEST_PLAN.md §1 Phase 4 Exit Gates`):
  * - Arabic RTL / English LTR locale normalization.
  * - Global Safe Simulation amber banner pinned across all 13 `SafetyState`s.
- * - Flavor-gated top-level tabs, Settings cards, and Shortcuts.
+ * - Flavor-gated top-level tabs and Settings cards.
  */
 class Phase4UiSmokeTest {
 
@@ -84,7 +82,7 @@ class Phase4UiSmokeTest {
     }
 
     @Test
-    fun `flavor UI policies omit restricted tabs, settings, and shortcuts in play and include them in direct`() {
+    fun `flavor UI policies omit restricted tabs and settings in play and include them in direct`() {
         val playTabs = MainShellPolicy.resolveTopLevelTabIds(isDirectFlavor = false)
         assertEquals(
             listOf(MainNavTabId.RECORD, MainNavTabId.VAULT, MainNavTabId.TIMER, MainNavTabId.PROTECT),
@@ -92,16 +90,6 @@ class Phase4UiSmokeTest {
         )
         assertFalse(playTabs.contains(MainNavTabId.SOS))
         assertFalse(SettingsPolicy.isPower4xCardVisible(supportsPowerTrigger = false))
-        assertEquals(
-            ShortcutResolution.NONE,
-            ShortcutPolicy.resolveTarget(
-                target = ShortcutPolicy.TARGET_SOS,
-                isDirectFlavor = false,
-                onboardingCompleted = true,
-                hasVaultPin = true,
-                hasCameraPermission = true,
-            ),
-        )
 
         val directTabs = MainShellPolicy.resolveTopLevelTabIds(isDirectFlavor = true)
         assertEquals(
@@ -109,15 +97,5 @@ class Phase4UiSmokeTest {
             directTabs,
         )
         assertTrue(SettingsPolicy.isPower4xCardVisible(supportsPowerTrigger = true))
-        assertEquals(
-            ShortcutResolution.OPEN_SOS_DASHBOARD,
-            ShortcutPolicy.resolveTarget(
-                target = ShortcutPolicy.TARGET_SOS,
-                isDirectFlavor = true,
-                onboardingCompleted = true,
-                hasVaultPin = true,
-                hasCameraPermission = true,
-            ),
-        )
     }
 }

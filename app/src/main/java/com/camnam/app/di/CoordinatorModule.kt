@@ -257,11 +257,12 @@ object CoordinatorModule {
         }
 
         fun postFgsBlockedNotification(targetService: String) {
+            val localizedContext = com.camnam.app.compat.LocaleCompat.wrapContextForLocale(context)
             NotificationCompatExt.ensureChannel(
                 context = context,
                 channelId = FGS_BLOCKED_CHANNEL_ID,
-                name = context.getString(R.string.notif_channel_fgs_blocked_name),
-                description = context.getString(R.string.notif_channel_fgs_blocked_desc),
+                name = localizedContext.getString(R.string.notif_channel_fgs_blocked_name),
+                description = localizedContext.getString(R.string.notif_channel_fgs_blocked_desc),
                 importance = NotificationManager.IMPORTANCE_HIGH,
                 silent = false,
                 lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
@@ -277,8 +278,8 @@ object CoordinatorModule {
             )
             val notification = NotificationCompat.Builder(context, FGS_BLOCKED_CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_neutral_shield)
-                .setContentTitle(context.getString(R.string.notif_fgs_blocked_title))
-                .setContentText(context.getString(R.string.notif_fgs_blocked_text, targetService))
+                .setContentTitle(localizedContext.getString(R.string.notif_fgs_blocked_title))
+                .setContentText(localizedContext.getString(R.string.notif_fgs_blocked_text, targetService))
                 .setContentIntent(contentIntent)
                 .setAutoCancel(true)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)

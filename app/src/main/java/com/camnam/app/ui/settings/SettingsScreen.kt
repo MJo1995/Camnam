@@ -40,11 +40,8 @@ import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material.icons.automirrored.rounded.AddToHomeScreen
 import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -220,18 +217,6 @@ fun SettingsScreen(
                     )
                 }
 
-                SettingsFeedback.ShortcutPinRequested -> {
-                    snackbarHostState.showSnackbar(
-                        context.getString(R.string.settings_shortcuts_pin_requested_snackbar),
-                    )
-                }
-
-                SettingsFeedback.ShortcutPinUnsupported -> {
-                    snackbarHostState.showSnackbar(
-                        context.getString(R.string.settings_shortcuts_pin_unsupported_snackbar),
-                    )
-                }
-
                 SettingsFeedback.DiagnosticsCopied -> {
                     snackbarHostState.showSnackbar(
                         context.getString(R.string.settings_diagnostics_copied_snackbar),
@@ -307,18 +292,6 @@ fun SettingsScreen(
                     onSelectPreset = viewModel::selectNeutralTitlePreset,
                     onCustomTitleChanged = viewModel::onCustomNeutralTitleChanged,
                     onSelectIcon = viewModel::selectNeutralIcon,
-                )
-            }
-
-            item(key = "quick_shortcuts_card") {
-                QuickShortcutsCard(
-                    pinSosLabelResId = if (uiState.isDirectFlavor) {
-                        uiState.pinSosShortcutLabelResId
-                    } else {
-                        null
-                    },
-                    onPinQuickRecord = { viewModel.requestPinQuickRecordShortcut(context) },
-                    onPinSos = { viewModel.requestPinSosShortcut(context) },
                 )
             }
 
@@ -707,57 +680,6 @@ private fun NeutralNotificationPreviewCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun QuickShortcutsCard(
-    pinSosLabelResId: Int?,
-    onPinQuickRecord: () -> Unit,
-    onPinSos: () -> Unit,
-) {
-    CamNamCard {
-        CardSectionHeader(
-            icon = Icons.AutoMirrored.Rounded.AddToHomeScreen,
-            title = stringResource(R.string.settings_shortcuts_title),
-            subtitle = stringResource(R.string.settings_shortcuts_subtitle),
-        )
-        OutlinedButton(
-            onClick = onPinQuickRecord,
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = CamNamSpacing.MinTouchTarget),
-            border = BorderStroke(CamNamSpacing.CardBorderWidth, CamNamColors.OutlineVariant),
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = CamNamColors.SurfaceContainerHigh,
-                contentColor = CamNamColors.OnSurface,
-            ),
-        ) {
-            Text(
-                text = stringResource(R.string.settings_shortcuts_pin_record),
-                style = MaterialTheme.typography.labelLarge,
-                textAlign = TextAlign.Center,
-            )
-        }
-        if (pinSosLabelResId != null) {
-            OutlinedButton(
-                onClick = onPinSos,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = CamNamSpacing.MinTouchTarget),
-                border = BorderStroke(CamNamSpacing.CardBorderWidth, CamNamColors.SosCrimson),
-                colors = ButtonDefaults.outlinedButtonColors(
-                    containerColor = CamNamColors.SurfaceContainerHigh,
-                    contentColor = CamNamColors.OnSurface,
-                ),
-            ) {
-                Text(
-                    text = stringResource(pinSosLabelResId),
-                    style = MaterialTheme.typography.labelLarge,
-                    textAlign = TextAlign.Center,
-                )
             }
         }
     }

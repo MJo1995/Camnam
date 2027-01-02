@@ -10,21 +10,19 @@ import com.camnam.app.ui.readiness.ReadinessEnvironmentSnapshot
 import com.camnam.app.ui.readiness.ReadinessPolicy
 import com.camnam.app.ui.settings.SettingsPolicy
 import com.camnam.app.ui.simulation.SafeSimulationPolicy
-import com.camnam.app.widget.ShortcutPolicy
-import com.camnam.app.widget.ShortcutResolution
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Play-flavor Phase 4 UI smoke test confirming zero restricted tabs, routes, shortcuts,
+ * Play-flavor Phase 4 UI smoke test confirming zero restricted tabs, routes,
  * readiness checks, simulation triggers, or settings controls exist in `play`.
  */
 class PlayFlavorUiSmokeTest {
 
     @Test
-    fun `play flavor exposes zero restricted tabs, routes, shortcuts, readiness checks, or simulation triggers`() {
+    fun `play flavor exposes zero restricted tabs, routes, readiness checks, or simulation triggers`() {
         val capabilities = PlayCapabilities()
         assertFalse(capabilities.isDirectFlavor)
         assertFalse(capabilities.supportsSms)
@@ -48,17 +46,6 @@ class PlayFlavorUiSmokeTest {
 
         // Settings omits 4x Power trigger card
         assertFalse(SettingsPolicy.isPower4xCardVisible(capabilities.supportsPowerTrigger))
-
-        // Shortcuts ignore TARGET_SOS in play
-        assertTrue(
-            ShortcutPolicy.resolveTarget(
-                target = ShortcutPolicy.TARGET_SOS,
-                isDirectFlavor = capabilities.isDirectFlavor,
-                onboardingCompleted = true,
-                hasVaultPin = true,
-                hasCameraPermission = true,
-            ) == ShortcutResolution.NONE,
-        )
 
         // Readiness Shield omits all direct-only permissions & special accesses
         val readiness = ReadinessPolicy.evaluate(

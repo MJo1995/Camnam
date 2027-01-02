@@ -198,11 +198,12 @@ private class AndroidSafetyTimerAlarmPort(
     }
 
     override fun postGraceCheckInNotification() {
+        val localizedContext = com.camnam.app.compat.LocaleCompat.wrapContextForLocale(context)
         NotificationCompatExt.ensureChannel(
             context = context,
             channelId = SafetyTimerEngine.GRACE_CHANNEL_ID,
-            name = context.getString(R.string.notif_channel_timer_grace_name),
-            description = context.getString(R.string.notif_channel_timer_grace_desc),
+            name = localizedContext.getString(R.string.notif_channel_timer_grace_name),
+            description = localizedContext.getString(R.string.notif_channel_timer_grace_desc),
             importance = NotificationManager.IMPORTANCE_HIGH,
             silent = false,
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
@@ -215,12 +216,12 @@ private class AndroidSafetyTimerAlarmPort(
 
         val notification = NotificationCompat.Builder(context, SafetyTimerEngine.GRACE_CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_neutral_shield)
-            .setContentTitle(context.getString(R.string.notif_timer_grace_title))
-            .setContentText(context.getString(R.string.notif_timer_grace_text))
+            .setContentTitle(localizedContext.getString(R.string.notif_timer_grace_title))
+            .setContentText(localizedContext.getString(R.string.notif_timer_grace_text))
             .setContentIntent(buildShowAppPendingIntent())
             .addAction(
                 0,
-                context.getString(R.string.action_im_safe),
+                localizedContext.getString(R.string.action_im_safe),
                 imSafePendingIntent,
             )
             .setAutoCancel(true)

@@ -202,11 +202,12 @@ class AlarmService : Service() {
             isDirectFlavor: Boolean = false,
             fullScreenIntentGateway: FullScreenIntentGateway? = null,
         ): Notification {
+            val localizedContext = com.camnam.app.compat.LocaleCompat.wrapContextForLocale(context)
             NotificationCompatExt.ensureChannel(
                 context = context,
                 channelId = CHANNEL_ID,
-                name = context.getString(R.string.notif_channel_alarm_name),
-                description = context.getString(R.string.notif_channel_alarm_desc),
+                name = localizedContext.getString(R.string.notif_channel_alarm_name),
+                description = localizedContext.getString(R.string.notif_channel_alarm_desc),
                 importance = NotificationManager.IMPORTANCE_HIGH,
                 silent = true, // SirenStrobeEngine owns USAGE_ALARM audio directly
                 lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
@@ -242,14 +243,14 @@ class AlarmService : Service() {
             )
 
             val contentText = if (isChargerMode) {
-                context.getString(R.string.notif_alarm_text_charger_tap_verify)
+                localizedContext.getString(R.string.notif_alarm_text_charger_tap_verify)
             } else {
-                context.getString(R.string.notif_alarm_text_tap_open)
+                localizedContext.getString(R.string.notif_alarm_text_tap_open)
             }
 
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_neutral_shield)
-                .setContentTitle(context.getString(titleRes))
+                .setContentTitle(localizedContext.getString(titleRes))
                 .setContentText(contentText)
                 .setContentIntent(contentIntent)
                 .setOngoing(true)
