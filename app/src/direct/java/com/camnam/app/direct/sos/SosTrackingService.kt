@@ -27,6 +27,7 @@ import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.data.DiagnosticSeverity
 import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.di.IoDispatcher
+import com.camnam.app.direct.WakeLockBudgetPolicy
 import com.camnam.app.direct.sms.AlertKind
 import com.camnam.app.direct.sms.SmsEngine
 import com.camnam.app.direct.sms.SmsMessageFormatter
@@ -34,6 +35,7 @@ import com.camnam.app.direct.sms.SmsRateLimiter
 import com.camnam.app.engine.location.LocationEngine
 import com.camnam.app.engine.location.LocationOutcome
 import com.camnam.app.gateway.SmsDispatchGateway
+import com.camnam.app.gateway.SmsDispatchResult
 import com.camnam.app.ui.MainActivity
 import dagger.hilt.android.AndroidEntryPoint
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -196,6 +198,9 @@ class SosTrackingRunner(
     private val onSessionExpired: (TrackingKind) -> Unit,
     private val onAllSessionsStopped: () -> Unit,
     private val delayFn: (suspend (Long) -> Unit)? = null,
+    private val isKindStillActive: (TrackingKind) -> Boolean = { true },
+    private val onSosDeliveryOutcome: (deliveredCount: Int, failedCount: Int) -> Unit = { _, _ -> },
+    private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
 ) {
     private val stateLock = Any()
     private val wakeLockStateLock = Any()
@@ -437,16 +442,22 @@ class SosTrackingRunner(
     }
 
     private suspend fun executeSingleCycle(session: TrackingRunSnapshot) {
-        acquireWakeLockForCycle()
+        val cycleContacts = if (session.kind == TrackingKind.SOS) MAX_SOS_CONTACTS else 1
+        val cycleWakeBudgetMs = WakeLockBudgetPolicy.computeAlertPairBurstBudgetMs(
+            contactCount = cycleContacts,
+        )
+        acquireWakeLockForCycle(cycleWakeBudgetMs)
         try {
             val config = try {
                 configProvider()
             } catch (ce: CancellationException) {
                 throw ce
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                onDiagnosticError(TAG_SOS_TRACKING, t)
                 ConfigPreferences(safeSimulationModeEnabled = true)
             }
             val location = acquireLocation()
+            if (!isRunStillActive(session)) return
             val batteryPct = runCatching { batteryPctProvider() }.getOrDefault(0).coerceIn(0, 100)
             val pair = smsMessageFormatter.formatLocationAlert(
                 kind = if (session.kind == TrackingKind.SOS) AlertKind.SOS else AlertKind.TRACK,
@@ -458,40 +469,89 @@ class SosTrackingRunner(
             when (session.kind) {
                 TrackingKind.SOS -> {
                     val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
+                    var deliveredCount = 0
+                    var failedCount = 0
                     for (contact in contacts) {
-                        smsDispatchGateway.sendAlertPair(
+                        if (!isRunStillActive(session)) break
+                        val result = smsDispatchGateway.sendAlertPair(
                             recipient = contact.phone,
                             alertBody = pair.alertBody,
                             coordinateBody = pair.locationBody,
                             preferredSubscriptionId = null,
+                            shouldContinueBeforeSecond = { isRunStillActive(session) },
                         )
+                        recordSmsResult(result)
+                        when (result) {
+                            SmsDispatchResult.Sent,
+                            SmsDispatchResult.Simulated,
+                            -> deliveredCount++
+                            SmsDispatchResult.RateLimited,
+                            SmsDispatchResult.UnsupportedInFlavor,
+                            is SmsDispatchResult.Failed,
+                            -> failedCount++
+                        }
+                    }
+                    if (isRunStillActive(session)) {
+                        onSosDeliveryOutcome(deliveredCount, failedCount)
                     }
                 }
 
                 TrackingKind.ANTI_THEFT -> {
                     val recipient = session.antiTheftSender?.takeIf { it.isNotBlank() } ?: return
                     val subId = session.antiTheftSubId?.takeIf(SmsEngine::isConcreteSubscriptionId)
-                    smsDispatchGateway.sendAlertPair(
+                    if (!isRunStillActive(session)) return
+                    val result = smsDispatchGateway.sendAlertPair(
                         recipient = recipient,
                         alertBody = pair.alertBody,
                         coordinateBody = pair.locationBody,
                         preferredSubscriptionId = subId,
+                        shouldContinueBeforeSecond = { isRunStillActive(session) },
                     )
+                    recordSmsResult(result)
                 }
             }
         } catch (ce: CancellationException) {
             throw ce
-        } catch (_: Throwable) {
-            // Isolate transient location/SMS errors so future spaced tracking cycles continue.
+        } catch (t: Throwable) {
+            // Isolate transient location/SMS errors so future spaced tracking cycles continue,
+            // while recording PII-free telemetry for field diagnostics.
+            onDiagnosticError(TAG_SOS_TRACKING, t)
         } finally {
             releaseWakeLockAfterCycle()
         }
     }
 
-    private fun acquireWakeLockForCycle() {
+    private fun isRunStillActive(session: TrackingRunSnapshot): Boolean {
+        if (!isKindStillActive(session.kind)) return false
+        return synchronized(stateLock) {
+            activeDeadlines[session.kind]?.runId == session.runId
+        }
+    }
+
+    private fun recordSmsResult(result: SmsDispatchResult) {
+        when (result) {
+            is SmsDispatchResult.Failed -> onDiagnosticError(
+                TAG_SOS_TRACKING,
+                IllegalStateException("tracking_sms_failed:${result.reason}"),
+            )
+            SmsDispatchResult.RateLimited -> onDiagnosticError(
+                TAG_SOS_TRACKING,
+                IllegalStateException("tracking_sms_rate_limited"),
+            )
+            SmsDispatchResult.UnsupportedInFlavor -> onDiagnosticError(
+                TAG_SOS_TRACKING,
+                IllegalStateException("tracking_sms_unsupported_in_flavor"),
+            )
+            SmsDispatchResult.Sent,
+            SmsDispatchResult.Simulated,
+            -> Unit
+        }
+    }
+
+    private fun acquireWakeLockForCycle(timeoutMs: Long = CYCLE_WAKE_LOCK_TIMEOUT_MS) {
         synchronized(wakeLockStateLock) {
             activeCycleCount++
-            wakeLockPort.acquireCycleWakeLock(CYCLE_WAKE_LOCK_TIMEOUT_MS)
+            wakeLockPort.acquireCycleWakeLock(timeoutMs)
         }
     }
 
@@ -551,7 +611,8 @@ class SosTrackingRunner(
     companion object {
         const val MAX_TRACKING_DURATION_MS = 7_200_000L // Hard 2-hour cap
         const val CYCLE_WAKE_LOCK_TIMEOUT_MS = 45_000L
-        const val MAX_SOS_CONTACTS = 3
+        const val MAX_SOS_CONTACTS = 2
+        const val TAG_SOS_TRACKING = "SOS_TRACKING"
     }
 }
 
@@ -637,6 +698,34 @@ class SosTrackingService : Service() {
                         stopSelfResult(expectedStartId)
                     }
                 }
+            },
+            isKindStillActive = { kind ->
+                val snap = safetyCoordinator.snapshot.value
+                when (kind) {
+                    TrackingKind.SOS -> snap.state is SafetyState.SosActive &&
+                        snap.telemetry.sosTrackingSession != null
+                    TrackingKind.ANTI_THEFT -> snap.telemetry.antiTheftTrackingSession != null
+                }
+            },
+            onSosDeliveryOutcome = { deliveredCount, failedCount ->
+                val activeSessionId = (safetyCoordinator.snapshot.value.state as? SafetyState.SosActive)
+                    ?.sessionId
+                    .orEmpty()
+                safetyCoordinator.dispatch(
+                    SafetyEvent.SosDeliveryOutcomeUpdated(
+                        sessionId = activeSessionId,
+                        deliveredContactsCount = deliveredCount,
+                        failedContactsCount = failedCount,
+                        elapsedMs = SystemClock.elapsedRealtime(),
+                    ),
+                )
+            },
+            onDiagnosticError = { tag, throwable ->
+                fieldDiagnosticStore.recordAsync(
+                    severity = DiagnosticSeverity.ENGINE_ERROR,
+                    tag = tag,
+                    throwable = throwable,
+                )
             },
         )
     }

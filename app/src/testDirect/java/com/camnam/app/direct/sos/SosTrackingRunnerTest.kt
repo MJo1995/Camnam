@@ -351,10 +351,105 @@ class SosTrackingRunnerTest {
         assertTrue(tracker.shouldStopKind(TrackingKind.SOS, coordinatorHasSession = false, coordinatorRevision = 5L, runnerHasKind = true))
     }
 
+    @Test
+    fun capsContactsToTwoUsesDynamicWakeLockReportsRealOutcomesAndRespectsMidGapSafeStop() = runTest {
+        val wall = AtomicLong(1_000L)
+        val elapsed = AtomicLong(1_000L)
+        val wakeLock = FakeNonRefCountedWakeLock()
+        val outcomes = mutableListOf<Pair<Int, Int>>()
+        val diagnostics = mutableListOf<String>()
+        var active = true
+
+        val smsGateway = object : SmsDispatchGateway {
+            val recipients = mutableListOf<String>()
+            var checkedMidGap = false
+
+            override suspend fun sendAlertPair(
+                recipient: String,
+                alertBody: String,
+                coordinateBody: String?,
+                preferredSubscriptionId: Int?,
+            ): SmsDispatchResult = SmsDispatchResult.Sent
+
+            override suspend fun sendAlertPair(
+                recipient: String,
+                alertBody: String,
+                coordinateBody: String?,
+                preferredSubscriptionId: Int?,
+                shouldContinueBeforeSecond: () -> Boolean,
+            ): SmsDispatchResult {
+                recipients += recipient
+                checkedMidGap = checkedMidGap || shouldContinueBeforeSecond()
+                return if (recipient == "+201001111111") {
+                    SmsDispatchResult.Sent
+                } else {
+                    SmsDispatchResult.Failed("carrier_no_service(4)")
+                }
+            }
+
+            override suspend fun sendSingle(
+                recipient: String,
+                body: String,
+                preferredSubscriptionId: Int?,
+            ): SmsDispatchResult = SmsDispatchResult.Sent
+        }
+
+        val runner = SosTrackingRunner(
+            scope = backgroundScope,
+            acquireLocation = { sampleCoords },
+            smsDispatchGateway = smsGateway,
+            smsMessageFormatter = SmsMessageFormatter(),
+            wakeLockPort = wakeLock,
+            wallClockMs = wall::get,
+            elapsedClockMs = elapsed::get,
+            batteryPctProvider = { 50 },
+            configProvider = {
+                ConfigPreferences(
+                    emergencyContact1Phone = "+201001111111",
+                    emergencyContact2Phone = "+201002222222",
+                    emergencyContact3Phone = "+201003333333", // Legacy 3rd slot MUST be ignored (DEC-02)
+                )
+            },
+            onSessionExpired = {},
+            onAllSessionsStopped = {},
+            isKindStillActive = { active },
+            onSosDeliveryOutcome = { delivered, failed -> outcomes += delivered to failed },
+            onDiagnosticError = { tag, err -> diagnostics += "$tag:${err.message}" },
+        )
+
+        runner.startOrKeepCap(
+            TrackingRunRequest(
+                kind = TrackingKind.SOS,
+                intervalMinutes = 5,
+                endsAtEpochMs = wall.get() + 600_000L,
+                sendImmediately = true,
+            ),
+        )
+        runCurrent()
+
+        // DEC-02: strictly 2 contacts notified even when legacy slot 3 is populated.
+        assertEquals(listOf("+201001111111", "+201002222222"), smsGateway.recipients)
+        assertTrue(smsGateway.checkedMidGap)
+        // ISS-03: real delivery outcome reported (1 delivered, 1 failed) + failure logged to diagnostics.
+        assertEquals(listOf(1 to 1), outcomes)
+        assertEquals(1, diagnostics.size)
+        // ISS-10: dynamic WakeLock budget covers 2-contact burst (> 45s static cap) and is released.
+        val expectedBudget = com.camnam.app.direct.WakeLockBudgetPolicy.computeAlertPairBurstBudgetMs(contactCount = 2)
+        assertEquals(expectedBudget, wakeLock.lastAcquiredTimeoutMs)
+        assertTrue(expectedBudget > SosTrackingRunner.CYCLE_WAKE_LOCK_TIMEOUT_MS)
+        assertFalse(wakeLock.isHeld.get())
+
+        active = false
+        runner.stopAll()
+        runCurrent()
+    }
+
     private class FakeNonRefCountedWakeLock : TrackingWakeLockPort {
         val isHeld = AtomicBoolean(false)
+        var lastAcquiredTimeoutMs: Long = 0L
 
         override fun acquireCycleWakeLock(timeoutMs: Long) {
+            lastAcquiredTimeoutMs = timeoutMs
             isHeld.set(true)
         }
 

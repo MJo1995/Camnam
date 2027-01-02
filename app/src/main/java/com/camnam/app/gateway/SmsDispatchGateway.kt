@@ -20,6 +20,19 @@ interface SmsDispatchGateway {
         preferredSubscriptionId: Int? = null,
     ): SmsDispatchResult
 
+    suspend fun sendAlertPair(
+        recipient: String,
+        alertBody: String,
+        coordinateBody: String? = null,
+        preferredSubscriptionId: Int? = null,
+        shouldContinueBeforeSecond: () -> Boolean,
+    ): SmsDispatchResult = sendAlertPair(
+        recipient = recipient,
+        alertBody = alertBody,
+        coordinateBody = coordinateBody,
+        preferredSubscriptionId = preferredSubscriptionId,
+    )
+
     suspend fun sendSingle(
         recipient: String,
         body: String,

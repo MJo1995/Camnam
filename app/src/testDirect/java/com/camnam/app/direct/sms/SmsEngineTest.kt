@@ -43,7 +43,7 @@ class SmsEngineTest {
     }
 
     @Test
-    fun sendAlertPairEnforces1500msSpacingAndFull3Contact6SegmentBurstCap() = runTest {
+    fun sendAlertPairEnforces3500msSpacingAndFull6SegmentBurstCap() = runTest {
         val fake = FakePlatformSmsSender()
         val nowMs = AtomicLong(10_000L)
         val recordedDelays = mutableListOf<Long>()
@@ -67,10 +67,10 @@ class SmsEngineTest {
             assertEquals(SmsDispatchResult.Sent, res)
         }
 
-        // 3 contacts x 2 segments = 6 sent, all strictly routed to SIM 7.
+        // 3 pairs x 2 segments = 6 sent, all strictly routed to SIM 7 with 3_500ms pair spacing.
         assertEquals(6, fake.sent.size)
         assertTrue(fake.sent.all { it.subscriptionId == 7 })
-        assertEquals(listOf(1_500L, 1_500L, 1_500L), recordedDelays)
+        assertEquals(listOf(3_500L, 3_500L, 3_500L), recordedDelays)
 
         // 7th send inside the 60s rolling window must be RateLimited.
         val blocked = engine.sendSingle("+201004444444", "Seventh SMS", preferredSubscriptionId = 7)
@@ -138,6 +138,18 @@ class SmsEngineTest {
         assertTrue(stateEngine.sendSingle("+201001111111", "Hello") is SmsDispatchResult.Failed)
         assertEquals("IllegalStateException must refund token", 0, limiter.usedSegmentsInCurrentWindow())
 
+        // Multipart pre-IPC failure MUST refund all reserved segments (ISS-15).
+        val multipartStateEngine = SmsEngine(
+            platformSmsSender = FakePlatformSmsSender(
+                throwOnSend = IllegalStateException("multipart_ipc_fault"),
+                dividePartsOverride = { _, _ -> listOf("part1", "part2") },
+            ),
+            rateLimiter = limiter,
+            delayFn = {},
+        )
+        assertTrue(multipartStateEngine.sendSingle("+201001111111", "Multipart") is SmsDispatchResult.Failed)
+        assertEquals("Multipart Pre-IPC error must refund all tokens", 0, limiter.usedSegmentsInCurrentWindow())
+
         val cancelEngine = SmsEngine(
             platformSmsSender = FakePlatformSmsSender(throwOnSend = CancellationException("cancelled")),
             rateLimiter = limiter,
@@ -151,6 +163,94 @@ class SmsEngineTest {
         }
         assertTrue("CancellationException must propagate", propagated)
         assertEquals(0, limiter.usedSegmentsInCurrentWindow())
+    }
+
+    @Test
+    fun sentIntentTransientFailureRetriesAndDualSimFailsOverToSecondarySim() = runTest {
+        val nowMs = AtomicLong(1_000L)
+        val recordedDelays = mutableListOf<Long>()
+        val diagnostics = mutableListOf<String>()
+
+        // 1. Single SIM transient sentIntent error -> retries once after retryDelayMs and succeeds.
+        val outcomesSingle = ArrayDeque<SmsTransportOutcome>(
+            listOf(
+                SmsTransportOutcome.TransientFailure(errorCode = 1, reason = "carrier_generic_failure"),
+                SmsTransportOutcome.DeliveredToCarrier,
+            ),
+        )
+        val singleFake = FakePlatformSmsSender(
+            candidateSubIdsOverride = { _, _ -> listOf(10) },
+            transportOutcomeProvider = { _, _ -> outcomesSingle.removeFirst() },
+        )
+        val singleEngine = SmsEngine(
+            platformSmsSender = singleFake,
+            rateLimiter = SmsRateLimiter(clockElapsedMs = nowMs::get),
+            delayFn = {
+                recordedDelays += it
+                nowMs.addAndGet(it)
+            },
+            onDiagnosticError = { tag, err -> diagnostics += "$tag:${err.message}" },
+        )
+        assertEquals(SmsDispatchResult.Sent, singleEngine.sendSingle("+201001111111", "Retry test"))
+        assertEquals(listOf(10, 10), singleFake.sent.map { it.subscriptionId })
+        assertEquals(listOf(SmsEngine.RETRY_DELAY_MS), recordedDelays)
+        assertEquals(1, diagnostics.size)
+
+        // 2. Dual-SIM ("Ask every time" resolved to [10, 20]): SIM 10 fails -> immediate failover to SIM 20;
+        //    SMS #2 sticks to winning SIM 20!
+        val dualFake = FakePlatformSmsSender(
+            candidateSubIdsOverride = { explicit, _ ->
+                if (explicit != null) listOf(explicit) else listOf(10, 20)
+            },
+            transportOutcomeProvider = { _, subId ->
+                if (subId == 10) {
+                    SmsTransportOutcome.TransientFailure(errorCode = 4, reason = "carrier_no_service")
+                } else {
+                    SmsTransportOutcome.DeliveredToCarrier
+                }
+            },
+        )
+        val dualEngine = SmsEngine(
+            platformSmsSender = dualFake,
+            rateLimiter = SmsRateLimiter(clockElapsedMs = nowMs::get),
+            delayFn = { nowMs.addAndGet(it) },
+        )
+        val pairResult = dualEngine.sendAlertPair(
+            recipient = "+201002222222",
+            alertBody = "SOS ALERT: Test",
+            coordinateBody = "30.044420, 31.235712 (Acc 10m)",
+            preferredSubscriptionId = null,
+        )
+        assertEquals(SmsDispatchResult.Sent, pairResult)
+        assertEquals(listOf(10, 20, 20), dualFake.sent.map { it.subscriptionId })
+    }
+
+    @Test
+    fun midGapSafeStopAbortsSecondSmsAndRefundsSecondSegmentQuota() = runTest {
+        val fake = FakePlatformSmsSender()
+        val nowMs = AtomicLong(0L)
+        val limiter = SmsRateLimiter(clockElapsedMs = nowMs::get, maxSegmentsPerWindow = 6)
+        var continueSecond = true
+        val engine = SmsEngine(
+            platformSmsSender = fake,
+            rateLimiter = limiter,
+            delayFn = { waitMs ->
+                nowMs.addAndGet(waitMs)
+                // Simulate user tapping "I'm Safe" during the 3.5s gap between SMS #1 and SMS #2.
+                continueSecond = false
+            },
+        )
+
+        val result = engine.sendAlertPair(
+            recipient = "+201001111111",
+            alertBody = "SOS ALERT: Test",
+            coordinateBody = "30.044420, 31.235712 (Acc 10m)",
+            preferredSubscriptionId = 1,
+            shouldContinueBeforeSecond = { continueSecond },
+        )
+        assertEquals(SmsDispatchResult.Failed(SmsEngine.REASON_CANCELLED_BEFORE_SECOND), result)
+        assertEquals("Only SMS #1 should have been transmitted", 1, fake.sent.size)
+        assertEquals("SMS #2 quota must be refunded on mid-gap cancel", 1, limiter.usedSegmentsInCurrentWindow())
     }
 
     @Test
@@ -203,6 +303,8 @@ class SmsEngineTest {
         private val permissionGranted: Boolean = true,
         private val throwOnSend: RuntimeException? = null,
         private val dividePartsOverride: ((String, Int) -> List<String>?)? = null,
+        private val candidateSubIdsOverride: ((Int?, Int?) -> List<Int>)? = null,
+        private val transportOutcomeProvider: ((List<String>, Int) -> SmsTransportOutcome)? = null,
     ) : PlatformSmsSender {
         val sent = mutableListOf<SentRecord>()
 
@@ -211,9 +313,27 @@ class SmsEngineTest {
         override fun divideMessageParts(body: String, subscriptionId: Int): List<String>? =
             if (dividePartsOverride != null) dividePartsOverride.invoke(body, subscriptionId) else listOf(body)
 
+        override fun resolveCandidateSubscriptionIds(
+            explicitReplySubId: Int?,
+            preferredConfigSubId: Int?,
+        ): List<Int> = candidateSubIdsOverride?.invoke(explicitReplySubId, preferredConfigSubId)
+            ?: super.resolveCandidateSubscriptionIds(explicitReplySubId, preferredConfigSubId)
+
         override fun sendMessageParts(recipient: String, parts: List<String>, subscriptionId: Int) {
             throwOnSend?.let { throw it }
             sent += SentRecord(recipient, parts.joinToString(""), subscriptionId)
+        }
+
+        override suspend fun sendMessagePartsAwaitingStatus(
+            recipient: String,
+            parts: List<String>,
+            subscriptionId: Int,
+            timeoutMs: Long,
+        ): SmsTransportOutcome {
+            throwOnSend?.let { throw it }
+            sent += SentRecord(recipient, parts.joinToString(""), subscriptionId)
+            return transportOutcomeProvider?.invoke(parts, subscriptionId)
+                ?: SmsTransportOutcome.DeliveredToCarrier
         }
     }
 }

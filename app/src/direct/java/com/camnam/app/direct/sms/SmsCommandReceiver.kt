@@ -9,6 +9,8 @@ import android.telephony.SubscriptionManager
 import com.camnam.app.coordinator.SafetyCoordinator
 import com.camnam.app.coordinator.SafetyEvent
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.data.SecurityPreferencesRepo
 import com.camnam.app.di.ApplicationScope
 import com.camnam.app.di.IoDispatcher
@@ -32,6 +34,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - Extracts multi-SIM `subscriptionId` (rejecting `DEFAULT_SUBSCRIPTION_ID` / `Int.MAX_VALUE`).
  * - Reassembles multi-PDU SMS fragments per originating sender (skipping incomplete senders).
  * - Silently ignores unauthenticated/malformed SMS (zero reconcile wakeup, zero reply, zero log).
+ * - Runs `ensureReconciledAndAwaitSettled` at most ONCE per broadcast burst and clamps all
+ *   per-step timeouts to the remaining global deadline.
  * - Fails CLOSED on Safe Simulation Mode read errors or sync timeout: never dispatches a live
  *   command (especially `SmsRemoteWipe`) unless simulation state is safely confirmed.
  */
@@ -52,6 +56,9 @@ class SmsCommandReceiver : BroadcastReceiver() {
 
     @Inject
     lateinit var safetyCoordinator: SafetyCoordinator
+
+    @Inject
+    lateinit var fieldDiagnosticStore: FieldDiagnosticStore
 
     @Inject
     @ApplicationScope
@@ -91,6 +98,7 @@ class SmsCommandReceiver : BroadcastReceiver() {
         }.getOrDefault(INVALID_SUBSCRIPTION_ID)
 
         val elapsedMs = SystemClock.elapsedRealtime()
+        val deadlineElapsedMs = elapsedMs + BROADCAST_BUDGET_MS
         val pendingResult = goAsync()
         val finished = AtomicBoolean(false)
         fun finishOnce() {
@@ -102,31 +110,63 @@ class SmsCommandReceiver : BroadcastReceiver() {
         try {
             val job = applicationScope.launch(ioDispatcher) {
                 try {
-                    withTimeoutOrNull(BROADCAST_BUDGET_MS) {
+                    val completedInBudget = withTimeoutOrNull(BROADCAST_BUDGET_MS) {
                         val expectedPin = readExpectedPinSafely(securityPreferencesRepo)
-                        if (expectedPin.isBlank()) return@withTimeoutOrNull
+                        if (expectedPin.isBlank()) return@withTimeoutOrNull true
 
                         val safeSimEnabled = readSafeSimulationFailClosed(configPreferencesRepo)
-                        for ((sender, bodyBuilder) in groupedBySender) {
-                            handleIncomingSms(
-                                senderNumber = sender,
-                                rawBody = bodyBuilder.toString(),
-                                subscriptionId = subscriptionId,
-                                elapsedMs = elapsedMs,
-                                expectedPin = expectedPin,
-                                parser = smsCommandParser,
-                                loadSafeSimulationEnabled = { safeSimEnabled },
-                                bootReconcileOrchestrator = bootReconcileOrchestrator,
-                                safetyCoordinator = safetyCoordinator,
-                            )
+                        val burstEntries = groupedBySender.map { (sender, builder) ->
+                            sender to builder.toString()
                         }
+                        handleIncomingSmsBurst(
+                            messagesBySender = burstEntries,
+                            subscriptionId = subscriptionId,
+                            elapsedMs = elapsedMs,
+                            deadlineElapsedMs = deadlineElapsedMs,
+                            elapsedClockMs = SystemClock::elapsedRealtime,
+                            expectedPin = expectedPin,
+                            parser = smsCommandParser,
+                            loadSafeSimulationEnabled = { safeSimEnabled },
+                            bootReconcileOrchestrator = bootReconcileOrchestrator,
+                            safetyCoordinator = safetyCoordinator,
+                            onDiagnosticError = { reason ->
+                                fieldDiagnosticStore.recordAsync(
+                                    severity = DiagnosticSeverity.ENGINE_ERROR,
+                                    tag = TAG_SMS_RECEIVER,
+                                    throwable = IllegalStateException(reason),
+                                )
+                            },
+                        )
+                        true
                     }
+                    if (completedInBudget == null) {
+                        fieldDiagnosticStore.recordAsync(
+                            severity = DiagnosticSeverity.ENGINE_ERROR,
+                            tag = TAG_SMS_RECEIVER,
+                            throwable = IllegalStateException("sms_broadcast_budget_exceeded"),
+                        )
+                    }
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    fieldDiagnosticStore.recordAsync(
+                        severity = DiagnosticSeverity.ENGINE_ERROR,
+                        tag = TAG_SMS_RECEIVER,
+                        throwable = t,
+                    )
                 } finally {
                     finishOnce()
                 }
             }
             job.invokeOnCompletion { finishOnce() }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            runCatching {
+                fieldDiagnosticStore.recordAsync(
+                    severity = DiagnosticSeverity.ENGINE_ERROR,
+                    tag = TAG_SMS_RECEIVER,
+                    throwable = t,
+                )
+            }
             finishOnce()
         }
     }
@@ -144,6 +184,7 @@ class SmsCommandReceiver : BroadcastReceiver() {
         const val RECONCILE_TIMEOUT_MS = 2_000L
         const val SIM_SYNC_TIMEOUT_MS = 2_000L
         const val ACCEPT_TIMEOUT_MS = 1_500L
+        const val TAG_SMS_RECEIVER = "SMS_RECEIVER"
         const val INVALID_SUBSCRIPTION_ID = SubscriptionManager.INVALID_SUBSCRIPTION_ID
         const val DEFAULT_SUBSCRIPTION_ID = SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
 
@@ -229,6 +270,65 @@ class SmsCommandReceiver : BroadcastReceiver() {
         }
 
         /**
+         * Processes a multi-sender SMS burst within a single global [deadlineElapsedMs] budget,
+         * reconciling persisted coordinator state at most ONCE across the burst (and zero times
+         * if no message authenticates).
+         */
+        internal suspend fun handleIncomingSmsBurst(
+            messagesBySender: List<Pair<String, String>>,
+            subscriptionId: Int,
+            elapsedMs: Long,
+            deadlineElapsedMs: Long,
+            elapsedClockMs: () -> Long,
+            expectedPin: String,
+            parser: SmsCommandParser,
+            loadSafeSimulationEnabled: suspend () -> Boolean,
+            bootReconcileOrchestrator: BootReconcileOrchestrator,
+            safetyCoordinator: SafetyCoordinator,
+            onDiagnosticError: (reason: String) -> Unit = {},
+        ): Int {
+            if (expectedPin.isBlank() || messagesBySender.isEmpty()) return 0
+            var reconciledOnce = false
+            var handledCount = 0
+            for ((sender, rawBody) in messagesBySender) {
+                val remainingMs = deadlineElapsedMs - elapsedClockMs()
+                if (remainingMs <= 0L) {
+                    onDiagnosticError("sms_burst_deadline_exhausted")
+                    break
+                }
+                val parsed = parser.parse(rawBody = rawBody, expectedPin = expectedPin)
+                if (parsed !is SmsParseResult.Authenticated) continue
+
+                val reconciledNow = !reconciledOnce
+                val reconcileBudget = minOf(RECONCILE_TIMEOUT_MS, remainingMs)
+                val simBudget = minOf(SIM_SYNC_TIMEOUT_MS, (deadlineElapsedMs - elapsedClockMs()).coerceAtLeast(1L))
+                val acceptBudget = minOf(ACCEPT_TIMEOUT_MS, (deadlineElapsedMs - elapsedClockMs()).coerceAtLeast(1L))
+                val accepted = handleIncomingSms(
+                    senderNumber = sender,
+                    rawBody = rawBody,
+                    subscriptionId = subscriptionId,
+                    elapsedMs = elapsedMs,
+                    expectedPin = expectedPin,
+                    parser = parser,
+                    loadSafeSimulationEnabled = loadSafeSimulationEnabled,
+                    bootReconcileOrchestrator = bootReconcileOrchestrator,
+                    safetyCoordinator = safetyCoordinator,
+                    reconcileTimeoutMs = reconcileBudget,
+                    simSyncTimeoutMs = simBudget,
+                    acceptTimeoutMs = acceptBudget,
+                    skipReconcile = !reconciledNow,
+                )
+                if (reconciledNow) {
+                    reconciledOnce = true
+                }
+                if (accepted) {
+                    handledCount++
+                }
+            }
+            return handledCount
+        }
+
+        /**
          * Cold-process safe authenticated SMS command handler (directly unit-testable on JVM).
          */
         internal suspend fun handleIncomingSms(
@@ -244,6 +344,7 @@ class SmsCommandReceiver : BroadcastReceiver() {
             reconcileTimeoutMs: Long = RECONCILE_TIMEOUT_MS,
             simSyncTimeoutMs: Long = SIM_SYNC_TIMEOUT_MS,
             acceptTimeoutMs: Long = ACCEPT_TIMEOUT_MS,
+            skipReconcile: Boolean = false,
         ): Boolean {
             if (senderNumber.isBlank() || expectedPin.isBlank()) return false
 
@@ -251,7 +352,9 @@ class SmsCommandReceiver : BroadcastReceiver() {
             val authenticated = parsed as? SmsParseResult.Authenticated ?: return false
 
             // Reconcile persisted state first so cold-start SMS commands never run on stale defaults.
-            bootReconcileOrchestrator.ensureReconciledAndAwaitSettled(reconcileTimeoutMs)
+            if (!skipReconcile) {
+                bootReconcileOrchestrator.ensureReconciledAndAwaitSettled(reconcileTimeoutMs)
+            }
 
             // Fail-safe simulation read: default to true on non-cancellation read error.
             val persistedSim = try {

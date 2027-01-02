@@ -42,6 +42,11 @@ class SmsRateLimiter(
         val previousRecipientTimestampMs: Long?,
     )
 
+    data class PairReservation(
+        val first: Reservation,
+        val second: Reservation?,
+    )
+
     fun hasWindowCapacity(segments: Int): Boolean {
         if (segments <= 0 || segments > maxSegmentsPerWindow) return false
         synchronized(lock) {
@@ -99,6 +104,56 @@ class SmsRateLimiter(
                 segments = segments,
                 previousRecipientTimestampMs = lastSent,
             )
+        }
+    }
+
+    /**
+     * Atomically reserves window quota for an entire 2-SMS alert pair (`firstSegments + secondSegments`)
+     * under a single lock so concurrent triggers can NEVER emit SMS #1 while rate-limiting SMS #2.
+     */
+    suspend fun acquirePairReservationWithSpacing(
+        recipient: String,
+        firstSegments: Int,
+        secondSegments: Int,
+        delayFn: (suspend (Long) -> Unit)? = null,
+    ): PairReservation? {
+        if (firstSegments <= 0 || secondSegments < 0) return null
+        val totalSegments = firstSegments + secondSegments
+        val combined = acquireReservationWithSpacing(
+            recipient = recipient,
+            segments = totalSegments,
+            delayFn = delayFn,
+        ) ?: return null
+        val firstRes = Reservation(
+            normalizedRecipient = combined.normalizedRecipient,
+            timestampMs = combined.timestampMs,
+            segments = firstSegments,
+            previousRecipientTimestampMs = combined.previousRecipientTimestampMs,
+        )
+        val secondRes = if (secondSegments > 0) {
+            Reservation(
+                normalizedRecipient = combined.normalizedRecipient,
+                timestampMs = combined.timestampMs,
+                segments = secondSegments,
+                previousRecipientTimestampMs = combined.timestampMs,
+            )
+        } else {
+            null
+        }
+        return PairReservation(first = firstRes, second = secondRes)
+    }
+
+    fun recipientSpacingMs(): Long = minRecipientSpacingMs
+
+    /**
+     * Advances per-recipient last-sent timestamp when SMS #2 actually dispatches after spacing.
+     */
+    fun markRecipientDispatched(normalizedRecipient: String) {
+        if (normalizedRecipient.isEmpty()) return
+        synchronized(lock) {
+            val now = clockElapsedMs()
+            pruneExpiredLocked(now)
+            lastSentByRecipient[normalizedRecipient] = now
         }
     }
 
@@ -203,7 +258,7 @@ class SmsRateLimiter(
     companion object {
         const val DEFAULT_MAX_SEGMENTS_PER_WINDOW = 6
         const val DEFAULT_WINDOW_MS = 60_000L
-        const val DEFAULT_MIN_RECIPIENT_SPACING_MS = 1_500L
+        const val DEFAULT_MIN_RECIPIENT_SPACING_MS = 3_500L
         const val MAX_SPACING_RETRIES = 8
 
         fun normalizeRecipient(recipient: String): String {

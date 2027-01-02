@@ -26,7 +26,7 @@ sealed interface ContactValidationResult {
  */
 object SosPolicy {
 
-    const val MAX_CONTACTS = 3
+    const val MAX_CONTACTS = 2
     const val MIN_PHONE_DIGITS = 6
     const val MAX_PHONE_DIGITS = 15
     const val MAX_CONTACT_NAME_LENGTH = 48

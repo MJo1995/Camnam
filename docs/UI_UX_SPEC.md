@@ -221,7 +221,7 @@ Flavor differences are enforced at compile time via a `FlavorCapabilities` inter
 | **Bottom Nav Tab 3** | `S06` Emergency SOS & Live Tracking | `S07` Automatic Safety Timer (`SafetyTimerAlarm` local alarm + manual share prompt) |
 | **`S04` 4x Power Lock-Screen Hint** | Visible (links to `S10` conflict guide & `S12`) | **Hidden** (zero trampoline / SAW references) |
 | **`S05` Intruder Photos Filter Chip** | Visible (`All` / `Videos` / `Intruder Photos`) | **Hidden** (shows `All` / `Videos` only; no Device Admin) |
-| **`S06` Emergency SOS & Live Tracking** | Full screen (3 contacts via `ACTION_PICK` Phone URI, SMS, GPS tracking, Auto-Call, WhatsApp manual share) | **Route omitted & hidden** |
+| **`S06` Emergency SOS & Live Tracking** | Full screen (up to 2 contacts via `ACTION_PICK` Phone URI, SMS, GPS tracking, Auto-Call, WhatsApp manual share) | **Route omitted & hidden** |
 | **`S07` Automatic Safety Timer** | Accessible from `S06`; escalates to Full SOS (`P2` `SosActive`) | Promoted to Tab 3; escalates to `P2` `SafetyTimerAlarm` (local max-volume alarm + manual share prompt) |
 | **`S08` SMS Anti-Theft (Keyword, 8 Command Cards, Multi-SIM note)** | Visible & active | **Completely hidden** |
 | **`S08` Autonomous Defenses (Intruder 3-Fail, SIM Change, Uninstall Hardening, ADB/Shizuku GPS)** | Visible & active | **Completely hidden** |
@@ -377,9 +377,9 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
   - `TopAppBar`: `"Emergency SOS"`, Readiness Pill (`S10`), Settings (`S12`).
   - `Column` (`verticalScroll`, `16dp` padding):
     - **Hero SOS Trigger Button:** Full-width `68dp` `SosCrimson` (`#DC2626`) button — **"Trigger Emergency SOS"** (`UiTriggerSos`). Shows live `60s` cooldown timer if within global SOS cooldown.
-    - **Emergency Contacts Card (Max 3):**
-      - Up to 3 rows showing Contact Name + LTR phone number + **"Primary — Auto-Call"** badge on Contact #1 + remove/reorder buttons.
-      - **"Add Emergency Contact (N/3)"** tonal button (opens custom `Intent.ACTION_PICK` with `CommonDataKinds.Phone.CONTENT_TYPE` — zero `READ_CONTACTS` permission — or manual phone entry dialog).
+    - **Emergency Contacts Card (Max 2):**
+      - Up to 2 rows showing Contact Name + LTR phone number + **"Primary — Auto-Call"** badge on Contact #1 + remove/reorder buttons.
+      - **"Add Emergency Contact (N/2)"** tonal button (opens custom `Intent.ACTION_PICK` with `CommonDataKinds.Phone.CONTENT_TYPE` — zero `READ_CONTACTS` permission — or manual phone entry dialog).
     - **SOS Behavior Card:**
       - Countdown duration chips: `3s` / `5s` / `10s`.
       - `Switch`: **"Instant Trigger (Bypass Countdown)"**.
@@ -396,7 +396,7 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
   - Secondary `TextButton`: **"Send Immediately"** (`UiSendSosImmediately`).
 - **Layout Structure (`SosActive` Full-Screen Modal):**
   - Full-bleed dark surface with `SosCrimson` top status bar (`"SOS ACTIVE — Hidden from Recents"`).
-  - Status summary card: Elapsed duration (`tnum`), Contacts notified (`N/3`), Auto-Call status, Last GPS fix time & accuracy (or `"Cell Tower Fallback: MCC/MNC/LAC/CID"` in LTR `MonoCode`), Remaining 2-hour tracking cap.
+  - Status summary card: Elapsed duration (`tnum`), Contacts notified (`N/M` confirmed delivered + optional failed count), Auto-Call status, Last GPS fix time & accuracy (or `"Cell Tower Fallback: MCC/MNC/LAC/CID"` in LTR `MonoCode`), Remaining 2-hour tracking cap.
   - Massive `72dp` `StatusReady` (`#22C55E`) button with `OnPrimary` dark bold text: **"I'm Safe — Stop SOS"** (`UiSafeStop`). Caption below: `"Stops tracking and sends 1 reassurance SMS to notified contacts"`.
 - **Validation / Empty / Error States:**
   - `0` contacts configured -> Hero SOS button disabled with `StatusWarningContainer` prompt ("Add at least 1 emergency contact to enable SOS").

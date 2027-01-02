@@ -42,6 +42,7 @@ data class ConfigPreferences(
     val lowBatteryThresholdPct: Int = 10,
     val safeChargingReassuranceEnabled: Boolean = false,
     val smsArabicTemplateEnabled: Boolean = false,
+    val preferredSmsSubscriptionId: Int = -1,
     val safeSimulationModeEnabled: Boolean = false,
     val neutralNotificationTitle: String = "",
     val neutralNotificationIconId: Int = 0,
@@ -49,16 +50,22 @@ data class ConfigPreferences(
     val oemStepsConfirmedMask: Long = 0L,
     val selectedOemFamilyOverride: String? = null,
 ) {
-    fun emergencyContacts(): List<EmergencyContact> = buildList {
+    /**
+     * Returns up to `2` configured emergency contacts (`DEC-02`, `ISS-15`).
+     * Legacy slot 3 fields remain schema-compatible for seamless encrypted DataStore reads
+     * without ever saturating the 6-segment/60s SMS burst window.
+     */
+    fun emergencyContacts(): List<EmergencyContact> = buildList(MAX_EMERGENCY_CONTACTS) {
         if (emergencyContact1Phone.isNotBlank()) {
             add(EmergencyContact(emergencyContact1Name, emergencyContact1Phone))
         }
         if (emergencyContact2Phone.isNotBlank()) {
             add(EmergencyContact(emergencyContact2Name, emergencyContact2Phone))
         }
-        if (emergencyContact3Phone.isNotBlank()) {
-            add(EmergencyContact(emergencyContact3Name, emergencyContact3Phone))
-        }
+    }
+
+    companion object {
+        const val MAX_EMERGENCY_CONTACTS = 2
     }
 }
 
@@ -85,6 +92,10 @@ class ConfigPreferencesRepo internal constructor(
 
     suspend fun setSafeSimulationMode(enabled: Boolean): ConfigPreferences = update { prefs ->
         prefs.copy(safeSimulationModeEnabled = enabled)
+    }
+
+    suspend fun setPreferredSmsSubscriptionId(subscriptionId: Int): ConfigPreferences = update { prefs ->
+        prefs.copy(preferredSmsSubscriptionId = subscriptionId)
     }
 
     companion object {

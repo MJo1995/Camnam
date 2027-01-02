@@ -245,16 +245,11 @@ class SosViewModelTest {
         assertEquals(SosFeedback.ContactAdded, vm.uiState.value.feedback)
         vm.consumeFeedback()
 
-        // Add #3
+        // Max-2 enforcement (DEC-02)
         vm.addManualContact("Carol", "+201023334444")
         settle()
-        assertEquals(3, vm.uiState.value.contacts.size)
-
-        // Max-3 enforcement
-        vm.addManualContact("Dave", "+201034445555")
-        settle()
         assertEquals(PhoneValidationError.MAX_CONTACTS_REACHED, vm.uiState.value.manualDialogError)
-        assertEquals(3, vm.uiState.value.contacts.size)
+        assertEquals(2, vm.uiState.value.contacts.size)
 
         // Reorder #2 up -> becomes Primary (#1)
         vm.moveContactUp(1)
@@ -270,7 +265,15 @@ class SosViewModelTest {
         // Remove contact #2 (Bob)
         vm.removeContact(1)
         settle()
-        assertEquals(listOf("Alice", "Carol"), vm.uiState.value.contacts.map { it.name })
+        assertEquals(listOf("Alice"), vm.uiState.value.contacts.map { it.name })
+
+        // Preferred Dual-SIM outbound writer persists concrete subId and clears sentinel to -1 (ISS-04)
+        vm.setPreferredSmsSubscriptionId(7)
+        settle()
+        assertEquals(7, repo.current().preferredSmsSubscriptionId)
+        vm.setPreferredSmsSubscriptionId(-5)
+        settle()
+        assertEquals(-1, repo.current().preferredSmsSubscriptionId)
     }
 
     @Test

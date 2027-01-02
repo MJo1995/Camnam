@@ -1,34 +1,72 @@
 package com.camnam.app.direct.sms
 
 import android.Manifest
+import android.app.Activity
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.telephony.SmsManager
 import android.telephony.SubscriptionManager
 import androidx.core.content.ContextCompat
 import com.camnam.app.compat.CompatLayer
+import com.camnam.app.compat.SimCompat
 import com.camnam.app.gateway.SmsDispatchGateway
 import com.camnam.app.gateway.SmsDispatchResult
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.ArrayList
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Platform SMS transport port enabling deterministic JVM tests for multi-SIM routing,
- * single-pass message division, missing-permission handling, and quota rollback on failure.
+ * Real carrier send-status outcome observed from `SmsManager`'s `sentIntent` (`ISS-01`, `ISS-04`).
+ */
+sealed interface SmsTransportOutcome {
+    data object DeliveredToCarrier : SmsTransportOutcome
+    data class TransientFailure(val errorCode: Int, val reason: String) : SmsTransportOutcome
+    data class PermanentFailure(val errorCode: Int, val reason: String) : SmsTransportOutcome
+    data object Timeout : SmsTransportOutcome
+}
+
+/**
+ * Platform SMS transport port enabling deterministic JVM tests for `sentIntent` status callbacks,
+ * Dual-SIM resolution & failover, single-pass message division, and quota rollback on failure.
  */
 interface PlatformSmsSender {
     fun hasSendSmsPermission(): Boolean
     fun divideMessageParts(body: String, subscriptionId: Int): List<String>?
-    fun sendMessageParts(recipient: String, parts: List<String>, subscriptionId: Int)
+    fun sendMessageParts(recipient: String, parts: List<String>, subscriptionId: Int) = Unit
+
+    fun resolveCandidateSubscriptionIds(
+        explicitReplySubId: Int?,
+        preferredConfigSubId: Int? = null,
+    ): List<Int> = listOf(SmsEngine.resolveSubscriptionId(explicitReplySubId ?: preferredConfigSubId))
+
+    suspend fun sendMessagePartsAwaitingStatus(
+        recipient: String,
+        parts: List<String>,
+        subscriptionId: Int,
+        timeoutMs: Long = SmsEngine.SENT_INTENT_TIMEOUT_MS,
+    ): SmsTransportOutcome {
+        sendMessageParts(recipient, parts, subscriptionId)
+        return SmsTransportOutcome.DeliveredToCarrier
+    }
 }
 
 @Singleton
 class AndroidPlatformSmsSender @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : PlatformSmsSender {
+
+    private val requestSequence = AtomicLong(0L)
 
     override fun hasSendSmsPermission(): Boolean =
         ContextCompat.checkSelfPermission(
@@ -41,34 +79,133 @@ class AndroidPlatformSmsSender @Inject constructor(
         return runCatching { manager.divideMessage(body)?.toList() }.getOrNull()
     }
 
+    override fun resolveCandidateSubscriptionIds(
+        explicitReplySubId: Int?,
+        preferredConfigSubId: Int?,
+    ): List<Int> = SimCompat.readOutboundSmsSubscriptionIds(
+        context = context,
+        explicitReplySubId = explicitReplySubId,
+        preferredConfigSubId = preferredConfigSubId,
+    )
+
     override fun sendMessageParts(recipient: String, parts: List<String>, subscriptionId: Int) {
         val manager = CompatLayer.getSmsManager(context, subscriptionId)
         if (parts.size <= 1) {
             manager.sendTextMessage(recipient, null, parts.first(), null, null)
         } else {
-            // Defensive safety net only; SmsMessageFormatter enforces single-segment limits.
             manager.sendMultipartTextMessage(recipient, null, ArrayList(parts), null, null)
+        }
+    }
+
+    override suspend fun sendMessagePartsAwaitingStatus(
+        recipient: String,
+        parts: List<String>,
+        subscriptionId: Int,
+        timeoutMs: Long,
+    ): SmsTransportOutcome {
+        val manager = CompatLayer.getSmsManager(context, subscriptionId)
+        val totalParts = parts.size.coerceAtLeast(1)
+        val token = requestSequence.incrementAndGet()
+        val action = "$ACTION_SMS_SENT_PREFIX.$token"
+        val remaining = AtomicInteger(totalParts)
+        val firstFailure = java.util.concurrent.atomic.AtomicReference<SmsTransportOutcome?>(null)
+        val completion = CompletableDeferred<SmsTransportOutcome>()
+
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val outcome = classifyResultCode(resultCode)
+                if (outcome !is SmsTransportOutcome.DeliveredToCarrier) {
+                    firstFailure.compareAndSet(null, outcome)
+                }
+                if (remaining.decrementAndGet() <= 0) {
+                    completion.complete(firstFailure.get() ?: SmsTransportOutcome.DeliveredToCarrier)
+                }
+            }
+        }
+
+        val appContext = context.applicationContext ?: context
+        CompatLayer.registerDynamicReceiver(
+            context = appContext,
+            receiver = receiver,
+            filter = IntentFilter(action),
+            exported = false,
+        )
+        return try {
+            val baseRequestCode = ((token * 31L) and 0x3FFFFFFFL).toInt()
+            if (totalParts == 1) {
+                val sentPendingIntent = buildSentPendingIntent(appContext, action, baseRequestCode)
+                manager.sendTextMessage(recipient, null, parts.first(), sentPendingIntent, null)
+            } else {
+                val sentIntents = ArrayList<PendingIntent>(totalParts)
+                for (index in 0 until totalParts) {
+                    sentIntents += buildSentPendingIntent(appContext, action, baseRequestCode + index)
+                }
+                manager.sendMultipartTextMessage(recipient, null, ArrayList(parts), sentIntents, null)
+            }
+            withTimeoutOrNull(timeoutMs.coerceAtLeast(1_000L)) {
+                completion.await()
+            } ?: (firstFailure.get() ?: SmsTransportOutcome.Timeout)
+        } finally {
+            runCatching { appContext.unregisterReceiver(receiver) }
+        }
+    }
+
+    private fun buildSentPendingIntent(
+        appContext: Context,
+        action: String,
+        requestCode: Int,
+    ): PendingIntent {
+        val intent = Intent(action).setPackage(appContext.packageName)
+        return PendingIntent.getBroadcast(
+            appContext,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    companion object {
+        private const val ACTION_SMS_SENT_PREFIX = "com.camnam.app.sms.ACTION_SENT"
+
+        fun classifyResultCode(resultCode: Int): SmsTransportOutcome = when (resultCode) {
+            Activity.RESULT_OK -> SmsTransportOutcome.DeliveredToCarrier
+            SmsManager.RESULT_ERROR_GENERIC_FAILURE ->
+                SmsTransportOutcome.TransientFailure(resultCode, "carrier_generic_failure")
+            SmsManager.RESULT_ERROR_NO_SERVICE ->
+                SmsTransportOutcome.TransientFailure(resultCode, "carrier_no_service")
+            SmsManager.RESULT_ERROR_RADIO_OFF ->
+                SmsTransportOutcome.TransientFailure(resultCode, "carrier_radio_off")
+            SmsManager.RESULT_ERROR_NULL_PDU ->
+                SmsTransportOutcome.TransientFailure(resultCode, "carrier_null_pdu")
+            SmsManager.RESULT_ERROR_LIMIT_EXCEEDED ->
+                SmsTransportOutcome.TransientFailure(resultCode, "carrier_limit_exceeded")
+            SmsManager.RESULT_ERROR_SHORT_CODE_NOT_ALLOWED,
+            SmsManager.RESULT_ERROR_SHORT_CODE_NEVER_ALLOWED,
+            -> SmsTransportOutcome.PermanentFailure(resultCode, "carrier_short_code_blocked")
+            else -> SmsTransportOutcome.TransientFailure(resultCode, "carrier_error_$resultCode")
         }
     }
 }
 
 /**
  * Multi-SIM outbound SMS engine (`src/direct` only) enforcing:
- * - Multi-SIM reply affinity via [CompatLayer.getSmsManager] (fallback to default when
- *   `INVALID_SUBSCRIPTION_ID` or `DEFAULT_SUBSCRIPTION_ID`).
- * - Global rolling `6` segments / `60_000ms` window and `1_500ms` per-recipient spacing via
- *   [SmsRateLimiter], with pre-check capacity for 2-SMS pairs and token refund on pre-IPC failures.
- * - Single-pass `divideMessageParts` so multipart counts always match quota reservation.
+ * - Real OS `sentIntent` status monitoring with bounded retry & Dual-SIM automatic failover
+ *   (including Dual-SIM "Ask every time" resolution via [SimCompat.readOutboundSmsSubscriptionIds]).
+ * - Strict multi-SIM reply affinity when an explicit incoming `preferredSubscriptionId` is supplied.
+ * - Atomic 2-SMS alert-pair quota reservation (`ISS-02`), widened `3_500ms` SMS #1→#2 spacing
+ *   (`ISS-01`), mid-gap session cancellation check (`shouldContinueBeforeSecond`), and pre-IPC
+ *   quota refund even on multipart failures (`ISS-15`).
  * - Defense-in-depth sanitization stripping BiDi/format chars, obfuscated URLs, and empty bodies.
  * - Permission checks strictly BEFORE consuming rate-limit tokens.
- *
- * Intentionally constructed inside `DirectSmsModule` with no public `@Inject` constructor so
- * callers cannot bypass [SimulationSmsDecorator].
  */
 class SmsEngine internal constructor(
     private val platformSmsSender: PlatformSmsSender,
     private val rateLimiter: SmsRateLimiter,
     private val delayFn: (suspend (Long) -> Unit)? = null,
+    private val preferredOutboundSubIdProvider: suspend () -> Int? = { null },
+    private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
+    private val sentIntentTimeoutMs: Long = SENT_INTENT_TIMEOUT_MS,
+    private val retryDelayMs: Long = RETRY_DELAY_MS,
 ) : SmsDispatchGateway {
 
     override suspend fun sendAlertPair(
@@ -76,6 +213,20 @@ class SmsEngine internal constructor(
         alertBody: String,
         coordinateBody: String?,
         preferredSubscriptionId: Int?,
+    ): SmsDispatchResult = sendAlertPair(
+        recipient = recipient,
+        alertBody = alertBody,
+        coordinateBody = coordinateBody,
+        preferredSubscriptionId = preferredSubscriptionId,
+        shouldContinueBeforeSecond = { true },
+    )
+
+    override suspend fun sendAlertPair(
+        recipient: String,
+        alertBody: String,
+        coordinateBody: String?,
+        preferredSubscriptionId: Int?,
+        shouldContinueBeforeSecond: () -> Boolean,
     ): SmsDispatchResult {
         val normalizedRecipient = SmsRateLimiter.normalizeRecipient(recipient)
         if (normalizedRecipient.isEmpty()) {
@@ -96,36 +247,75 @@ class SmsEngine internal constructor(
             return SmsDispatchResult.Failed("send_sms_permission_missing")
         }
 
-        val resolvedSubId = resolveSubscriptionId(preferredSubscriptionId)
-        val alertParts = resolvePartsSafely(cleanAlert, resolvedSubId)
+        val candidateSubIds = resolveCandidateSubscriptions(preferredSubscriptionId)
+        val primarySubId = candidateSubIds.first()
+        val alertParts = resolvePartsSafely(cleanAlert, primarySubId)
             ?: return SmsDispatchResult.Failed("divide_message_failed")
         val coordParts = if (cleanCoords.isNotEmpty()) {
-            resolvePartsSafely(cleanCoords, resolvedSubId)
+            resolvePartsSafely(cleanCoords, primarySubId)
                 ?: return SmsDispatchResult.Failed("divide_message_failed")
         } else {
             emptyList()
         }
 
-        // Pre-check combined pair capacity so SMS #1 never orphans promising a blocked SMS #2.
-        val totalSegments = alertParts.size + coordParts.size
-        if (!rateLimiter.hasWindowCapacity(totalSegments)) {
-            return SmsDispatchResult.RateLimited
-        }
+        // Atomically reserve the full SMS #1 + SMS #2 pair under a single rate-limiter lock.
+        val pairReservation = rateLimiter.acquirePairReservationWithSpacing(
+            recipient = normalizedRecipient,
+            firstSegments = alertParts.size,
+            secondSegments = coordParts.size,
+            delayFn = delayFn,
+        ) ?: return SmsDispatchResult.RateLimited
 
-        val firstResult = dispatchParts(
-            normalizedRecipient = normalizedRecipient,
-            parts = alertParts,
-            resolvedSubId = resolvedSubId,
-        )
-        if (firstResult !is SmsDispatchResult.Sent || coordParts.isEmpty()) {
+        val (firstResult, winningSubId) = try {
+            dispatchReservedPartsWithResilience(
+                normalizedRecipient = normalizedRecipient,
+                parts = alertParts,
+                candidateSubIds = candidateSubIds,
+                reservation = pairReservation.first,
+                stageLabel = "sms1",
+            )
+        } catch (ce: CancellationException) {
+            pairReservation.second?.let { rateLimiter.refund(it) }
+            throw ce
+        }
+        if (firstResult !is SmsDispatchResult.Sent) {
+            pairReservation.second?.let { rateLimiter.refund(it) }
             return firstResult
         }
+        val secondRes = pairReservation.second ?: return SmsDispatchResult.Sent
 
-        return dispatchParts(
+        // Widen SMS #1 -> SMS #2 spacing to prevent modem TX ACK collisions and carrier spam drops.
+        val spacingMs = rateLimiter.recipientSpacingMs()
+        if (spacingMs > 0L) {
+            try {
+                sleepMs(spacingMs)
+            } catch (ce: CancellationException) {
+                rateLimiter.refund(secondRes)
+                throw ce
+            }
+        }
+
+        // Re-check active session immediately before dispatching SMS #2 ("Safe Stop" abort).
+        if (!shouldContinueBeforeSecond()) {
+            rateLimiter.refund(secondRes)
+            return SmsDispatchResult.Failed(REASON_CANCELLED_BEFORE_SECOND)
+        }
+
+        rateLimiter.markRecipientDispatched(normalizedRecipient)
+        val orderedForSecond = buildList(candidateSubIds.size) {
+            add(winningSubId)
+            for (subId in candidateSubIds) {
+                if (subId != winningSubId) add(subId)
+            }
+        }
+        val (secondResult, _) = dispatchReservedPartsWithResilience(
             normalizedRecipient = normalizedRecipient,
             parts = coordParts,
-            resolvedSubId = resolvedSubId,
+            candidateSubIds = orderedForSecond,
+            reservation = secondRes,
+            stageLabel = "sms2",
         )
+        return secondResult
     }
 
     override suspend fun sendSingle(
@@ -156,54 +346,178 @@ class SmsEngine internal constructor(
             return SmsDispatchResult.Failed("send_sms_permission_missing")
         }
 
-        val resolvedSubId = resolveSubscriptionId(preferredSubscriptionId)
-        val parts = resolvePartsSafely(cleanBody, resolvedSubId)
+        val candidateSubIds = resolveCandidateSubscriptions(preferredSubscriptionId)
+        val parts = resolvePartsSafely(cleanBody, candidateSubIds.first())
             ?: return SmsDispatchResult.Failed("divide_message_failed")
 
-        return dispatchParts(
-            normalizedRecipient = normalizedRecipient,
-            parts = parts,
-            resolvedSubId = resolvedSubId,
-        )
-    }
-
-    private suspend fun dispatchParts(
-        normalizedRecipient: String,
-        parts: List<String>,
-        resolvedSubId: Int,
-    ): SmsDispatchResult {
         val reservation = rateLimiter.acquireReservationWithSpacing(
             recipient = normalizedRecipient,
             segments = parts.size,
             delayFn = delayFn,
         ) ?: return SmsDispatchResult.RateLimited
 
-        return try {
-            platformSmsSender.sendMessageParts(
-                recipient = normalizedRecipient,
-                parts = parts,
-                subscriptionId = resolvedSubId,
+        return dispatchReservedPartsWithResilience(
+            normalizedRecipient = normalizedRecipient,
+            parts = parts,
+            candidateSubIds = candidateSubIds,
+            reservation = reservation,
+            stageLabel = "single",
+        ).first
+    }
+
+    private suspend fun resolveCandidateSubscriptions(explicitReplySubId: Int?): List<Int> {
+        val preferredConfigSubId = if (isConcreteSubscriptionId(explicitReplySubId)) {
+            null
+        } else {
+            try {
+                preferredOutboundSubIdProvider()?.takeIf(::isConcreteSubscriptionId)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                onDiagnosticError(TAG_SMS_ENGINE, t)
+                null
+            }
+        }
+        val candidates = runCatching {
+            platformSmsSender.resolveCandidateSubscriptionIds(
+                explicitReplySubId = explicitReplySubId,
+                preferredConfigSubId = preferredConfigSubId,
             )
-            SmsDispatchResult.Sent
+        }.getOrElse { t ->
+            onDiagnosticError(TAG_SMS_ENGINE, t)
+            listOf(resolveSubscriptionId(explicitReplySubId ?: preferredConfigSubId))
+        }
+        return if (candidates.isEmpty()) {
+            listOf(resolveSubscriptionId(explicitReplySubId ?: preferredConfigSubId))
+        } else {
+            candidates
+        }
+    }
+
+    private suspend fun dispatchReservedPartsWithResilience(
+        normalizedRecipient: String,
+        parts: List<String>,
+        candidateSubIds: List<Int>,
+        reservation: SmsRateLimiter.Reservation,
+        stageLabel: String,
+    ): Pair<SmsDispatchResult, Int> {
+        val primarySubId = candidateSubIds.first()
+        val firstAttempt = try {
+            invokeTransportAttempt(normalizedRecipient, parts, primarySubId)
         } catch (ce: CancellationException) {
             rateLimiter.refund(reservation)
             throw ce
-        } catch (se: SecurityException) {
-            rateLimiter.refund(reservation)
-            SmsDispatchResult.Failed(se.message ?: "send_sms_security_exception")
-        } catch (iae: IllegalArgumentException) {
-            rateLimiter.refund(reservation)
-            SmsDispatchResult.Failed(iae.message ?: "send_sms_illegal_argument")
-        } catch (ise: IllegalStateException) {
-            rateLimiter.refund(reservation)
-            SmsDispatchResult.Failed(ise.message ?: "send_sms_illegal_state")
-        } catch (re: RuntimeException) {
-            // Refund only if single-part call failed cleanly before IPC dispatch could partially send.
-            if (parts.size <= 1) {
-                rateLimiter.refund(reservation)
-            }
-            SmsDispatchResult.Failed(re.message ?: "send_sms_runtime_error")
         }
+        when (firstAttempt) {
+            is AttemptOutcome.Success -> return SmsDispatchResult.Sent to primarySubId
+            is AttemptOutcome.PreIpcError -> {
+                recordSmsError(stageLabel, primarySubId, firstAttempt.reason, firstAttempt.cause)
+                val secondarySubId = if (firstAttempt.cause !is SecurityException) {
+                    candidateSubIds.getOrNull(1)
+                } else {
+                    null
+                }
+                if (secondarySubId != null) {
+                    val failoverAttempt = try {
+                        invokeTransportAttempt(normalizedRecipient, parts, secondarySubId)
+                    } catch (ce: CancellationException) {
+                        rateLimiter.refund(reservation)
+                        throw ce
+                    }
+                    return when (failoverAttempt) {
+                        is AttemptOutcome.Success -> SmsDispatchResult.Sent to secondarySubId
+                        is AttemptOutcome.PreIpcError -> {
+                            rateLimiter.refund(reservation)
+                            recordSmsError("${stageLabel}_failover", secondarySubId, failoverAttempt.reason, failoverAttempt.cause)
+                            SmsDispatchResult.Failed(failoverAttempt.reason) to secondarySubId
+                        }
+                        is AttemptOutcome.CarrierError -> {
+                            recordSmsError("${stageLabel}_failover", secondarySubId, failoverAttempt.reason, null)
+                            SmsDispatchResult.Failed(failoverAttempt.reason) to secondarySubId
+                        }
+                    }
+                }
+                // Refund full quota on ANY pre-IPC error (including multipart — ISS-15).
+                rateLimiter.refund(reservation)
+                return SmsDispatchResult.Failed(firstAttempt.reason) to primarySubId
+            }
+            is AttemptOutcome.CarrierError -> {
+                recordSmsError(stageLabel, primarySubId, firstAttempt.reason, null)
+                if (!firstAttempt.retryable) {
+                    return SmsDispatchResult.Failed(firstAttempt.reason) to primarySubId
+                }
+                // Dual-SIM automatic failover when a secondary active SIM exists (non-reply),
+                // otherwise perform one bounded retry on the same SIM after retryDelayMs.
+                val secondarySubId = candidateSubIds.getOrNull(1)
+                val retrySubId = secondarySubId ?: primarySubId
+                if (secondarySubId == null && retryDelayMs > 0L) {
+                    sleepMs(retryDelayMs)
+                }
+                return when (val retryAttempt = invokeTransportAttempt(normalizedRecipient, parts, retrySubId)) {
+                    is AttemptOutcome.Success -> SmsDispatchResult.Sent to retrySubId
+                    is AttemptOutcome.PreIpcError -> {
+                        recordSmsError("${stageLabel}_retry", retrySubId, retryAttempt.reason, retryAttempt.cause)
+                        SmsDispatchResult.Failed(retryAttempt.reason) to retrySubId
+                    }
+                    is AttemptOutcome.CarrierError -> {
+                        recordSmsError("${stageLabel}_retry", retrySubId, retryAttempt.reason, null)
+                        SmsDispatchResult.Failed(retryAttempt.reason) to retrySubId
+                    }
+                }
+            }
+        }
+    }
+
+    private sealed interface AttemptOutcome {
+        data object Success : AttemptOutcome
+        data class PreIpcError(val reason: String, val cause: Throwable) : AttemptOutcome
+        data class CarrierError(val reason: String, val retryable: Boolean) : AttemptOutcome
+    }
+
+    private suspend fun invokeTransportAttempt(
+        normalizedRecipient: String,
+        parts: List<String>,
+        subscriptionId: Int,
+    ): AttemptOutcome = try {
+        when (val outcome = platformSmsSender.sendMessagePartsAwaitingStatus(
+            recipient = normalizedRecipient,
+            parts = parts,
+            subscriptionId = subscriptionId,
+            timeoutMs = sentIntentTimeoutMs,
+        )) {
+            SmsTransportOutcome.DeliveredToCarrier -> AttemptOutcome.Success
+            is SmsTransportOutcome.TransientFailure ->
+                AttemptOutcome.CarrierError("${outcome.reason}(${outcome.errorCode})", retryable = true)
+            is SmsTransportOutcome.PermanentFailure ->
+                AttemptOutcome.CarrierError("${outcome.reason}(${outcome.errorCode})", retryable = false)
+            SmsTransportOutcome.Timeout ->
+                AttemptOutcome.CarrierError("sent_intent_timeout", retryable = true)
+        }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (se: SecurityException) {
+        AttemptOutcome.PreIpcError(se.message ?: "send_sms_security_exception", se)
+    } catch (iae: IllegalArgumentException) {
+        AttemptOutcome.PreIpcError(iae.message ?: "send_sms_illegal_argument", iae)
+    } catch (ise: IllegalStateException) {
+        AttemptOutcome.PreIpcError(ise.message ?: "send_sms_illegal_state", ise)
+    } catch (re: RuntimeException) {
+        AttemptOutcome.PreIpcError(re.message ?: "send_sms_runtime_error", re)
+    }
+
+    private fun recordSmsError(stage: String, subId: Int, reason: String, cause: Throwable?) {
+        val message = "sms_${stage}_failed:sub=$subId:$reason"
+        val throwable = if (cause != null) {
+            IllegalStateException(message, cause)
+        } else {
+            IllegalStateException(message)
+        }
+        onDiagnosticError(TAG_SMS_ENGINE, throwable)
+    }
+
+    private suspend fun sleepMs(ms: Long) {
+        if (ms <= 0L) return
+        if (delayFn != null) delayFn(ms) else delay(ms)
     }
 
     private fun resolvePartsSafely(body: String, subscriptionId: Int): List<String>? {
@@ -221,6 +535,10 @@ class SmsEngine internal constructor(
     companion object {
         const val INVALID_SUBSCRIPTION_ID = SubscriptionManager.INVALID_SUBSCRIPTION_ID
         const val DEFAULT_SUBSCRIPTION_ID = SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+        const val SENT_INTENT_TIMEOUT_MS = 12_000L
+        const val RETRY_DELAY_MS = 2_000L
+        const val REASON_CANCELLED_BEFORE_SECOND = "cancelled_before_second"
+        const val TAG_SMS_ENGINE = "SMS_ENGINE"
 
         fun isConcreteSubscriptionId(subscriptionId: Int?): Boolean =
             subscriptionId != null && subscriptionId >= 0 && subscriptionId != DEFAULT_SUBSCRIPTION_ID

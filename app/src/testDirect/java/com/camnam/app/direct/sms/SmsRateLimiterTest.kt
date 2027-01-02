@@ -24,11 +24,11 @@ class SmsRateLimiterTest {
         }
         assertEquals(3, limiter.usedSegmentsInCurrentWindow())
 
-        // Immediate SMS #2 to same contact requires exact 1_500ms spacing.
-        assertEquals(RateLimitDecision.WaitRequired(1_500L), limiter.tryAcquire(contacts[0]))
+        // Immediate SMS #2 to same contact requires exact 3_500ms spacing.
+        assertEquals(RateLimitDecision.WaitRequired(3_500L), limiter.tryAcquire(contacts[0]))
 
-        // Advance 1_500ms -> SMS #2 to all 3 contacts passes (total 6/6 in window).
-        nowMs.addAndGet(1_500L)
+        // Advance 3_500ms -> SMS #2 to all 3 contacts passes (total 6/6 in window).
+        nowMs.addAndGet(3_500L)
         for (c in contacts) {
             assertEquals(RateLimitDecision.Allowed, limiter.tryAcquire(c))
         }
@@ -37,7 +37,7 @@ class SmsRateLimiterTest {
         // 7th SMS (even to a new contact) is strictly blocked by the 6/60s rolling cap.
         val blocked = limiter.tryAcquire("+201004444444")
         assertTrue("Expected RateLimited, got $blocked", blocked is RateLimitDecision.RateLimited)
-        assertEquals(58_500L, (blocked as RateLimitDecision.RateLimited).retryAfterMs)
+        assertEquals(56_500L, (blocked as RateLimitDecision.RateLimited).retryAfterMs)
 
         // Advance to just before first 3 expire (total 59_999ms since t=10_000).
         nowMs.set(69_999L)
@@ -56,7 +56,7 @@ class SmsRateLimiterTest {
 
         assertEquals(RateLimitDecision.Allowed, limiter.tryAcquire("+20 100-123-4567"))
         val wait = limiter.tryAcquire("+20(100)123.4567")
-        assertEquals(RateLimitDecision.WaitRequired(1_500L), wait)
+        assertEquals(RateLimitDecision.WaitRequired(3_500L), wait)
     }
 
     @Test
@@ -89,7 +89,7 @@ class SmsRateLimiterTest {
 
         assertTrue(limiter.acquireWithSpacing("+201000000001", delayFn = { nowMs.addAndGet(it) }))
         assertTrue(limiter.acquireWithSpacing("+201000000001", delayFn = { nowMs.addAndGet(it) }))
-        assertEquals(1_500L, nowMs.get())
+        assertEquals(3_500L, nowMs.get())
 
         // Frozen clock cannot advance spacing -> must return false after bounded retries instead of looping forever.
         var delays = 0
@@ -136,8 +136,8 @@ class SmsRateLimiterTest {
         val limiter = SmsRateLimiter(clockElapsedMs = nowMs::get)
 
         assertEquals(RateLimitDecision.Allowed, limiter.tryAcquire("+201001234567"))
-        assertEquals(RateLimitDecision.WaitRequired(1_500L), limiter.tryAcquire("00201001234567"))
-        assertEquals(RateLimitDecision.WaitRequired(1_500L), limiter.tryAcquire("\u200E+20 100 123 4567\u200F"))
+        assertEquals(RateLimitDecision.WaitRequired(3_500L), limiter.tryAcquire("00201001234567"))
+        assertEquals(RateLimitDecision.WaitRequired(3_500L), limiter.tryAcquire("\u200E+20 100 123 4567\u200F"))
         assertTrue(limiter.tryAcquire("\u200E\u200F") is RateLimitDecision.RateLimited)
         assertTrue(limiter.tryAcquire("+---") is RateLimitDecision.RateLimited)
         assertEquals(1, limiter.usedSegmentsInCurrentWindow())
@@ -156,6 +156,36 @@ class SmsRateLimiterTest {
         // Need 2 slots free -> must wait until t=70_000 (55_000ms), NOT t=60_000 (45_000ms).
         val decision = limiter.tryAcquire("+201000000003", segments = 2)
         assertEquals(RateLimitDecision.RateLimited(55_000L), decision)
+    }
+
+    @Test
+    fun acquirePairReservationIsAtomicAndSupportsSecondLegRefund() = runTest {
+        val nowMs = AtomicLong(0L)
+        val limiter = SmsRateLimiter(clockElapsedMs = nowMs::get, maxSegmentsPerWindow = 6)
+
+        // Pre-book 5 segments -> atomic 2-segment pair must be rejected with zero orphan booking.
+        assertEquals(RateLimitDecision.Allowed, limiter.tryAcquire("+201000000009", segments = 5))
+        val rejected = limiter.acquirePairReservationWithSpacing(
+            recipient = "+201000000001",
+            firstSegments = 1,
+            secondSegments = 1,
+            delayFn = { nowMs.addAndGet(it) },
+        )
+        assertEquals(null, rejected)
+        assertEquals(5, limiter.usedSegmentsInCurrentWindow())
+
+        // Advance past window -> atomic pair reserves both slots and allows refunding only SMS #2.
+        nowMs.set(70_000L)
+        val pair = limiter.acquirePairReservationWithSpacing(
+            recipient = "+201000000001",
+            firstSegments = 1,
+            secondSegments = 1,
+            delayFn = { nowMs.addAndGet(it) },
+        )
+        assertTrue(pair != null)
+        assertEquals(2, limiter.usedSegmentsInCurrentWindow())
+        limiter.refund(pair!!.second!!)
+        assertEquals(1, limiter.usedSegmentsInCurrentWindow())
     }
 
     @Test
