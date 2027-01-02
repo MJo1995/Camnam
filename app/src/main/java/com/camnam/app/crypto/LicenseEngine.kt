@@ -215,6 +215,11 @@ class LicenseEngine internal constructor(
         if (prefs.licenseSignatureB64.isBlank() || prefs.licenseVerifiedTier.isBlank()) {
             return LicenseStatus.Unlicensed(currentCode)
         }
+        if (prefs.licenseDeviceCode.isNotBlank() &&
+            normalizeDeviceCode(prefs.licenseDeviceCode) != normalizeDeviceCode(currentCode)
+        ) {
+            return LicenseStatus.Unlicensed(currentCode)
+        }
         val result = verifyActivation(
             deviceCode = currentCode,
             tierCode = prefs.licenseVerifiedTier,

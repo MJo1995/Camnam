@@ -452,6 +452,68 @@ class BootReconcileTest {
         assertTrue("Transient read error MUST fail closed to safeSimulationEnabled=true", errStartSos.safeSimulationEnabled)
     }
 
+    @Test
+    fun runBoundedBootWork_enforcesTimeoutAndCallsFinishExactlyOnce() = runTest {
+        var finishCalls = 0
+        var timeoutCalls = 0
+        var errorCalls = 0
+
+        val timedOut = BootReconcileOrchestrator.runBoundedBootWork(
+            timeoutMs = 8_000L,
+            work = { kotlinx.coroutines.delay(20_000L) },
+            onFinish = { finishCalls++ },
+            onTimeout = { timeoutCalls++ },
+            onError = { errorCalls++ },
+        )
+
+        assertFalse(timedOut)
+        assertEquals(1, finishCalls)
+        assertEquals(1, timeoutCalls)
+        assertEquals(0, errorCalls)
+
+        var errFinishCalls = 0
+        var capturedError: Throwable? = null
+        val errored = BootReconcileOrchestrator.runBoundedBootWork(
+            timeoutMs = 8_000L,
+            work = { throw IllegalStateException("boot_datastore_corrupt") },
+            onFinish = { errFinishCalls++ },
+            onError = { capturedError = it },
+        )
+        assertFalse(errored)
+        assertEquals(1, errFinishCalls)
+        assertEquals("boot_datastore_corrupt", capturedError?.message)
+    }
+
+    @Test
+    fun handleBootBroadcast_logsDiagnosticOnPersistedLoadFailureWhileFailingClosed() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val coordinator = SafetyCoordinator(
+            scope = backgroundScope,
+            reducerDispatcher = dispatcher,
+            effectDispatcher = dispatcher,
+            configProvider = SafetyConfigProvider { SafetyCoordinatorConfig(isDirectFlavor = true) },
+            recentsVisibilityController = FakeRecentsController(),
+            effectExecutor = SafetyEffectExecutor { },
+        )
+        val diagnostics = mutableListOf<Pair<String, Throwable>>()
+        val orchestrator = BootReconcileOrchestrator(
+            capabilities = FakeCapabilities(isDirect = true),
+            loadPersistedState = { throw IllegalStateException("keystore_boot_io_error") },
+            chargingStateProvider = ChargingStateProvider { false },
+            watchdogLauncher = WatchdogLauncher { true },
+            safetyCoordinator = coordinator,
+            elapsedClockMs = { 5_000L },
+            loadSafeSimulationEnabled = { false },
+            onDiagnosticError = { tag, t -> diagnostics += tag to t },
+        )
+
+        orchestrator.handleBootBroadcast(BootReconcileOrchestrator.ACTION_BOOT_COMPLETED)
+        runCurrent()
+
+        assertTrue(coordinator.snapshot.value.telemetry.safeSimulationEnabled)
+        assertTrue(diagnostics.any { it.first == BootReconcileOrchestrator.TAG_BOOT_RECONCILE })
+    }
+
     private class BootHarness(
         val coordinator: SafetyCoordinator,
         val orchestrator: BootReconcileOrchestrator,

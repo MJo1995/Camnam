@@ -264,6 +264,30 @@ class DirectBatteryAlertGatewayTest {
     }
 
     @Test
+    fun configReadFailureLogsBatteryAlertDiagnosticWithoutCrashing() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val port = FakeBatteryPort()
+        val diagnostics = mutableListOf<Pair<String, Throwable>>()
+        val gateway = DirectBatteryAlertGateway(
+            receiverPort = port,
+            readBatteryConfig = { throw IllegalStateException("battery_prefs_read_error") },
+            isLowBatteryLatchSet = { false },
+            onThresholdReached = { _, _ -> },
+            onPowerConnected = { },
+            gatewayScope = backgroundScope,
+            ioDispatcher = dispatcher,
+            elapsedClockMs = { 10_000L },
+            onDiagnosticError = { tag, t -> diagnostics += tag to t },
+        )
+
+        gateway.registerInternal(null)
+        port.onBatteryLow!!.invoke()
+        runCurrent()
+
+        assertTrue(diagnostics.any { it.first == DirectBatteryAlertGateway.TAG_BATTERY_ALERT })
+    }
+
+    @Test
     fun endToEndWithSafetyCoordinatorPersistsLatchAndEmitsSingleSafeChargingReassuranceSms() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
         val port = FakeBatteryPort()

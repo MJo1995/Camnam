@@ -41,6 +41,7 @@ class SafetyCoordinator(
     private val cooldownGuard: CooldownGuard = CooldownGuard(),
     private val wallClockMs: () -> Long = { System.currentTimeMillis() },
     private val sessionIdGenerator: () -> String = defaultSessionIdGenerator(),
+    private val onEffectFailure: (SafetyEffect, Throwable) -> Unit = { _, _ -> },
 ) {
     private val reducerMutex = Mutex()
     private val eventChannel = Channel<SafetyEvent>(
@@ -71,9 +72,10 @@ class SafetyCoordinator(
                             effectExecutor.execute(effect)
                         } catch (ce: CancellationException) {
                             throw ce
-                        } catch (_: Throwable) {
+                        } catch (t: Throwable) {
                             // Isolate unexpected executor faults so remaining effects and subsequent
-                            // batches execute cleanly without crashing the safety coordinator process.
+                            // batches execute cleanly while surfacing the fault to offline diagnostics.
+                            runCatching { onEffectFailure(effect, t) }
                         }
                     }
                 } finally {
@@ -1209,8 +1211,19 @@ class SafetyCoordinator(
         event: SafetyEvent.ChargerDisconnected,
         config: SafetyCoordinatorConfig,
     ): Reduction {
-        if (current.state !is SafetyState.Idle) return Reduction(current)
         if (!current.telemetry.chargerAlarmArmed) return Reduction(current)
+        if (current.state !is SafetyState.Idle) {
+            // P5 ChargerAlarm must never preempt an active higher-priority state,
+            // but the charger is now physically unplugged so clear the stale armed flag.
+            val disarmedTelemetry = current.telemetry.copy(chargerAlarmArmed = false)
+            return Reduction(
+                snapshot = current.copy(telemetry = disarmedTelemetry),
+                effects = listOf(
+                    SafetyEffect.UpdateChargerAlarmMonitoring(armed = false),
+                    persistEffect(disarmedTelemetry),
+                ),
+            )
+        }
 
         val alarm = SafetyState.ChargerAlarm(
             triggeredAtElapsedMs = event.elapsedMs,

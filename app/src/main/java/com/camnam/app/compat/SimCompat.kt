@@ -49,6 +49,25 @@ object SimCompat {
         }.sortedBy { it.simSlotIndex }
     }
 
+    fun isTransientIncompleteMetadata(sim: SimFingerprint): Boolean =
+        sim.carrierId < 0 || sim.mccString.isNullOrBlank() || sim.mncString.isNullOrBlank()
+
+    /**
+     * Returns `true` when [sim] has transient incomplete metadata during roaming or carrier-config
+     * reload (`carrierId < 0` or blank `mcc`/`mnc`) while its `(subscriptionId, simSlotIndex)`
+     * already matches a SIM in the trusted [baseline].
+     */
+    fun isTransientIncompleteForTrustedSlot(
+        baseline: List<SimFingerprint>,
+        sim: SimFingerprint,
+    ): Boolean {
+        if (!isTransientIncompleteMetadata(sim)) return false
+        return baseline.any { trusted ->
+            trusted.subscriptionId == sim.subscriptionId &&
+                trusted.simSlotIndex == sim.simSlotIndex
+        }
+    }
+
     /**
      * Pure comparison detecting SIM insertion, slot move, or carrier/MCC/MNC change
      * against a previously captured baseline inventory.

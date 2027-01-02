@@ -129,6 +129,27 @@ class DirectCallDispatchGatewayTest {
         assertTrue(failSafeStore.entries.value.single().formattedLine.contains("speakerphone=OFF"))
     }
 
+    @Test
+    fun failedCallRecordsPiiFreeDiagnosticWithoutLeakingPhoneNumber() = runTest {
+        val placer = FakePlatformCallPlacer(permissionGranted = false)
+        val diagnostics = mutableListOf<Pair<String, Throwable>>()
+        val gateway = DirectCallDispatchGateway(
+            simulationSmsDecorator = SimulationSmsDecorator(noOpSmsDelegate, SimulationLogStore()) { false },
+            callPlacer = placer,
+            isSpeakerphoneEnabled = { false },
+            onDiagnosticError = { tag, t -> diagnostics += tag to t },
+        )
+
+        val result = gateway.placeEmergencyCall("+201009876543", isUserInitiatedTap = false)
+
+        assertEquals(CallDispatchResult.Failed("call_phone_permission_missing"), result)
+        assertEquals(1, diagnostics.size)
+        assertEquals(DirectCallDispatchGateway.TAG_AUTO_CALL, diagnostics.single().first)
+        val msg = diagnostics.single().second.message.orEmpty()
+        assertTrue(msg.contains("call_phone_permission_missing"))
+        assertTrue("Phone number MUST NOT leak into diagnostics", !msg.contains("9876543"))
+    }
+
     private class FakePlatformCallPlacer(
         private val permissionGranted: Boolean = true,
         private val directCallResult: CallDispatchResult = CallDispatchResult.Initiated,

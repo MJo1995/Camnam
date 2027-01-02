@@ -202,6 +202,13 @@ class LicenseEngineTest {
             LicenseStatus.Unlicensed(deviceA.currentDeviceCode()),
             deviceA.verifyPersistedLicense(),
         )
+
+        // Tampering persisted licenseDeviceCode must reject even when signature+tier belong to deviceA
+        repo.saveLicense(deviceB.currentDeviceCode(), sig, "PRO")
+        assertEquals(
+            LicenseStatus.Unlicensed(deviceA.currentDeviceCode()),
+            deviceA.verifyPersistedLicense(),
+        )
     }
 
     @Test

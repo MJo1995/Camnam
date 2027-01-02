@@ -513,12 +513,148 @@ class DirectSafetyEffectGatewayTest {
         }
     }
 
-    private class RecordingCallGateway : CallDispatchGateway {
+    private class RecordingCallGateway(
+        var nextResult: CallDispatchResult = CallDispatchResult.Initiated,
+    ) : CallDispatchGateway {
         val placedNumbers = mutableListOf<String>()
 
         override suspend fun placeEmergencyCall(phoneNumber: String, isUserInitiatedTap: Boolean): CallDispatchResult {
             placedNumbers += phoneNumber
-            return CallDispatchResult.Initiated
+            return nextResult
+        }
+    }
+
+    @Test
+    fun callDispatchFailuresAndIncompleteRemoteWipeEmitPiiFreeDiagnostics() = runTest {
+        val tempDir = Files.createTempDirectory("camnam-direct-diag-test").toFile()
+        try {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val baseKeyProvider = InMemoryVaultKeyProvider()
+            val failingKeyProvider = object : VaultKeyProvider by baseKeyProvider {
+                override fun destroyVaultKek() {
+                    throw IllegalStateException("kek_hardware_busy")
+                }
+            }
+            val crypto = VaultCryptoEngine(failingKeyProvider)
+            val diagnostics = mutableListOf<Pair<String, Throwable>>()
+            val vaultRepo = VaultRepository(
+                filesDir = tempDir,
+                aeadProvider = { PassThroughAead },
+                vaultCryptoEngine = crypto,
+                keyProvider = failingKeyProvider,
+                ioDispatcher = dispatcher,
+                onDiagnosticError = { tag, t -> diagnostics += tag to t },
+            )
+            val observedEvents = mutableListOf<SafetyEvent>()
+            val coordinator = SafetyCoordinator(
+                scope = backgroundScope,
+                reducerDispatcher = dispatcher,
+                effectDispatcher = dispatcher,
+                configProvider = SafetyConfigProvider { SafetyCoordinatorConfig(isDirectFlavor = true, sosAutoCallEnabled = true) },
+                recentsVisibilityController = object : RecentsVisibilityController {
+                    override fun setExcludedFromRecents(excluded: Boolean) = Unit
+                },
+                effectExecutor = SafetyEffectExecutor { },
+            )
+            val callGateway = RecordingCallGateway(
+                nextResult = CallDispatchResult.Failed("call_phone_permission_missing"),
+            )
+            val simLogStore = SimulationLogStore()
+            val intruderCapture = IntruderPhotoCapture(
+                cameraPort = object : IntruderCameraPort {
+                    override fun hasCameraPermission(): Boolean = true
+                    override suspend fun captureFrontJpegBytes(timeoutMs: Long): ByteArray = byteArrayOf(1, 2, 3, 4)
+                },
+                vaultRepository = vaultRepo,
+                vaultCryptoEngine = crypto,
+                isStealthRecordingActive = { false },
+                ioDispatcher = dispatcher,
+                wallClockMs = { 1_000L },
+            )
+            val adminGateway = DirectDeviceAdminGateway(
+                devicePolicyPort = FakeDevicePolicyPort(),
+                recoveryLockLauncher = object : RecoveryLockLauncher {
+                    override fun launchRecoveryOverlay(message: String, callbackNumber: String?): DeviceAdminResult =
+                        DeviceAdminResult.Success
+
+                    override fun dismissRecoveryOverlay() = Unit
+                },
+                intruderPhotoCapture = intruderCapture,
+                simulationLogStore = simLogStore,
+                isSimulationEnabled = { false },
+            )
+            val gateway = DirectSafetyEffectGateway(
+                effectScope = backgroundScope,
+                ioDispatcher = dispatcher,
+                safetyCoordinatorProvider = { coordinator },
+                configProvider = {
+                    ConfigPreferences(
+                        emergencyContact1Name = "Mom",
+                        emergencyContact1Phone = "+201009998877",
+                        sosAutoCallEnabled = true,
+                        safeSimulationModeEnabled = false,
+                    )
+                },
+                smsDispatchGateway = object : SmsDispatchGateway {
+                    override suspend fun sendAlertPair(recipient: String, alertBody: String, coordinateBody: String?, preferredSubscriptionId: Int?) = SmsDispatchResult.Sent
+                    override suspend fun sendSingle(recipient: String, body: String, preferredSubscriptionId: Int?) = SmsDispatchResult.Sent
+                },
+                smsMessageFormatter = SmsMessageFormatter(),
+                callDispatchGateway = callGateway,
+                deviceAdminGateway = adminGateway,
+                intruderPhotoCapture = intruderCapture,
+                vaultRepository = vaultRepo,
+                simulationLogStore = simLogStore,
+                remoteGpsGateway = object : RemoteGpsGateway {
+                    override suspend fun ensureLocationEnabled() = RemoteGpsResult.AlreadyEnabled
+                    override fun isAvailable() = false
+                },
+                acquireLocation = { LocationOutcome.Unavailable("none") },
+                telemetryPort = FakeTelemetryPort(),
+                trackingServicePort = FakeTrackingPort(),
+                wallClockMs = { 1_700_000_000_000L },
+                elapsedClockMs = { 5_000L },
+                delayFn = { },
+                onDiagnosticError = { tag, t -> diagnostics += tag to t },
+            )
+
+            // 1. CALLBACK_CALL failure emits PII-free diagnostic
+            coordinator.dispatch(SafetyEvent.SmsCallbackCall(senderNumber = "+201007776655", subscriptionId = 1, elapsedMs = 5_000L))
+            runCurrent()
+            gateway.execute(
+                SafetyEffect.StartCallbackCall(
+                    senderNumber = "+201007776655",
+                    subscriptionId = 1,
+                    audioSettleDelayMs = 0L,
+                    safeSimulationEnabled = false,
+                ),
+            )
+            runCurrent()
+            assertTrue(
+                diagnostics.any { (tag, t) ->
+                    tag == DirectSafetyEffectGateway.TAG_CALLBACK_CALL &&
+                        t.message.orEmpty().contains("call_phone_permission_missing") &&
+                        !t.message.orEmpty().contains("7776655")
+                },
+            )
+
+            // 2. Incomplete RemoteWipe logs REMOTE_WIPE diagnostic AND completes coordinator state
+            diagnostics.clear()
+            coordinator.dispatch(SafetyEvent.SmsRemoteWipe(senderNumber = "+201007776655", subscriptionId = 1, elapsedMs = 6_000L))
+            runCurrent()
+            assertTrue(coordinator.snapshot.value.state is SafetyState.RemoteWipe)
+            gateway.execute(
+                SafetyEffect.ExecuteRemoteWipe(
+                    senderNumber = "+201007776655",
+                    subscriptionId = 1,
+                    simulatedOnly = false,
+                ),
+            )
+            runCurrent()
+            assertTrue(diagnostics.any { it.first == VaultRepository.TAG_REMOTE_WIPE })
+            assertEquals(SafetyState.Idle, coordinator.snapshot.value.state)
+        } finally {
+            tempDir.deleteRecursively()
         }
     }
 

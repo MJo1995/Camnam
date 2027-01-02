@@ -25,6 +25,8 @@ import com.camnam.app.coordinator.SafetyEffectExecutor
 import com.camnam.app.coordinator.SafetyEvent
 import com.camnam.app.data.ConfigPreferences
 import com.camnam.app.data.ConfigPreferencesRepo
+import com.camnam.app.data.DiagnosticSeverity
+import com.camnam.app.data.FieldDiagnosticStore
 import com.camnam.app.data.RuntimeStateRepo
 import com.camnam.app.data.VaultRepository
 import com.camnam.app.engine.alarm.SirenStrobeEngine
@@ -55,6 +57,7 @@ import dagger.hilt.components.SingletonComponent
 import java.util.Locale
 import javax.inject.Provider
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -92,6 +95,11 @@ object CoordinatorModule {
     private const val FGS_BLOCKED_CHANNEL_ID = "camnam_fgs_blocked_channel"
     private const val FGS_BLOCKED_NOTIFICATION_ID = NotificationCompatExt.NotificationIds.FGS_BLOCKED
     private const val REQUEST_CODE_FGS_BLOCKED = NotificationCompatExt.NotificationIds.FGS_BLOCKED
+    private const val TAG_CONFIG_PREFS = "CONFIG_PREFS"
+    private const val TAG_COORDINATOR_EFFECT = "COORDINATOR_EFFECT"
+    private const val TAG_RUNTIME_PERSIST = "RUNTIME_PERSIST"
+    private const val TAG_NOTIF_POST = "NOTIF_POST"
+    private const val TAG_SIM_MONITOR = "SIM_MONITOR"
 
     @Provides
     @Singleton
@@ -100,6 +108,7 @@ object CoordinatorModule {
         capabilities: FlavorCapabilities,
         configPreferencesRepo: ConfigPreferencesRepo,
         deviceAdminGateway: DeviceAdminGateway,
+        fieldDiagnosticStore: FieldDiagnosticStore,
         @ApplicationScope applicationScope: CoroutineScope,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
     ): SafetyConfigProvider {
@@ -109,18 +118,33 @@ object CoordinatorModule {
         val prefsLock = Any()
         var collectorEmitted = false
         applicationScope.launch(ioDispatcher) {
-            runCatching { configPreferencesRepo.current() }
-                .onSuccess { initial ->
-                    synchronized(prefsLock) {
-                        if (!collectorEmitted) {
-                            cachedPrefs.value = initial
-                        }
+            try {
+                val initial = configPreferencesRepo.current()
+                synchronized(prefsLock) {
+                    if (!collectorEmitted) {
+                        cachedPrefs.value = initial
                     }
                 }
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                fieldDiagnosticStore.recordAsync(
+                    severity = DiagnosticSeverity.ENGINE_ERROR,
+                    tag = TAG_CONFIG_PREFS,
+                    throwable = t,
+                )
+            }
         }
         applicationScope.launch(ioDispatcher) {
             configPreferencesRepo.data
-                .catch { emit(cachedPrefs.value) }
+                .catch { t ->
+                    fieldDiagnosticStore.recordAsync(
+                        severity = DiagnosticSeverity.ENGINE_ERROR,
+                        tag = TAG_CONFIG_PREFS,
+                        throwable = t,
+                    )
+                    emit(cachedPrefs.value)
+                }
                 .collect { prefs ->
                     synchronized(prefsLock) {
                         collectorEmitted = true
@@ -161,7 +185,7 @@ object CoordinatorModule {
                 antiTheftTrackingIntervalMinutes = prefs.sosTrackingIntervalMin.coerceAtLeast(1),
                 recordingLens = lens,
                 recordingAudioEnabled = prefs.recAudioEnabled,
-                recordingTorchDefault = prefs.recTorchEnabled,
+                recordingTorchDefault = false,
                 dndOverrideEnabled = dndGranted,
                 deviceAdminActive = deviceAdminGateway.isAdminActive(),
                 canStartRecording = hasCameraPermission,
@@ -185,6 +209,7 @@ object CoordinatorModule {
         recordingEngine: RecordingEngine,
         sirenStrobeEngine: SirenStrobeEngine,
         safetyTimerEngine: SafetyTimerEngine,
+        fieldDiagnosticStore: FieldDiagnosticStore,
         safetyCoordinatorProvider: Provider<SafetyCoordinator>,
         @ApplicationScope applicationScope: CoroutineScope,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
@@ -220,6 +245,12 @@ object CoordinatorModule {
                     val notificationId = AlarmService.notificationIdFor(mode, isFallback = true)
                     runCatching {
                         manager?.notify(notificationId, notification)
+                    }.onFailure { t ->
+                        fieldDiagnosticStore.recordAsync(
+                            severity = DiagnosticSeverity.ENGINE_ERROR,
+                            tag = TAG_NOTIF_POST,
+                            throwable = t,
+                        )
                     }
                 }
             }
@@ -256,6 +287,13 @@ object CoordinatorModule {
                 .build()
             val manager = context.getSystemService(NotificationManager::class.java)
             runCatching { manager?.notify(FGS_BLOCKED_NOTIFICATION_ID, notification) }
+                .onFailure { t ->
+                    fieldDiagnosticStore.recordAsync(
+                        severity = DiagnosticSeverity.ENGINE_ERROR,
+                        tag = TAG_NOTIF_POST,
+                        throwable = t,
+                    )
+                }
         }
 
         when (effect) {
@@ -401,18 +439,48 @@ object CoordinatorModule {
             }
 
             is SafetyEffect.PersistRuntimeState -> {
-                runCatching { runtimeStateRepo.persist(effect.persisted) }
+                try {
+                    runtimeStateRepo.persist(effect.persisted)
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (t: Throwable) {
+                    fieldDiagnosticStore.recordAsync(
+                        severity = DiagnosticSeverity.ENGINE_ERROR,
+                        tag = TAG_RUNTIME_PERSIST,
+                        throwable = t,
+                    )
+                }
             }
 
             SafetyEffect.SweepOrphanedStagingFiles -> {
                 applicationScope.launch(ioDispatcher) {
-                    runCatching { vaultRepository.recoverOrphanedStagingFiles() }
+                    try {
+                        vaultRepository.recoverOrphanedStagingFiles()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        fieldDiagnosticStore.recordAsync(
+                            severity = DiagnosticSeverity.ENGINE_ERROR,
+                            tag = VaultRepository.TAG_VAULT_RECOVERY,
+                            throwable = t,
+                        )
+                    }
                 }
             }
 
             SafetyEffect.VerifyActiveSimsPostBoot -> {
                 if (capabilities.supportsSimMonitor) {
-                    runCatching { simMonitorGateway.verifyActiveSims() }
+                    try {
+                        simMonitorGateway.verifyActiveSims()
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        fieldDiagnosticStore.recordAsync(
+                            severity = DiagnosticSeverity.ENGINE_ERROR,
+                            tag = TAG_SIM_MONITOR,
+                            throwable = t,
+                        )
+                    }
                 }
             }
 
@@ -449,6 +517,7 @@ object CoordinatorModule {
         recentsVisibilityController: RecentsVisibilityController,
         effectExecutor: SafetyEffectExecutor,
         cooldownGuard: CooldownGuard,
+        fieldDiagnosticStore: FieldDiagnosticStore,
     ): SafetyCoordinator = SafetyCoordinator(
         scope = applicationScope,
         reducerDispatcher = defaultDispatcher.limitedParallelism(1),
@@ -457,5 +526,16 @@ object CoordinatorModule {
         recentsVisibilityController = recentsVisibilityController,
         effectExecutor = effectExecutor,
         cooldownGuard = cooldownGuard,
+        onEffectFailure = { effect, throwable ->
+            val effectName = effect::class.java.simpleName.ifBlank { "SafetyEffect" }
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.ENGINE_ERROR,
+                tag = TAG_COORDINATOR_EFFECT,
+                throwable = IllegalStateException(
+                    "$effectName failed: ${throwable.message ?: throwable::class.java.simpleName}",
+                    throwable,
+                ),
+            )
+        },
     )
 }

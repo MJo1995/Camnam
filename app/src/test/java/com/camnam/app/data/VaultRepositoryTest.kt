@@ -254,4 +254,120 @@ class VaultRepositoryTest {
         assertTrue(repo.indexDir.listFiles().orEmpty().isEmpty())
         assertTrue(repo.entries.value.isEmpty())
     }
+
+    @Test
+    fun recoverOrphanedStagingFiles_preservesStagingOnEncryptionFailureAndRecoversOnRetry() = runTest {
+        var failWrap = true
+        val delegate = TestKeyProvider()
+        val flakyKeyProvider = object : VaultKeyProvider by delegate {
+            override fun wrapDek(dekBytes: ByteArray): WrappedDek {
+                if (failWrap) throw IllegalStateException("keystore_temporarily_locked")
+                return delegate.wrapDek(dekBytes)
+            }
+        }
+        val diagnostics = mutableListOf<Pair<String, Throwable>>()
+        val cryptoEngine = VaultCryptoEngine(flakyKeyProvider)
+        val repo = VaultRepository(
+            filesDir = tempFolder.root,
+            aeadProvider = { aead },
+            vaultCryptoEngine = cryptoEngine,
+            keyProvider = flakyKeyProvider,
+            ioDispatcher = Dispatchers.IO,
+            onDiagnosticError = { tag, t -> diagnostics += tag to t },
+        )
+
+        repo.ensureVaultStructure()
+        val orphan = repo.stagingFileFor("sess-flaky", 0).apply {
+            writeBytes("CRITICAL_EVIDENCE_BYTES".encodeToByteArray())
+        }
+
+        // 1. Transient encryption failure MUST preserve unencrypted staging file and log VAULT_RECOVERY
+        assertEquals(0, repo.recoverOrphanedStagingFiles(nowEpochMs = 1_700_000_001_000L))
+        assertTrue("Orphan staging file must survive failed encryption", orphan.exists())
+        assertTrue(repo.loadIndex().isEmpty())
+        assertTrue(repo.mediaDir.listFiles().orEmpty().isEmpty())
+        assertTrue(diagnostics.any { it.first == VaultRepository.TAG_VAULT_RECOVERY })
+
+        // 2. Once Keystore recovers, retry encrypts, indexes atomically, and deletes orphan
+        failWrap = false
+        assertEquals(1, repo.recoverOrphanedStagingFiles(nowEpochMs = 1_700_000_002_000L))
+        assertFalse("Orphan must be deleted only after encryption + index persistence succeed", orphan.exists())
+        val recovered = repo.loadIndex()
+        assertEquals(1, recovered.size)
+        assertTrue(recovered.single().recovered)
+    }
+
+    @Test
+    fun recoverOrphanedStagingFiles_persistsIndexPerFileAndPreservesOrphanWhenIndexWriteFails() = runTest {
+        var encryptCalls = 0
+        val flakyAead = object : Aead {
+            override fun encrypt(plaintext: ByteArray, associatedData: ByteArray?): ByteArray {
+                encryptCalls++
+                if (encryptCalls == 2) throw java.security.GeneralSecurityException("index_write_fail_second")
+                return aead.encrypt(plaintext, associatedData)
+            }
+
+            override fun decrypt(ciphertext: ByteArray, associatedData: ByteArray?): ByteArray =
+                aead.decrypt(ciphertext, associatedData)
+        }
+        val keyProvider = TestKeyProvider()
+        val cryptoEngine = VaultCryptoEngine(keyProvider)
+        val diagnostics = mutableListOf<Pair<String, Throwable>>()
+        val repo = VaultRepository(
+            filesDir = tempFolder.root,
+            aeadProvider = { flakyAead },
+            vaultCryptoEngine = cryptoEngine,
+            keyProvider = keyProvider,
+            ioDispatcher = Dispatchers.IO,
+            onDiagnosticError = { tag, t -> diagnostics += tag to t },
+        )
+
+        repo.ensureVaultStructure()
+        val orphan1 = repo.stagingFileFor("sess-a", 1).apply { writeBytes("VIDEO_1".encodeToByteArray()) }
+        val orphan2 = repo.stagingFileFor("sess-a", 2).apply { writeBytes("VIDEO_2".encodeToByteArray()) }
+
+        // Orphan 1 succeeds and persists to index; orphan 2 fails index write and stays recoverable on disk
+        assertEquals(1, repo.recoverOrphanedStagingFiles(nowEpochMs = 1_700_000_010_000L))
+        assertFalse("Orphan 1 must be deleted after per-file index persistence", orphan1.exists())
+        assertTrue("Orphan 2 must be preserved when index persistence fails", orphan2.exists())
+        assertEquals(1, repo.loadIndex().size)
+        assertEquals(1, repo.mediaDir.listFiles().orEmpty().size)
+        assertTrue(diagnostics.any { it.first == VaultRepository.TAG_VAULT_RECOVERY })
+
+        // Subsequent launch recovers orphan 2 cleanly
+        assertEquals(1, repo.recoverOrphanedStagingFiles(nowEpochMs = 1_700_000_020_000L))
+        assertFalse(orphan2.exists())
+        assertEquals(2, repo.loadIndex().size)
+    }
+
+    @Test
+    fun purgeAllForRemoteWipe_reportsExplicitKekDestroyFailureAndLogsDiagnostics() = runTest {
+        val baseKeyProvider = TestKeyProvider()
+        val failingKekProvider = object : VaultKeyProvider by baseKeyProvider {
+            override fun destroyVaultKek() {
+                throw IllegalStateException("keystore_delete_failed")
+            }
+        }
+        val diagnostics = mutableListOf<Pair<String, Throwable>>()
+        val cryptoEngine = VaultCryptoEngine(failingKekProvider)
+        val repo = VaultRepository(
+            filesDir = tempFolder.root,
+            aeadProvider = { aead },
+            vaultCryptoEngine = cryptoEngine,
+            keyProvider = failingKekProvider,
+            ioDispatcher = Dispatchers.IO,
+            onDiagnosticError = { tag, t -> diagnostics += tag to t },
+        )
+
+        repo.ensureVaultStructure()
+        repo.mediaFileFor("clip-wipe", VaultMediaType.VIDEO).writeBytes(cryptoEngine.encryptBytes("abc".encodeToByteArray()))
+        val result = repo.purgeAllForRemoteWipe()
+
+        assertFalse(result.success)
+        assertFalse(result.kekDestroyed)
+        assertTrue(result.kekError?.contains("IllegalStateException") == true)
+        assertEquals(1, result.filesDeleted)
+        assertTrue(repo.mediaDir.listFiles().orEmpty().isEmpty())
+        assertTrue(diagnostics.any { it.first == VaultRepository.TAG_REMOTE_WIPE })
+    }
 }

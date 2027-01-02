@@ -240,17 +240,30 @@ class FieldDiagnosticStore internal constructor(
         val payload = json.encodeToString(
             FieldDiagnosticLog.serializer(),
             FieldDiagnosticLog(entries = entries.take(FieldDiagnosticPolicy.MAX_ENTRIES)),
-        )
+        ).toByteArray(Charsets.UTF_8)
         val tempFile = File(parent, "${diagnosticsFile.name}.tmp")
-        tempFile.writeText(payload, Charsets.UTF_8)
-        if (!tempFile.renameTo(diagnosticsFile)) {
-            if (diagnosticsFile.exists()) {
-                diagnosticsFile.delete()
+        try {
+            java.io.FileOutputStream(tempFile).use { fos ->
+                fos.write(payload)
+                fos.fd.sync()
             }
-            if (!tempFile.renameTo(diagnosticsFile)) {
-                diagnosticsFile.writeText(payload, Charsets.UTF_8)
-                runCatching { tempFile.delete() }
+            try {
+                java.nio.file.Files.move(
+                    tempFile.toPath(),
+                    diagnosticsFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                )
+            } catch (_: java.nio.file.AtomicMoveNotSupportedException) {
+                java.nio.file.Files.move(
+                    tempFile.toPath(),
+                    diagnosticsFile.toPath(),
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING,
+                )
             }
+        } catch (t: Throwable) {
+            runCatching { tempFile.delete() }
+            throw t
         }
     }
 

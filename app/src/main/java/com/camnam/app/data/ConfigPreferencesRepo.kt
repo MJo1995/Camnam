@@ -34,7 +34,6 @@ data class ConfigPreferences(
     val recLens: String = "BACK",
     val recResolution: String = "1080P",
     val recAudioEnabled: Boolean = true,
-    val recTorchEnabled: Boolean = false,
     val recChunkMinutes: Int = 3,
     val power4xAction: String = "STEALTH_RECORD",
     val intruderAlertEnabled: Boolean = false,

@@ -10,11 +10,16 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +57,9 @@ data class VaultEntry(
 data class RemoteWipeResult(
     val success: Boolean,
     val filesDeleted: Int,
+    val kekDestroyed: Boolean = success,
+    val kekError: String? = null,
+    val purgeError: String? = null,
 )
 
 @Serializable
@@ -71,6 +79,7 @@ class VaultRepository internal constructor(
     private val vaultCryptoEngine: VaultCryptoEngine,
     private val keyProvider: VaultKeyProvider,
     private val ioDispatcher: CoroutineDispatcher,
+    private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
 ) {
     @Inject
     constructor(
@@ -78,6 +87,7 @@ class VaultRepository internal constructor(
         encryptedDataStoreFactory: EncryptedDataStoreFactory,
         vaultCryptoEngine: VaultCryptoEngine,
         keyProvider: VaultKeyProvider,
+        fieldDiagnosticStore: FieldDiagnosticStore,
         @IoDispatcher ioDispatcher: CoroutineDispatcher,
     ) : this(
         filesDir = context.filesDir,
@@ -85,6 +95,13 @@ class VaultRepository internal constructor(
         vaultCryptoEngine = vaultCryptoEngine,
         keyProvider = keyProvider,
         ioDispatcher = ioDispatcher,
+        onDiagnosticError = { tag, throwable ->
+            fieldDiagnosticStore.recordAsync(
+                severity = DiagnosticSeverity.ENGINE_ERROR,
+                tag = tag,
+                throwable = throwable,
+            )
+        },
     )
 
     private val mutex = Mutex()
@@ -210,15 +227,7 @@ class VaultRepository internal constructor(
                     return@withLock null
                 }
 
-                if (!tempFile.renameTo(destFile)) {
-                    FileInputStream(tempFile).use { input ->
-                        FileOutputStream(destFile).use { fos ->
-                            input.copyTo(fos)
-                            fos.fd.sync()
-                        }
-                    }
-                    tempFile.delete()
-                }
+                atomicMoveFile(tempFile, destFile)
 
                 onBeforeIndexLocked?.invoke(destFile)
                 if ((expectedWipeGeneration != null && wipeGeneration.get() != expectedWipeGeneration) ||
@@ -280,10 +289,13 @@ class VaultRepository internal constructor(
     }
 
     /**
-     * Boot/process-restart staging sweep (`STATE_AND_INTERACTIONS.md §5.3.2`):
-     * - Deletes zero-byte or unreadable `.mp4.tmp` stubs immediately.
-     * - Stream-encrypts non-empty orphaned chunks into `vault/media/<uuid>.cnv` tagged
-     *   `recovered = true` in `vault_index.cnv` and removes the staging file.
+     * Boot/process-restart staging sweep (`STATE_AND_INTERACTIONS.md §5.3.2`, `ISS-05`):
+     * - Deletes zero-byte or non-file `.mp4.tmp` stubs immediately.
+     * - For each non-empty orphan: stream-encrypts into a `.part` temp file, fsyncs, atomically
+     *   moves to `vault/media/<uuid>.cnv`, and atomically persists `vault_index.cnv` PER FILE
+     *   BEFORE deleting the unencrypted staging file.
+     * - On any transient read/encryption/index failure, cleans up partial encrypted artifacts,
+     *   preserves the `.mp4.tmp` staging file for next-launch recovery, and logs to diagnostics.
      */
     suspend fun recoverOrphanedStagingFiles(
         nowEpochMs: Long = System.currentTimeMillis(),
@@ -297,24 +309,38 @@ class VaultRepository internal constructor(
 
             if (orphans.isEmpty()) return@withLock 0
 
-            val existing = readIndexLocked().toMutableList()
+            var existing = readIndexLocked().toMutableList()
             var recoveredCount = 0
 
             for (orphan in orphans) {
-                if (!orphan.isFile || !orphan.canRead() || orphan.length() <= 0L) {
-                    orphan.delete()
+                if (!orphan.isFile || orphan.length() <= 0L) {
+                    if (!orphan.delete() && orphan.exists()) {
+                        onDiagnosticError(TAG_VAULT_RECOVERY, IOException("orphan_empty_delete_failed"))
+                    }
+                    continue
+                }
+                if (!orphan.canRead()) {
+                    onDiagnosticError(TAG_VAULT_RECOVERY, IOException("orphan_unreadable_preserved"))
                     continue
                 }
 
                 val entryId = java.util.UUID.randomUUID().toString()
                 val destFile = File(mediaDir, "$entryId.cnv")
-                val encryptedOk = runCatching {
-                    vaultCryptoEngine.encryptFile(orphan, destFile)
-                }.isSuccess
+                val tempDestFile = File(mediaDir, "$entryId.cnv.part")
+                try {
+                    FileInputStream(orphan).use { input ->
+                        FileOutputStream(tempDestFile).use { fos ->
+                            vaultCryptoEngine.encryptStream(input, fos)
+                            fos.fd.sync()
+                        }
+                    }
+                    if (!tempDestFile.exists() || tempDestFile.length() <= 0L) {
+                        throw IOException("orphan_encrypted_output_empty")
+                    }
+                    atomicMoveFile(tempDestFile, destFile)
 
-                if (encryptedOk && destFile.exists() && destFile.length() > 0L) {
                     val createdAt = orphan.lastModified().takeIf { it > 0L } ?: nowEpochMs
-                    existing += VaultEntry(
+                    val recoveredEntry = VaultEntry(
                         id = entryId,
                         createdAtEpochMs = createdAt,
                         durationMs = 0L,
@@ -323,29 +349,42 @@ class VaultRepository internal constructor(
                         lensFacing = "UNKNOWN",
                         recovered = true,
                     )
+                    val updatedSorted = (existing + recoveredEntry)
+                        .sortedByDescending { it.createdAtEpochMs }
+                    writeIndexLocked(updatedSorted)
+                    existing = updatedSorted.toMutableList()
+                    _entries.value = updatedSorted
                     recoveredCount++
-                } else {
-                    destFile.delete()
+
+                    if (!orphan.delete() && orphan.exists()) {
+                        onDiagnosticError(TAG_VAULT_RECOVERY, IOException("orphan_post_recovery_delete_failed"))
+                    }
+                } catch (ce: CancellationException) {
+                    runCatching { tempDestFile.delete() }
+                    runCatching { destFile.delete() }
+                    throw ce
+                } catch (t: Throwable) {
+                    runCatching { tempDestFile.delete() }
+                    runCatching { destFile.delete() }
+                    onDiagnosticError(TAG_VAULT_RECOVERY, t)
+                } finally {
+                    runCatching { tempDestFile.delete() }
                 }
-                orphan.delete()
             }
 
-            if (recoveredCount > 0) {
-                val sorted = existing.sortedByDescending { it.createdAtEpochMs }
-                writeIndexLocked(sorted)
-                _entries.value = sorted
-            }
             recoveredCount
         }
     }
 
     /**
-     * P1 RemoteWipe execution (`ARCHITECTURE.md §5.4`):
+     * P1 RemoteWipe execution (`ARCHITECTURE.md §5.4`, `ISS-14`):
      * 1. Advances [wipeGeneration] under [mutex] to invalidate any concurrent in-flight vault write.
-     * 2. Destroys hardware KEK (`camnam_vault_kek_v1`) for instant cryptographic erasure.
-     * 3. Recursively deletes `vault/media`, `vault/thumbs`, `vault/staging`, and `vault/index`.
+     * 2. Destroys hardware KEK (`camnam_vault_kek_v1`) for instant cryptographic erasure, explicitly
+     *    capturing and logging any Keystore failure.
+     * 3. Recursively deletes `vault/media`, `vault/thumbs`, `vault/staging`, and `vault/index`,
+     *    explicitly capturing and logging any deletion failures.
      * 4. Recreates clean empty directories with `.nomedia` markers.
-     * 5. Verifies `0` files remain across all four vault directories and returns [RemoteWipeResult].
+     * 5. Verifies `0` files remain across all four vault directories and KEK is absent.
      */
     suspend fun purgeAllForRemoteWipe(): RemoteWipeResult = withContext(ioDispatcher) {
         mutex.withLock {
@@ -353,18 +392,78 @@ class VaultRepository internal constructor(
             val targetDirs = listOf(mediaDir, thumbsDir, stagingDir, indexDir)
             val filesBefore = targetDirs.sumOf { countFilesRecursively(it) }
 
-            runCatching { keyProvider.destroyVaultKek() }
-            val allDeleted = targetDirs
-                .map { dir -> !dir.exists() || runCatching { dir.deleteRecursively() }.getOrDefault(false) }
-                .all { it }
-            ensureVaultStructure()
+            var kekError: String? = null
+            try {
+                keyProvider.destroyVaultKek()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                kekError = t::class.java.simpleName.ifBlank { "kek_destroy_error" }
+                onDiagnosticError(TAG_REMOTE_WIPE, t)
+            }
+
+            val purgeFailures = mutableListOf<String>()
+            val allDeleted = targetDirs.map { dir ->
+                if (!dir.exists()) {
+                    true
+                } else {
+                    try {
+                        val deleted = dir.deleteRecursively()
+                        if (!deleted) {
+                            purgeFailures += "${dir.name}:delete_returned_false"
+                            onDiagnosticError(TAG_REMOTE_WIPE, IOException("wipe_dir_delete_false:${dir.name}"))
+                        }
+                        deleted
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        purgeFailures += "${dir.name}:${t::class.java.simpleName}"
+                        onDiagnosticError(TAG_REMOTE_WIPE, t)
+                        false
+                    }
+                }
+            }.all { it }
+
+            try {
+                ensureVaultStructure()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                purgeFailures += "recreate:${t::class.java.simpleName}"
+                onDiagnosticError(TAG_REMOTE_WIPE, t)
+            }
             _entries.value = emptyList()
 
             val remainingFiles = targetDirs.sumOf { countFilesRecursively(it) }
             val filesDeleted = (filesBefore - remainingFiles).coerceAtLeast(0)
+            if (remainingFiles > 0) {
+                purgeFailures += "remaining_files=$remainingFiles"
+                onDiagnosticError(TAG_REMOTE_WIPE, IOException("wipe_remaining_files=$remainingFiles"))
+            }
+
+            val kekStillPresent = try {
+                keyProvider.hasVaultKek()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val checkErr = "has_kek:${t::class.java.simpleName}"
+                kekError = if (kekError == null) checkErr else "$kekError;$checkErr"
+                onDiagnosticError(TAG_REMOTE_WIPE, t)
+                true // Fail-closed: cannot prove KEK was destroyed.
+            }
+            if (kekStillPresent && kekError == null) {
+                kekError = "kek_still_present"
+                onDiagnosticError(TAG_REMOTE_WIPE, IllegalStateException("vault_kek_still_present_after_destroy"))
+            }
+
+            val kekDestroyed = kekError == null && !kekStillPresent
+            val purgeError = purgeFailures.takeIf { it.isNotEmpty() }?.joinToString(separator = ";")
             RemoteWipeResult(
-                success = allDeleted && remainingFiles == 0 && !runCatching { keyProvider.hasVaultKek() }.getOrDefault(true),
+                success = kekDestroyed && allDeleted && remainingFiles == 0 && purgeError == null,
                 filesDeleted = filesDeleted,
+                kekDestroyed = kekDestroyed,
+                kekError = kekError,
+                purgeError = purgeError,
             )
         }
     }
@@ -393,18 +492,27 @@ class VaultRepository internal constructor(
                 fos.write(ciphertext)
                 fos.fd.sync()
             }
-            if (!tempFile.renameTo(indexFile)) {
-                FileInputStream(tempFile).use { input ->
-                    FileOutputStream(indexFile).use { fos ->
-                        input.copyTo(fos)
-                        fos.fd.sync()
-                    }
-                }
-                tempFile.delete()
-            }
+            atomicMoveFile(tempFile, indexFile)
         } catch (t: Throwable) {
             tempFile.delete()
             throw t
+        }
+    }
+
+    private fun atomicMoveFile(source: File, target: File) {
+        try {
+            Files.move(
+                source.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+                StandardCopyOption.ATOMIC_MOVE,
+            )
+        } catch (_: AtomicMoveNotSupportedException) {
+            Files.move(
+                source.toPath(),
+                target.toPath(),
+                StandardCopyOption.REPLACE_EXISTING,
+            )
         }
     }
 
@@ -438,6 +546,8 @@ class VaultRepository internal constructor(
         const val STAGING_DIR = "staging"
         const val STAGING_SUFFIX = ".mp4.tmp"
         const val VAULT_INDEX_FILE = "vault_index.cnv"
+        const val TAG_VAULT_RECOVERY = "VAULT_RECOVERY"
+        const val TAG_REMOTE_WIPE = "REMOTE_WIPE"
         private val INDEX_AAD = "CAMNAM_VAULT_INDEX_V1".encodeToByteArray()
         private val SAFE_SEGMENT_REGEX = Regex("^[A-Za-z0-9._-]+$")
     }
