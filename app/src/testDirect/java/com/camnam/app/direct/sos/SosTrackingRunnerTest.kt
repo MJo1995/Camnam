@@ -444,6 +444,93 @@ class SosTrackingRunnerTest {
         runCurrent()
     }
 
+    @Test
+    fun dozeSafeAlarmSchedulerSchedulesPerIntervalHonors2hCapAndCancelsOnStop() = runTest {
+        val wall = AtomicLong(1_000_000L)
+        val elapsed = AtomicLong(50_000L)
+        val wakeLock = FakeNonRefCountedWakeLock()
+        val sms = RecordingSmsGateway()
+        val expiredKinds = mutableListOf<TrackingKind>()
+        var allStopped = 0
+
+        val scheduler = object : TrackingAlarmScheduler {
+            val scheduled = LinkedHashMap<TrackingKind, Long>()
+            val cancelCalls = mutableListOf<TrackingKind>()
+
+            override fun scheduleNextCycle(kind: TrackingKind, triggerAtElapsedMs: Long): Boolean {
+                scheduled[kind] = triggerAtElapsedMs
+                return true
+            }
+
+            override fun cancel(kind: TrackingKind) {
+                scheduled.remove(kind)
+                cancelCalls += kind
+            }
+        }
+
+        val runner = SosTrackingRunner(
+            scope = backgroundScope,
+            acquireLocation = { sampleCoords },
+            smsDispatchGateway = sms,
+            smsMessageFormatter = SmsMessageFormatter(),
+            wakeLockPort = wakeLock,
+            wallClockMs = wall::get,
+            elapsedClockMs = elapsed::get,
+            batteryPctProvider = { 75 },
+            configProvider = { ConfigPreferences(emergencyContact1Phone = "+201001111111") },
+            onSessionExpired = { expiredKinds += it },
+            onAllSessionsStopped = { allStopped++ },
+            alarmScheduler = scheduler,
+        )
+
+        // Start 5-minute SOS tracking with 12-minute cap -> runs immediate cycle #1 and schedules alarm at +5m.
+        runner.startOrKeepCap(
+            TrackingRunRequest(
+                kind = TrackingKind.SOS,
+                intervalMinutes = 5,
+                endsAtEpochMs = wall.get() + 720_000L,
+                sendImmediately = true,
+            ),
+        )
+        runCurrent()
+        assertEquals(1, sms.calls.size)
+        assertEquals(50_000L + 300_000L, scheduler.scheduled[TrackingKind.SOS])
+        assertFalse("WakeLock must be released while waiting for Doze alarm", wakeLock.isHeld.get())
+
+        // Simulate Deep Doze wakeup at +5m -> runs cycle #2 and schedules next alarm at +10m.
+        wall.addAndGet(300_000L)
+        elapsed.addAndGet(300_000L)
+        runner.onAlarmTick(TrackingKind.SOS)
+        runCurrent()
+        assertEquals(2, sms.calls.size)
+        assertEquals(350_000L + 300_000L, scheduler.scheduled[TrackingKind.SOS])
+
+        // Simulate alarm firing past deadline -> expires cleanly with ZERO lingering alarms!
+        wall.addAndGet(450_000L)
+        elapsed.addAndGet(450_000L)
+        runner.onAlarmTick(TrackingKind.SOS)
+        runCurrent()
+        assertEquals(listOf(TrackingKind.SOS), expiredKinds)
+        assertTrue(scheduler.scheduled.isEmpty())
+        assertEquals(1, allStopped)
+
+        // Explicit stop() cancels scheduled alarms immediately before they fire.
+        runner.startOrKeepCap(
+            TrackingRunRequest(
+                kind = TrackingKind.ANTI_THEFT,
+                intervalMinutes = 10,
+                endsAtEpochMs = wall.get() + 3_600_000L,
+                antiTheftSender = "+201009998888",
+                sendImmediately = false,
+            ),
+        )
+        runCurrent()
+        assertTrue(TrackingKind.ANTI_THEFT in scheduler.scheduled)
+        runner.stop(TrackingKind.ANTI_THEFT)
+        assertTrue("Stopping tracking MUST leave zero scheduled alarms", scheduler.scheduled.isEmpty())
+        assertTrue(TrackingKind.ANTI_THEFT in scheduler.cancelCalls)
+    }
+
     private class FakeNonRefCountedWakeLock : TrackingWakeLockPort {
         val isHeld = AtomicBoolean(false)
         var lastAcquiredTimeoutMs: Long = 0L

@@ -13,7 +13,7 @@ import com.camnam.app.direct.sms.SmsRateLimiter
  */
 object WakeLockBudgetPolicy {
 
-    const val DEFAULT_LOCATION_WINDOW_MS = 15_000L
+    const val DEFAULT_LOCATION_WINDOW_MS = 25_000L
     const val DEFAULT_CELL_FALLBACK_MS = 3_000L
     const val DEFAULT_SAFETY_BUFFER_MS = 5_000L
     const val CALL_SETTLE_MARGIN_MS = 3_000L

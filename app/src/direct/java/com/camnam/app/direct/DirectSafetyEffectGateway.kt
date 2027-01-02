@@ -50,6 +50,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -259,6 +261,8 @@ class DirectSafetyEffectGateway internal constructor(
             TrampolineLaunchResult.UnsupportedInFlavor
     },
     private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
+    private val startLocationWarmUp: (CoroutineScope, Long) -> Unit = { _, _ -> },
+    private val stopLocationWarmUp: () -> Unit = {},
 ) : FlavorSafetyEffectGateway {
 
     @Inject
@@ -306,6 +310,10 @@ class DirectSafetyEffectGateway internal constructor(
                 throwable = throwable,
             )
         },
+        startLocationWarmUp = { scope, maxDurationMs ->
+            locationEngine.startWarmUp(scope, maxDurationMs)
+        },
+        stopLocationWarmUp = { locationEngine.stopWarmUp() },
     )
 
     private val countdownLock = Any()
@@ -352,6 +360,10 @@ class DirectSafetyEffectGateway internal constructor(
             old
         }
         previous?.cancel()
+        // Start bounded GNSS warm-up strictly during SosCountdown (`ISS-07` / `DEC-04`, never in IDLE).
+        runCatching {
+            startLocationWarmUp(effectScope, (totalSec * COUNTDOWN_TICK_MS) + 2_000L)
+        }
         val job = effectScope.launch(ioDispatcher) {
             try {
                 for (remaining in totalSec - 1 downTo 1) {
@@ -403,6 +415,7 @@ class DirectSafetyEffectGateway internal constructor(
             }
         }
         toCancel?.cancel()
+        runCatching { stopLocationWarmUp() }
     }
 
     private fun handleStartSosActive(effect: SafetyEffect.StartSosActive) {
@@ -471,6 +484,7 @@ class DirectSafetyEffectGateway internal constructor(
                 ),
             )
             // Fallback: never drop emergency SOS SMS/call when background location FGS is blocked.
+            // Dispatch SMS #1 immediately while running accuracy-first GNSS concurrently for SMS #2 (`ISS-07`).
             val fallbackBudgetMs = WakeLockBudgetPolicy.computeAlertPairBurstBudgetMs(
                 contactCount = MAX_SOS_CONTACTS,
                 includeCallMargin = effect.autoCallEnabled,
@@ -479,27 +493,34 @@ class DirectSafetyEffectGateway internal constructor(
                 val config = readConfigFailSafe()
                 val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
                 if (contacts.isEmpty()) return@withTelemetryWakeLock
-                ensureRemoteGpsSafely()
-                val location = acquireLocationSafely()
                 if (!isSosSessionStillActive(effect.sessionId)) return@withTelemetryWakeLock
-                val pair = smsMessageFormatter.formatLocationAlert(
+                val arabic = config.smsArabicTemplateEnabled
+                val immediateAlertBody = smsMessageFormatter.formatImmediateAlertOnly(
                     kind = AlertKind.SOS,
-                    location = location,
                     batteryPct = readBatterySafe(),
-                    arabic = config.smsArabicTemplateEnabled,
+                    arabic = arabic,
                 )
-                var deliveredCount = 0
-                var failedCount = 0
-                for (contact in contacts) {
-                    if (!isSosSessionStillActive(effect.sessionId)) return@withTelemetryWakeLock
-                    val result = sendAlertPairRespectingSim(
+                val outcomes = coroutineScope {
+                    val locationDeferred = async(ioDispatcher) {
+                        ensureRemoteGpsSafely()
+                        acquireLocationSafely()
+                    }
+                    sendImmediateAlertBatchRespectingSim(
                         effectSimulated = effect.safeSimulationEnabled,
-                        recipient = contact.phone,
-                        alertBody = pair.alertBody,
-                        coordinateBody = pair.locationBody,
+                        recipients = contacts.map { it.phone },
+                        alertBody = immediateAlertBody,
+                        resolveLocationBody = {
+                            val loc = locationDeferred.await()
+                            smsMessageFormatter.formatLocationPayload(loc)
+                                ?: smsMessageFormatter.formatLocationUnavailableFollowUp(arabic)
+                        },
                         preferredSubscriptionId = null,
                         shouldContinueBeforeSecond = { isSosSessionStillActive(effect.sessionId) },
                     )
+                }
+                var deliveredCount = 0
+                var failedCount = 0
+                for (result in outcomes.values) {
                     when (result) {
                         SmsDispatchResult.Sent,
                         SmsDispatchResult.Simulated,
@@ -541,6 +562,7 @@ class DirectSafetyEffectGateway internal constructor(
     }
 
     private fun handleStopSosActive(effect: SafetyEffect.StopSosActive) {
+        runCatching { stopLocationWarmUp() }
         trackingServicePort.stopTracking(TrackingKind.SOS)
         if (!effect.sendReassuranceSms || effect.notifiedContactsCount <= 0) return
         effectScope.launch(ioDispatcher) {
@@ -1046,6 +1068,67 @@ class DirectSafetyEffectGateway internal constructor(
         )
         recordSmsDispatchAnomaly(result)
         return result
+    }
+
+    private suspend fun sendImmediateAlertBatchRespectingSim(
+        effectSimulated: Boolean,
+        recipients: List<String>,
+        alertBody: String,
+        resolveLocationBody: suspend () -> String?,
+        preferredSubscriptionId: Int?,
+        shouldContinueBeforeSecond: () -> Boolean = { true },
+    ): Map<String, SmsDispatchResult> {
+        if (effectSimulated || isSimulationFailClosed()) {
+            val results = LinkedHashMap<String, SmsDispatchResult>(recipients.size)
+            val cleanAlert = SmsEngine.sanitizeOutboundBody(alertBody)
+            if (cleanAlert.isEmpty()) {
+                for (r in recipients) results[r] = SmsDispatchResult.Failed("empty_sms_body")
+                return results
+            }
+            val validTargets = mutableListOf<Pair<String, String>>()
+            for (recipient in recipients) {
+                val cleanRecipient = SmsRateLimiter.normalizeRecipient(recipient)
+                if (cleanRecipient.isEmpty()) {
+                    results[recipient] = SmsDispatchResult.Failed("invalid_recipient")
+                    continue
+                }
+                val target = if (preferredSubscriptionId != null && SmsEngine.isConcreteSubscriptionId(preferredSubscriptionId)) {
+                    "${recipient.trim()} (SUB $preferredSubscriptionId)"
+                } else {
+                    recipient.trim()
+                }
+                simulationLogStore.append(
+                    category = SimulationCategory.SMS,
+                    target = target,
+                    message = cleanAlert,
+                )
+                validTargets += recipient to target
+                results[recipient] = SmsDispatchResult.Simulated
+            }
+            if (validTargets.isEmpty()) return results
+            val cleanCoords = resolveLocationBody()?.let(SmsEngine::sanitizeOutboundBody).orEmpty()
+            if (cleanCoords.isNotEmpty() && shouldContinueBeforeSecond()) {
+                for ((_, target) in validTargets) {
+                    simulationLogStore.append(
+                        category = SimulationCategory.SMS,
+                        target = target,
+                        message = cleanCoords,
+                    )
+                }
+            }
+            return results
+        }
+        val outcomes = smsDispatchGateway.sendImmediateAlertBatchWithDeferredLocation(
+            recipients = recipients,
+            alertBody = alertBody,
+            resolveLocationBody = resolveLocationBody,
+            preferredSubscriptionId = preferredSubscriptionId,
+            shouldContinueBeforeSecond = shouldContinueBeforeSecond,
+        )
+        for (result in outcomes.values) {
+            recordSmsDispatchAnomaly(result)
+        }
+        return outcomes
     }
 
     private fun recordSmsDispatchAnomaly(result: SmsDispatchResult) {

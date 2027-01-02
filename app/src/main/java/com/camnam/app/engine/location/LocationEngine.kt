@@ -207,6 +207,91 @@ class LocationEngine internal constructor(
     private val _lastAcquiredLocation = MutableStateFlow<CachedLocationSnapshot?>(null)
     val lastAcquiredLocation: StateFlow<CachedLocationSnapshot?> = _lastAcquiredLocation.asStateFlow()
 
+    private val warmUpLock = Any()
+    private var warmUpJob: kotlinx.coroutines.Job? = null
+    private var warmUpBestFix: LocationFix? = null
+
+    /**
+     * Starts a bounded, cancellation-safe GNSS warm-up STRICTLY during `SosCountdown`
+     * (NEVER call in `IDLE`). Incoming fresh fixes seed the subsequent [acquireBestFix] call
+     * and all platform listeners are guaranteed to unregister on [stopWarmUp] or timeout.
+     */
+    fun startWarmUp(
+        scope: kotlinx.coroutines.CoroutineScope,
+        maxDurationMs: Long = DEFAULT_WARMUP_MAX_DURATION_MS,
+    ) {
+        if (!capabilities.supportsLocation || !locationSource.hasLocationPermission()) return
+        val providers = locationSource.availableRaceProviders()
+        if (providers.isEmpty()) return
+        val boundedDurationMs = maxDurationMs.coerceIn(1_000L, MAX_WARMUP_DURATION_MS)
+        val previous = synchronized(warmUpLock) {
+            warmUpBestFix = null
+            val old = warmUpJob
+            warmUpJob = null
+            old
+        }
+        previous?.cancel()
+        lateinit var launched: kotlinx.coroutines.Job
+        launched = scope.launch {
+            try {
+                withTimeoutOrNull(boundedDurationMs) {
+                    locationSource.liveLocationFlow(providers).collect { candidate ->
+                        val nowNanos = clock.elapsedRealtimeNanos()
+                        if (!scorer.isAcceptableLiveFix(candidate, nowNanos)) return@collect
+                        val candidateScore = scorer.score(candidate, nowNanos)
+                        synchronized(warmUpLock) {
+                            val existing = warmUpBestFix
+                            val existingScore = if (existing != null && scorer.isAcceptableLiveFix(existing, nowNanos)) {
+                                scorer.score(existing, nowNanos)
+                            } else {
+                                Float.POSITIVE_INFINITY
+                            }
+                            if (existing == null || candidateScore < existingScore) {
+                                warmUpBestFix = candidate
+                            }
+                        }
+                    }
+                }
+            } finally {
+                synchronized(warmUpLock) {
+                    if (warmUpJob === launched) {
+                        warmUpJob = null
+                    }
+                }
+            }
+        }
+        synchronized(warmUpLock) {
+            warmUpJob = launched
+        }
+    }
+
+    /**
+     * Immediately stops any active countdown GNSS warm-up and removes all platform listeners.
+     */
+    fun stopWarmUp(clearSeedFix: Boolean = true) {
+        val toCancel = synchronized(warmUpLock) {
+            if (clearSeedFix) {
+                warmUpBestFix = null
+            }
+            val old = warmUpJob
+            warmUpJob = null
+            old
+        }
+        toCancel?.cancel()
+    }
+
+    private fun consumeFreshWarmUpFix(nowNanos: Long): LocationFix? {
+        val (jobToCancel, candidate) = synchronized(warmUpLock) {
+            val old = warmUpJob
+            warmUpJob = null
+            val seed = warmUpBestFix
+            warmUpBestFix = null
+            old to seed
+        }
+        jobToCancel?.cancel()
+        return candidate?.takeIf { scorer.isAcceptableLiveFix(it, nowNanos) }
+    }
+
     suspend fun acquireBestFix(
         windowMs: Long = DEFAULT_WINDOW_MS,
         cellTimeoutMs: Long = CellTowerReader.DEFAULT_TIMEOUT_MS,
@@ -219,13 +304,26 @@ class LocationEngine internal constructor(
         }
 
         val boundedWindowMs = windowMs.coerceIn(MIN_WINDOW_MS, MAX_WINDOW_MS)
+        val seedFix = consumeFreshWarmUpFix(clock.elapsedRealtimeNanos())
+        if (seedFix != null) {
+            val seedNowNanos = clock.elapsedRealtimeNanos()
+            if (scorer.shouldEarlyExit(seedFix, seedNowNanos, raceElapsedMs = 0L)) {
+                val outcome = seedFix.toCoordinatesOutcome(
+                    ageMs = seedFix.ageMs(seedNowNanos),
+                    isLastKnownFallback = false,
+                )
+                recordAcquiredLocation(outcome)
+                return outcome
+            }
+        }
+
         val providers = locationSource.availableRaceProviders()
 
-        // 1. Live multi-provider race with bounded 12–15s window & early exit
+        // 1. Live multi-provider race with accuracy-first window (default 25s, max 35s) & tiered early exit
         val bestLive = if (providers.isNotEmpty()) {
-            runLiveRace(providers, boundedWindowMs)
+            runLiveRace(providers, boundedWindowMs, initialBestFix = seedFix)
         } else {
-            null
+            seedFix
         }
         if (bestLive != null) {
             val ageMs = bestLive.ageMs(clock.elapsedRealtimeNanos())
@@ -234,12 +332,14 @@ class LocationEngine internal constructor(
             return outcome
         }
 
-        // 2. Fallback 2: Recent last-known fix (<= 10 minutes)
+        // 2. Fallback 2: Recent, bounded-accuracy last-known fix (<= 10 min, <= 300m)
+        //    Never preferred over a valid live fix (only reached when live race returned null).
         val nowNanos = clock.elapsedRealtimeNanos()
         val bestLastKnown = scorer.selectBest(
             candidates = locationSource.getLastKnownFixes(),
             nowElapsedRealtimeNanos = nowNanos,
             maxAgeMs = FixQualityScorer.MAX_LAST_KNOWN_AGE_MS,
+            maxAccuracyMeters = FixQualityScorer.MAX_LAST_KNOWN_ACCURACY_METERS,
         )
         if (bestLastKnown != null) {
             val outcome = bestLastKnown.fix.toCoordinatesOutcome(
@@ -276,6 +376,7 @@ class LocationEngine internal constructor(
             candidates = locationSource.getLastKnownFixes(),
             nowElapsedRealtimeNanos = nowNanos,
             maxAgeMs = FixQualityScorer.MAX_LAST_KNOWN_AGE_MS,
+            maxAccuracyMeters = FixQualityScorer.MAX_LAST_KNOWN_ACCURACY_METERS,
         )
         if (bestLastKnown != null) {
             return bestLastKnown.fix.toCoordinatesOutcome(
@@ -290,7 +391,9 @@ class LocationEngine internal constructor(
                 return when (val outcome = snapshot.outcome) {
                     is LocationOutcome.Coordinates -> {
                         val totalAgeMs = outcome.ageMs + elapsedSinceMs
-                        if (totalAgeMs in 0L..FixQualityScorer.MAX_LAST_KNOWN_AGE_MS) {
+                        if (totalAgeMs in 0L..FixQualityScorer.MAX_LAST_KNOWN_AGE_MS &&
+                            outcome.accuracyMeters <= FixQualityScorer.MAX_LAST_KNOWN_ACCURACY_METERS
+                        ) {
                             outcome.copy(
                                 ageMs = totalAgeMs,
                                 isLastKnownFallback = true,
@@ -318,10 +421,11 @@ class LocationEngine internal constructor(
     private suspend fun runLiveRace(
         providers: List<String>,
         windowMs: Long,
+        initialBestFix: LocationFix? = null,
     ): LocationFix? {
         val startElapsedMs = clock.elapsedRealtimeMs()
         val bestLock = Any()
-        var bestFix: LocationFix? = null
+        var bestFix: LocationFix? = initialBestFix
 
         try {
             withTimeoutOrNull(windowMs) {
@@ -353,7 +457,7 @@ class LocationEngine internal constructor(
                         }
                     }
 
-                    // Also re-check best candidate at the 6_000ms relaxed early-exit threshold
+                    // Re-check best candidate at the 6_000ms relaxed early-exit threshold (<= 20m)
                     val relaxedCheckJob = launch {
                         delay(FixQualityScorer.EARLY_EXIT_RELAXED_AFTER_MS)
                         val currentBest = synchronized(bestLock) { bestFix }
@@ -367,10 +471,29 @@ class LocationEngine internal constructor(
                         }
                     }
 
+                    // Re-check best candidate at the 18_000ms indoor early-exit threshold (<= 100m)
+                    val indoorCheckJob = if (windowMs > FixQualityScorer.EARLY_EXIT_INDOOR_AFTER_MS) {
+                        launch {
+                            delay(FixQualityScorer.EARLY_EXIT_INDOOR_AFTER_MS)
+                            val currentBest = synchronized(bestLock) { bestFix }
+                            if (currentBest != null) {
+                                val nowNanos = clock.elapsedRealtimeNanos()
+                                val raceElapsedMs = (clock.elapsedRealtimeMs() - startElapsedMs)
+                                    .coerceAtLeast(FixQualityScorer.EARLY_EXIT_INDOOR_AFTER_MS)
+                                if (scorer.shouldEarlyExit(currentBest, nowNanos, raceElapsedMs)) {
+                                    flowJob.cancel(EarlyExitSignal())
+                                }
+                            }
+                        }
+                    } else {
+                        null
+                    }
+
                     try {
                         flowJob.join()
                     } finally {
                         relaxedCheckJob.cancel()
+                        indoorCheckJob?.cancel()
                     }
                 }
             }
@@ -385,7 +508,9 @@ class LocationEngine internal constructor(
 
     companion object {
         const val MIN_WINDOW_MS = 12_000L
-        const val DEFAULT_WINDOW_MS = 15_000L
-        const val MAX_WINDOW_MS = 15_000L
+        const val DEFAULT_WINDOW_MS = 25_000L
+        const val MAX_WINDOW_MS = 35_000L
+        const val DEFAULT_WARMUP_MAX_DURATION_MS = 15_000L
+        const val MAX_WARMUP_DURATION_MS = 20_000L
     }
 }

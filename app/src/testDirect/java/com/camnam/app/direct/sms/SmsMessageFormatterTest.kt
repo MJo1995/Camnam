@@ -206,6 +206,30 @@ class SmsMessageFormatterTest {
         )
     }
 
+    @Test
+    fun immediateAlertsAndConfidenceTaggedCoordinatesMeetSingleSegmentAndZeroUrlBounds() {
+        for (kind in AlertKind.entries) {
+            val en = formatter.formatImmediateAlertOnly(kind, batteryPct = 45, arabic = false, failedAttempts = 3, detail = "SIM2")
+            val ar = formatter.formatImmediateAlertOnly(kind, batteryPct = 45, arabic = true, failedAttempts = 3, detail = "SIM2")
+            assertEnglishGsm7Invariants(en, "Immediate EN $kind")
+            assertArabicInvariants(ar, "Immediate AR $kind")
+        }
+        assertEnglishGsm7Invariants(formatter.formatLocationUnavailableFollowUp(arabic = false), "Unavailable EN")
+        assertArabicInvariants(formatter.formatLocationUnavailableFollowUp(arabic = true), "Unavailable AR")
+
+        val cached = formatter.formatLocationPayload(
+            sampleCoords.copy(accuracyMeters = 85f, ageMs = 240_000L, isLastKnownFallback = true),
+        )!!
+        assertTrue("Expected Last 4m label, got '$cached'", cached.contains("Last 4m"))
+        assertLocationInvariants(cached, "Cached coordinates")
+
+        val lowConf = formatter.formatLocationPayload(
+            sampleCoords.copy(accuracyMeters = 220f, ageMs = 1_000L, isLastKnownFallback = false),
+        )!!
+        assertTrue("Expected Low confidence label, got '$lowConf'", lowConf.contains("Low"))
+        assertLocationInvariants(lowConf, "Low-confidence live coordinates")
+    }
+
     private fun assertEnglishGsm7Invariants(body: String, label: String) {
         assertTrue("$label must not be blank", body.isNotBlank())
         assertTrue(

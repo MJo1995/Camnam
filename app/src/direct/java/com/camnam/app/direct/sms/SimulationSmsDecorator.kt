@@ -85,6 +85,64 @@ class SimulationSmsDecorator internal constructor(
         )
     }
 
+    override suspend fun sendImmediateAlertBatchWithDeferredLocation(
+        recipients: List<String>,
+        alertBody: String,
+        resolveLocationBody: suspend () -> String?,
+        preferredSubscriptionId: Int?,
+        shouldContinueBeforeSecond: () -> Boolean,
+    ): Map<String, SmsDispatchResult> {
+        if (isSimulationEnabled()) {
+            val results = LinkedHashMap<String, SmsDispatchResult>(recipients.size)
+            val cleanAlert = SmsEngine.sanitizeOutboundBody(alertBody)
+            if (cleanAlert.isEmpty()) {
+                for (r in recipients) results[r] = SmsDispatchResult.Failed("empty_sms_body")
+                return results
+            }
+            val validTargets = mutableListOf<Pair<String, String>>()
+            for (recipient in recipients) {
+                val normalized = SmsRateLimiter.normalizeRecipient(recipient)
+                if (normalized.isEmpty()) {
+                    results[recipient] = SmsDispatchResult.Failed("invalid_recipient")
+                } else {
+                    val target = formatSmsTarget(recipient, preferredSubscriptionId)
+                    simulationLogStore.append(
+                        category = SimulationCategory.SMS,
+                        target = target,
+                        message = cleanAlert,
+                    )
+                    validTargets += recipient to target
+                    results[recipient] = SmsDispatchResult.Simulated
+                }
+            }
+            if (validTargets.isEmpty()) return results
+            val cleanCoords = resolveLocationBody()?.let(SmsEngine::sanitizeOutboundBody).orEmpty()
+            if (cleanCoords.isNotEmpty()) {
+                if (!shouldContinueBeforeSecond()) {
+                    for ((recipient, _) in validTargets) {
+                        results[recipient] = SmsDispatchResult.Failed(SmsEngine.REASON_CANCELLED_BEFORE_SECOND)
+                    }
+                    return results
+                }
+                for ((_, target) in validTargets) {
+                    simulationLogStore.append(
+                        category = SimulationCategory.SMS,
+                        target = target,
+                        message = cleanCoords,
+                    )
+                }
+            }
+            return results
+        }
+        return delegate.sendImmediateAlertBatchWithDeferredLocation(
+            recipients = recipients,
+            alertBody = alertBody,
+            resolveLocationBody = resolveLocationBody,
+            preferredSubscriptionId = preferredSubscriptionId,
+            shouldContinueBeforeSecond = shouldContinueBeforeSecond,
+        )
+    }
+
     override suspend fun sendSingle(
         recipient: String,
         body: String,

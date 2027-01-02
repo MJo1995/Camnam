@@ -93,6 +93,60 @@ class SmsMessageFormatter @Inject constructor() {
         )
     }
 
+    /**
+     * Formats immediate SMS #1 alert before GNSS completes so emergency recipients are notified
+     * right away while accuracy-first acquisition finishes for SMS #2 (`ISS-07`).
+     */
+    fun formatImmediateAlertOnly(
+        kind: AlertKind,
+        batteryPct: Int,
+        arabic: Boolean,
+        failedAttempts: Int = 0,
+        detail: String = "",
+    ): String {
+        val safeBattery = batteryPct.coerceIn(0, 100)
+        val safeAttempts = failedAttempts.coerceIn(0, 999)
+        return if (arabic) {
+            val cleanDetail = sanitizeArabic(detail, MAX_DETAIL_AR_CHARS)
+            val base = when (kind) {
+                AlertKind.SOS -> "طوارئ! بطارية $safeBattery%. الموقع بالرسالة التالية"
+                AlertKind.LOCATE -> "تحديد موقع. بطارية $safeBattery%. الموقع بالرسالة التالية"
+                AlertKind.TRACK -> "تتبع نشط. بطارية $safeBattery%. الموقع بالرسالة التالية"
+                AlertKind.INTRUDER -> "محاولة فتح فاشلة ($safeAttempts). بطارية $safeBattery%. الموقع بالرسالة التالية"
+                AlertKind.SIM_CHANGE -> "تنبيه تغيير شريحة. بطارية $safeBattery%. الموقع بالرسالة التالية"
+                AlertKind.LOW_BATTERY -> "بطارية منخفضة $safeBattery%. الموقع بالرسالة التالية"
+            }
+            val combined = if (cleanDetail.isNotEmpty() && kind == AlertKind.SIM_CHANGE) {
+                "$base $cleanDetail"
+            } else {
+                base
+            }
+            sanitizeArabic(combined, MAX_AR_ALERT_CHARS)
+        } else {
+            val cleanDetail = sanitizeToGsm7(detail, MAX_DETAIL_EN_CHARS)
+            val base = when (kind) {
+                AlertKind.SOS -> "SOS ALERT: Emergency triggered. Battery $safeBattery%. Loc in next SMS."
+                AlertKind.LOCATE -> "LOCATE: Device status OK. Battery $safeBattery%. Loc in next SMS."
+                AlertKind.TRACK -> "TRACK: Periodic update active. Battery $safeBattery%. Loc in next SMS."
+                AlertKind.INTRUDER ->
+                    "INTRUDER: $safeAttempts failed unlock attempts. Battery $safeBattery%. Loc in next SMS."
+                AlertKind.SIM_CHANGE -> {
+                    val safeDetail = sanitizeToGsm7(cleanDetail, MAX_DETAIL_EN_CHARS)
+                    val suffix = if (safeDetail.isNotEmpty()) " ($safeDetail)" else ""
+                    "SIM ALERT: SIM changed$suffix. Battery $safeBattery%. Loc in next SMS."
+                }
+                AlertKind.LOW_BATTERY -> "LOW BATTERY: $safeBattery% remaining. Loc in next SMS."
+            }
+            sanitizeToGsm7(base, MAX_EN_ALERT_CHARS)
+        }
+    }
+
+    fun formatLocationUnavailableFollowUp(arabic: Boolean): String = if (arabic) {
+        sanitizeArabic("الموقع غير متاح حالياً (GPS/برج الاتصال).", MAX_AR_ALERT_CHARS)
+    } else {
+        sanitizeToGsm7("Location unavailable (no GPS or cell fix).", MAX_LOCATION_SMS_CHARS)
+    }
+
     fun formatLocationPayload(outcome: LocationOutcome): String? = when (outcome) {
         is LocationOutcome.Coordinates -> {
             if (!outcome.latitude.isFinite() ||
@@ -104,12 +158,30 @@ class SmsMessageFormatter @Inject constructor() {
             } else {
                 val lat = if (outcome.latitude == 0.0) 0.0 else outcome.latitude
                 val lng = if (outcome.longitude == 0.0) 0.0 else outcome.longitude
-                val formatted = if (outcome.accuracyMeters.isFinite() && outcome.accuracyMeters >= 0f) {
-                    val accuracyMeters = outcome.accuracyMeters.roundToInt().coerceAtMost(MAX_ACCURACY_METERS)
-                    String.format(Locale.US, "%.6f, %.6f (Acc %dm)", lat, lng, accuracyMeters)
+                val hasAcc = outcome.accuracyMeters.isFinite() && outcome.accuracyMeters >= 0f
+                val accuracyMeters = if (hasAcc) {
+                    outcome.accuracyMeters.roundToInt().coerceAtMost(MAX_ACCURACY_METERS)
                 } else {
-                    String.format(Locale.US, "%.6f, %.6f", lat, lng)
+                    -1
                 }
+                val isLowConfidence = hasAcc && outcome.accuracyMeters >
+                    com.camnam.app.engine.location.FixQualityScorer.LOW_CONFIDENCE_ACCURACY_METERS
+                val suffix = buildString {
+                    val parts = mutableListOf<String>()
+                    if (hasAcc) parts += "Acc ${accuracyMeters}m"
+                    if (outcome.isLastKnownFallback) {
+                        val ageMin = (outcome.ageMs.coerceAtLeast(0L) / 60_000L)
+                        parts += if (ageMin <= 0L) "Last <1m" else "Last ${ageMin}m"
+                    } else if (isLowConfidence) {
+                        parts += "Low"
+                    }
+                    if (parts.isNotEmpty()) {
+                        append(" (")
+                        append(parts.joinToString(", "))
+                        append(")")
+                    }
+                }
+                val formatted = String.format(Locale.US, "%.6f, %.6f%s", lat, lng, suffix)
                 sanitizeToGsm7(formatted, MAX_LOCATION_SMS_CHARS)
             }
         }

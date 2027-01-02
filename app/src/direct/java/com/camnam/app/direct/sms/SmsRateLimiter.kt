@@ -47,6 +47,8 @@ class SmsRateLimiter(
         val second: Reservation?,
     )
 
+    fun currentClockElapsedMs(): Long = clockElapsedMs()
+
     fun hasWindowCapacity(segments: Int): Boolean {
         if (segments <= 0 || segments > maxSegmentsPerWindow) return false
         synchronized(lock) {

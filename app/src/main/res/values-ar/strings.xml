@@ -511,15 +511,15 @@
     <string name="readiness_check_notifications_subtitle">مطلوبة لعرض حالة الخدمة الأمامية وتنبيهات الأمان.</string>
     <string name="readiness_check_location_title">الموقع الجغرافي (طوال الوقت)</string>
     <string name="readiness_check_location_subtitle_fg">الخطوة ⁦1⁩ من ⁦2⁩: امنح صلاحية الموقع الدقيق أثناء الاستخدام أولاً.</string>
-    <string name="readiness_check_location_subtitle_bg">الخطوة ⁦2⁩ من ⁦2⁩: اسمح بالموقع طوال الوقت لتتبع الطوارئ ومكافحة السرقة والشاشة مغلقة.</string>
-    <string name="readiness_check_location_subtitle_ready">تم منح الموقع الدقيق وفي الخلفية لتتبع ⁦GPS⁩ دون إنترنت.</string>
+    <string name="readiness_check_location_subtitle_bg">الخطوة ⁦2⁩ من ⁦2⁩: اسمح بالموقع طوال الوقت لتشغيل الطوارئ ومكافحة السرقة والشاشة مغلقة (دون أي استهلاك ⁦GPS⁩ في الخمول).</string>
+    <string name="readiness_check_location_subtitle_ready">تم منح الموقع الدقيق وفي الخلفية للطوارئ والشاشة مغلقة (دون أي استخدام ⁦GPS⁩ في الخمول).</string>
     <string name="readiness_check_sms_title">إرسال واستقبال رسائل ⁦SMS⁩</string>
     <string name="readiness_check_sms_subtitle">مطلوبة لتنبيهات الطوارئ دون إنترنت وأوامر مكافحة السرقة عبر ⁦SMS⁩.</string>
     <string name="readiness_check_phone_title">المكالمات وحالة شريحة ⁦SIM⁩</string>
     <string name="readiness_check_phone_subtitle">تفعّل الاتصال التلقائي للطوارئ ومعاودة الاتصال وحماية تبديل الشريحة.</string>
 
     <string name="readiness_bg_location_dialog_title">السماح بالموقع في الخلفية</string>
-    <string name="readiness_bg_location_dialog_body">تم منح الموقع أثناء الاستخدام. في الشاشة التالية، اختر «السماح طوال الوقت» حتى يتمكن ⁦CamNam⁩ من جلب موقع ⁦GPS⁩ دون إنترنت أثناء الطوارئ أو تتبع السرقة والشاشة مغلقة.</string>
+    <string name="readiness_bg_location_dialog_body">تم منح الموقع أثناء الاستخدام. في الشاشة التالية، اختر «السماح طوال الوقت» حتى يتمكن ⁦CamNam⁩ من جلب موقع ⁦GPS⁩ دون إنترنت أثناء الطوارئ أو أوامر ⁦LOCATE/TRACK⁩ أو تبديل الشريحة أو الدخيل أو انخفاض البطارية والشاشة مغلقة. يبقى ⁦GPS⁩ متوقفاً تماماً في وضع الخمول (⁦0%⁩ استهلاك بطارية).</string>
     <string name="readiness_perm_blocked_dialog_title">تتطلب الصلاحية فتح معلومات التطبيق</string>
     <string name="readiness_perm_blocked_dialog_body">منع نظام أندرويد نافذة طلب الصلاحية. افتح معلومات التطبيق &gt; الأذونات لتفعيلها يدوياً.</string>
     <string name="readiness_perm_blocked_sms_restricted_body">يقفل أندرويد ⁦15–16⁩ صلاحيات ⁦SMS⁩ للتطبيقات المثبتة خارج المتجر حتى يتم فتحها. افتح معلومات التطبيق، اضغط قائمة النقاط الثلاث، اختر «السماح بالإعدادات المقيدة»، ثم امنح صلاحية ⁦SMS⁩ من الأذونات.</string>

@@ -94,6 +94,12 @@ abstract class FlavorBindingsModule {
 
     @Binds
     @Singleton
+    abstract fun bindTrackingAlarmScheduler(
+        impl: com.camnam.app.direct.sos.AndroidTrackingAlarmScheduler,
+    ): com.camnam.app.direct.sos.TrackingAlarmScheduler
+
+    @Binds
+    @Singleton
     abstract fun bindDeviceAdminGateway(impl: DirectDeviceAdminGateway): DeviceAdminGateway
 
     @Binds

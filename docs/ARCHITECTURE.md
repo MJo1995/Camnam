@@ -527,19 +527,22 @@ sealed interface LocationOutcome {
    - **API 31–36:** Concurrently registers listeners on `LocationManager.FUSED_PROVIDER` and `LocationManager.GPS_PROVIDER` (whichever are enabled; degrades cleanly to `GPS_PROVIDER` on non-GMS AOSP devices).
    - **API 29–30:** Concurrently registers listeners on `LocationManager.GPS_PROVIDER` and `LocationManager.NETWORK_PROVIDER` (whichever are enabled).
    - Listeners execute on a dedicated `HandlerThread` (`camnam-loc`) bridged into a `callbackFlow` with guaranteed `removeUpdates()` in `awaitClose`.
-2. **Bounded 12–15s Best-Fix Window:**
-   - Window duration defaults to `15_000ms` (configurable `12_000..15_000ms`).
-   - Every candidate `Location` is filtered for freshness using monotonic `elapsedRealtimeNanos` (`ageMs = (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos) / 1_000_000L`), rejecting fixes older than `30_000ms` during the live race.
+2. **Accuracy-First Best-Fix Window & Countdown Warm-Up (`ISS-07` / `DEC-04`):**
+   - Window duration defaults to `25_000ms` (configurable `12_000..35_000ms`) so offline indoor GNSS cold starts have sufficient time to lock.
+   - During `SosCountdown` only (never in `IDLE`), `LocationEngine.startWarmUp()` primes platform providers and feeds any fresh lock directly into `acquireBestFix()`, tearing down immediately on cancel or timeout.
+   - Every candidate `Location` is filtered for freshness using monotonic `elapsedRealtimeNanos` (`ageMs <= 30_000ms`) and bounded accuracy (`<= 500m` live; `<= 300m` last-known), rejecting wildly coarse readings while preserving accurate `~100m` indoor locks over Cell ID.
    - `FixQualityScorer` computes a composite score: `score = accuracyMeters + (ageMs / 1000f) * 2.0f` (lower is better).
-3. **Early Exit:**
-   - The race terminates immediately and unregisters all listeners as soon as a fresh fix (`ageMs <= 10_000ms`) achieves `accuracyMeters <= 15.0f` (or `<= 20.0f` after `6_000ms` elapsed).
+3. **Tiered Early Exit:**
+   - High-precision fresh fix (`ageMs <= 10_000ms`, `accuracyMeters <= 15.0f`) exits immediately.
+   - Good fresh fix (`ageMs <= 10_000ms`, `accuracyMeters <= 20.0f`) exits once `6_000ms` elapsed.
+   - Usable indoor fix (`ageMs <= 15_000ms`, `accuracyMeters <= 100.0f`) exits once `18_000ms` elapsed.
 4. **Deterministic Fallback Chain:**
-   - **Fallback 1 (Best Live Candidate):** Return the lowest-score fix collected before window timeout.
-   - **Fallback 2 (Recent Last-Known):** Query `getLastKnownLocation()` across all enabled providers; accept the best fix with `ageMs <= 600_000ms` (10 minutes).
+   - **Fallback 1 (Best Live Candidate):** Return the lowest-score live fix collected before window timeout (never overridden by stale cache).
+   - **Fallback 2 (Recent Last-Known):** Query `getLastKnownLocation()` across all enabled providers; accept the best fix with `ageMs <= 600_000ms` (10 minutes) and `accuracyMeters <= 300m`, labeled `(Acc Xm, Last Ym)` in SMS #2.
    - **Fallback 3 (Raw Cell Tower Snapshot):** Call `TelephonyManager.requestCellInfoUpdate()` (API 29+) with a `2_000ms` timeout (falling back to `getAllCellInfo()`) and extract the registered serving cell (`isRegistered == true`) across `CellInfoNr`, `CellInfoLte`, `CellInfoWcdma`, and `CellInfoGsm` (`MCC`, `MNC`, `LAC/TAC`, `CellID`).
-5. **Battery Invariant Enforcement:**
-   - Single-shot calls (`acquireBestFix()`) always unregister listeners in `finally`.
-   - Active tracking sessions (`SosTrackingService` / SMS Track, max 2 hours) schedule spaced single-shot acquisitions (configurable `5 / 10 / 15` minutes) rather than holding a continuous high-frequency GPS stream.
+5. **Battery & Deep-Doze Invariant Enforcement (`ISS-11`):**
+   - Single-shot calls (`acquireBestFix()`) and countdown warm-ups always unregister listeners in `finally`.
+   - Active tracking sessions (`SosTrackingService` / SMS Track, hard immutable 2-hour cap) schedule spaced single-shot acquisitions (`5 / 10 / 15` minutes) via Doze-safe `AlarmManager` (`TrackingAlarmScheduler` using `setExactAndAllowWhileIdle` / `setAndAllowWhileIdle` on `ELAPSED_REALTIME_WAKEUP`), cancelling all alarms immediately on stop, expiry, or service destruction (zero idle alarms, zero continuous GPS stream).
 
 ---
 

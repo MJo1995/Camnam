@@ -51,7 +51,9 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -201,6 +203,7 @@ class SosTrackingRunner(
     private val isKindStillActive: (TrackingKind) -> Boolean = { true },
     private val onSosDeliveryOutcome: (deliveredCount: Int, failedCount: Int) -> Unit = { _, _ -> },
     private val onDiagnosticError: (tag: String, Throwable) -> Unit = { _, _ -> },
+    private val alarmScheduler: TrackingAlarmScheduler? = null,
 ) {
     private val stateLock = Any()
     private val wakeLockStateLock = Any()
@@ -282,8 +285,10 @@ class SosTrackingRunner(
                         ?.takeIf { it.isNotEmpty() }
                     val normalizedNewSubId = request.antiTheftSubId?.takeIf(SmsEngine::isConcreteSubscriptionId)
 
-                    if (existing != null && activeJobs[request.kind]?.isActive == true) {
-                        val existingNormSender = existing.antiTheftSender
+                    val existingActive = existing != null &&
+                        (alarmScheduler != null || activeJobs[request.kind]?.isActive == true)
+                    if (existingActive) {
+                        val existingNormSender = existing!!.antiTheftSender
                             ?.let(SmsRateLimiter::normalizeRecipient)
                             ?.takeIf { it.isNotEmpty() }
                         val senderChanged = normalizedNewSender != null && normalizedNewSender != existingNormSender
@@ -321,6 +326,7 @@ class SosTrackingRunner(
         }
 
         if (expiredOutsideLock) {
+            alarmScheduler?.cancel(request.kind)
             onSessionExpired(request.kind)
             if (allStoppedOutsideLock) {
                 onAllSessionsStopped()
@@ -329,18 +335,130 @@ class SosTrackingRunner(
         }
 
         oldJob?.cancel()
+        alarmScheduler?.cancel(request.kind)
 
+        if (alarmScheduler != null) {
+            if (request.sendImmediately) {
+                launchAlarmDrivenCycle(snapshotToRun)
+            } else {
+                scheduleNextAlarmOrExpire(snapshotToRun)
+            }
+        } else {
+            val job = scope.launch {
+                runLoop(snapshotToRun, sendImmediately = request.sendImmediately)
+            }
+            synchronized(stateLock) {
+                if (activeDeadlines[request.kind]?.runId == snapshotToRun.runId) {
+                    activeJobs[request.kind] = job
+                } else {
+                    job.cancel()
+                }
+            }
+        }
+        return snapshotToRun
+    }
+
+    /**
+     * Entrypoint invoked by [TrackingAlarmReceiver] -> [SosTrackingService] when an OS Doze-safe
+     * alarm fires for [kind]. Re-validates the immutable 2-hour cap before running a bounded cycle.
+     */
+    fun onAlarmTick(kind: TrackingKind) {
+        val currentSession = synchronized(stateLock) {
+            val session = activeDeadlines[kind] ?: return
+            if (activeJobs[kind]?.isActive == true) {
+                // A cycle for this kind is already executing; skip duplicate concurrent run.
+                return
+            }
+            session
+        }
+        val remainingMs = computeRemainingMs(currentSession)
+        if (remainingMs <= 0L) {
+            val shouldStopService = synchronized(stateLock) {
+                if (activeDeadlines[kind]?.runId == currentSession.runId) {
+                    activeDeadlines.remove(kind)
+                    activeJobs.remove(kind)
+                }
+                isEmptyLocked()
+            }
+            alarmScheduler?.cancel(kind)
+            onSessionExpired(kind)
+            if (shouldStopService) {
+                onAllSessionsStopped()
+            }
+            return
+        }
+        launchAlarmDrivenCycle(currentSession)
+    }
+
+    private fun launchAlarmDrivenCycle(session: TrackingRunSnapshot) {
         val job = scope.launch {
-            runLoop(snapshotToRun, sendImmediately = request.sendImmediately)
+            try {
+                executeSingleCycle(session)
+            } catch (ce: CancellationException) {
+                throw ce
+            } finally {
+                val latest = synchronized(stateLock) {
+                    val active = activeDeadlines[session.kind]?.takeIf { it.runId == session.runId }
+                    if (activeJobs[session.kind] === coroutineContext[Job]) {
+                        activeJobs.remove(session.kind)
+                    }
+                    active
+                }
+                if (latest != null) {
+                    scheduleNextAlarmOrExpire(latest)
+                } else {
+                    alarmScheduler?.cancel(session.kind)
+                    val shouldStop = synchronized(stateLock) { isEmptyLocked() }
+                    releaseWakeLockIfIdle()
+                    if (shouldStop) {
+                        onAllSessionsStopped()
+                    }
+                }
+            }
         }
         synchronized(stateLock) {
-            if (activeDeadlines[request.kind]?.runId == snapshotToRun.runId) {
-                activeJobs[request.kind] = job
+            if (activeDeadlines[session.kind]?.runId == session.runId) {
+                activeJobs[session.kind] = job
             } else {
                 job.cancel()
             }
         }
-        return snapshotToRun
+    }
+
+    private fun scheduleNextAlarmOrExpire(session: TrackingRunSnapshot) {
+        val remainingMs = computeRemainingMs(session)
+        if (remainingMs <= 0L) {
+            val shouldStopService = synchronized(stateLock) {
+                if (activeDeadlines[session.kind]?.runId == session.runId) {
+                    activeDeadlines.remove(session.kind)
+                    activeJobs.remove(session.kind)
+                }
+                isEmptyLocked()
+            }
+            alarmScheduler?.cancel(session.kind)
+            onSessionExpired(session.kind)
+            releaseWakeLockIfIdle()
+            if (shouldStopService) {
+                onAllSessionsStopped()
+            }
+            return
+        }
+        val nextDelayMs = minOf(session.intervalMs, remainingMs)
+        val triggerAtElapsedMs = saturatingAdd(elapsedClockMs(), nextDelayMs)
+        val scheduled = alarmScheduler?.scheduleNextCycle(session.kind, triggerAtElapsedMs) == true
+        if (!scheduled) {
+            // Fallback to coroutine delay only if AlarmManager is unavailable on an exotic device.
+            val fallbackJob = scope.launch {
+                runLoop(session, sendImmediately = false)
+            }
+            synchronized(stateLock) {
+                if (activeDeadlines[session.kind]?.runId == session.runId) {
+                    activeJobs[session.kind] = fallbackJob
+                } else {
+                    fallbackJob.cancel()
+                }
+            }
+        }
     }
 
     fun stop(kind: TrackingKind) {
@@ -352,6 +470,7 @@ class SosTrackingRunner(
             val removedAnything = removedDeadline || jobToCancel != null
             shouldNotifyAllStopped = removedAnything && isEmptyLocked()
         }
+        alarmScheduler?.cancel(kind)
         jobToCancel?.cancel()
         releaseWakeLockIfIdle()
         if (shouldNotifyAllStopped) {
@@ -366,6 +485,7 @@ class SosTrackingRunner(
             jobs = activeJobs.values.toList()
             activeJobs.clear()
         }
+        alarmScheduler?.cancelAll()
         for (job in jobs) {
             job.cancel()
         }
@@ -456,30 +576,38 @@ class SosTrackingRunner(
                 onDiagnosticError(TAG_SOS_TRACKING, t)
                 ConfigPreferences(safeSimulationModeEnabled = true)
             }
-            val location = acquireLocation()
             if (!isRunStillActive(session)) return
             val batteryPct = runCatching { batteryPctProvider() }.getOrDefault(0).coerceIn(0, 100)
-            val pair = smsMessageFormatter.formatLocationAlert(
-                kind = if (session.kind == TrackingKind.SOS) AlertKind.SOS else AlertKind.TRACK,
-                location = location,
-                batteryPct = batteryPct,
-                arabic = config.smsArabicTemplateEnabled,
-            )
+            val arabic = config.smsArabicTemplateEnabled
 
             when (session.kind) {
                 TrackingKind.SOS -> {
                     val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
-                    var deliveredCount = 0
-                    var failedCount = 0
-                    for (contact in contacts) {
-                        if (!isRunStillActive(session)) break
-                        val result = smsDispatchGateway.sendAlertPair(
-                            recipient = contact.phone,
-                            alertBody = pair.alertBody,
-                            coordinateBody = pair.locationBody,
+                    if (contacts.isEmpty()) return
+                    // Decoupled SOS dispatch (`ISS-07`): fire SMS #1 immediately while running
+                    // accuracy-first GNSS concurrently for SMS #2!
+                    val immediateAlert = smsMessageFormatter.formatImmediateAlertOnly(
+                        kind = AlertKind.SOS,
+                        batteryPct = batteryPct,
+                        arabic = arabic,
+                    )
+                    val outcomes = coroutineScope {
+                        val locationDeferred = async { acquireLocation() }
+                        smsDispatchGateway.sendImmediateAlertBatchWithDeferredLocation(
+                            recipients = contacts.map { it.phone },
+                            alertBody = immediateAlert,
+                            resolveLocationBody = {
+                                val loc = locationDeferred.await()
+                                smsMessageFormatter.formatLocationPayload(loc)
+                                    ?: smsMessageFormatter.formatLocationUnavailableFollowUp(arabic)
+                            },
                             preferredSubscriptionId = null,
                             shouldContinueBeforeSecond = { isRunStillActive(session) },
                         )
+                    }
+                    var deliveredCount = 0
+                    var failedCount = 0
+                    for (result in outcomes.values) {
                         recordSmsResult(result)
                         when (result) {
                             SmsDispatchResult.Sent,
@@ -499,7 +627,14 @@ class SosTrackingRunner(
                 TrackingKind.ANTI_THEFT -> {
                     val recipient = session.antiTheftSender?.takeIf { it.isNotBlank() } ?: return
                     val subId = session.antiTheftSubId?.takeIf(SmsEngine::isConcreteSubscriptionId)
+                    val location = acquireLocation()
                     if (!isRunStillActive(session)) return
+                    val pair = smsMessageFormatter.formatLocationAlert(
+                        kind = AlertKind.TRACK,
+                        location = location,
+                        batteryPct = batteryPct,
+                        arabic = arabic,
+                    )
                     val result = smsDispatchGateway.sendAlertPair(
                         recipient = recipient,
                         alertBody = pair.alertBody,
@@ -579,6 +714,7 @@ class SosTrackingRunner(
                 activeJobs.remove(kind)
             }
         }
+        alarmScheduler?.cancel(kind)
         onSessionExpired(kind)
     }
 
@@ -642,6 +778,9 @@ class SosTrackingService : Service() {
 
     @Inject
     lateinit var wakeLockPort: TrackingWakeLockPort
+
+    @Inject
+    lateinit var alarmScheduler: TrackingAlarmScheduler
 
     @Inject
     lateinit var configPreferencesRepo: ConfigPreferencesRepo
@@ -727,6 +866,7 @@ class SosTrackingService : Service() {
                     throwable = throwable,
                 )
             },
+            alarmScheduler = alarmScheduler,
         )
     }
 
@@ -806,6 +946,19 @@ class SosTrackingService : Service() {
                 }
             }
 
+            ACTION_TRACKING_ALARM_TICK -> {
+                val rawKind = intent.getStringExtra(EXTRA_TRACKING_KIND)
+                val targetKind = TrackingKind.entries.firstOrNull { it.name == rawKind }
+                if (targetKind != null && targetKind in runner.activeKinds()) {
+                    runner.onAlarmTick(targetKind)
+                } else {
+                    if (targetKind != null) {
+                        alarmScheduler.cancel(targetKind)
+                    }
+                    stopIfEmpty(startId)
+                }
+            }
+
             ACTION_SAFE_STOP_FROM_NOTIFICATION -> {
                 safetyCoordinator.dispatch(
                     SafetyEvent.UiSafeStop(elapsedMs = SystemClock.elapsedRealtime()),
@@ -838,6 +991,7 @@ class SosTrackingService : Service() {
 
     override fun onDestroy() {
         completeAllStartConfirmations(false)
+        alarmScheduler.cancelAll()
         runner.stopAll()
         serviceScope.cancel()
         ServiceCompatExt.stopForegroundCompat(this, removeNotification = true)
@@ -1013,6 +1167,7 @@ class SosTrackingService : Service() {
 
         const val ACTION_START_SOS_TRACKING = "com.camnam.app.direct.sos.ACTION_START_SOS_TRACKING"
         const val ACTION_START_ANTI_THEFT_TRACKING = "com.camnam.app.direct.sos.ACTION_START_ANTI_THEFT_TRACKING"
+        const val ACTION_TRACKING_ALARM_TICK = "com.camnam.app.direct.sos.ACTION_TRACKING_ALARM_TICK"
         const val ACTION_STOP_TRACKING = "com.camnam.app.direct.sos.ACTION_STOP_TRACKING"
         const val ACTION_SAFE_STOP_FROM_NOTIFICATION = "com.camnam.app.direct.sos.ACTION_SAFE_STOP_FROM_NOTIFICATION"
 
@@ -1108,6 +1263,16 @@ class SosTrackingService : Service() {
                 }
                 runCatching { context.startService(intent) }
             }
+        }
+
+        fun dispatchAlarmTick(context: Context, kind: TrackingKind) {
+            val intent = Intent(context, SosTrackingService::class.java).apply {
+                action = ACTION_TRACKING_ALARM_TICK
+                putExtra(EXTRA_TRACKING_KIND, kind.name)
+            }
+            // Only wake an already-running location FGS; never escalate a stale tick to
+            // startForegroundService without an active session (avoids FGS 5s SLA crash).
+            runCatching { context.startService(intent) }
         }
     }
 }

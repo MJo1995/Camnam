@@ -379,6 +379,86 @@ class LocationEngineTest {
         assertEquals(1, source.registeredCount)
     }
 
+    @Test
+    fun countdownWarmUpSeedsImmediateHighPrecisionAcquireAndCleansUpOnCancel() = runTest {
+        val clock = TestLocationClock(this)
+        val source = FakePlatformLocationSource(
+            clock = clock,
+            emitScript = { emit ->
+                delay(1_000L)
+                emit(fix(accuracy = 11f, ageMs = 0L, provider = "gps"))
+                delay(20_000L)
+            },
+        )
+        val engine = createEngine(source, clock = clock)
+
+        // 1. Countdown warm-up receives 11m lock -> acquireBestFix exits immediately at 0 additional race time!
+        engine.startWarmUp(scope = backgroundScope, maxDurationMs = 10_000L)
+        advanceTimeBy(2_000L)
+        runCurrent()
+        assertEquals(1, source.registeredCount)
+
+        val timeBeforeAcquire = currentTime
+        val outcome = engine.acquireBestFix(windowMs = 25_000L)
+        runCurrent()
+        assertTrue(outcome is LocationOutcome.Coordinates)
+        val coords = outcome as LocationOutcome.Coordinates
+        assertEquals(11f, coords.accuracyMeters, 0.01f)
+        assertFalse(coords.isLastKnownFallback)
+        assertEquals("Warm-up 11m fix should exit immediately without re-waiting", timeBeforeAcquire, currentTime)
+        assertEquals("Warm-up listener must be unregistered cleanly", source.registeredCount, source.removedCount)
+
+        // 2. Cancelled countdown stops warm-up with zero leaked listeners.
+        engine.startWarmUp(scope = backgroundScope, maxDurationMs = 10_000L)
+        runCurrent()
+        engine.stopWarmUp()
+        runCurrent()
+        assertEquals(source.registeredCount, source.removedCount)
+    }
+
+    @Test
+    fun indoor95mFixEarlyExitsAt18sWithin25sWindowAndCoarseCacheFallsBackToCell() = runTest {
+        val clock = TestLocationClock(this)
+        // 1. Indoor ~95m fix arrives at 4s inside 25s window -> waits until 18s for better lock, then returns 95m (beats Cell ID!).
+        val indoorSource = FakePlatformLocationSource(
+            clock = clock,
+            emitScript = { emit ->
+                delay(4_000L)
+                emit(fix(accuracy = 95f, ageMs = 0L, provider = "fused"))
+                delay(30_000L)
+            },
+        )
+        val cell = LocationOutcome.CellTowerFallback("LTE", "602", "02", 1234, 56789L, -88)
+        val indoorEngine = createEngine(indoorSource, cellReader = FakeCellTowerReader(cell), clock = clock)
+
+        val indoorOutcome = indoorEngine.acquireBestFix() // default 25_000L window
+        assertTrue(indoorOutcome is LocationOutcome.Coordinates)
+        assertEquals(95f, (indoorOutcome as LocationOutcome.Coordinates).accuracyMeters, 0.01f)
+        assertFalse(indoorOutcome.isLastKnownFallback)
+        assertEquals(18_000L, currentTime)
+        assertEquals(1, indoorSource.removedCount)
+
+        // 2. Extreme coarse >300m cached fix is rejected in favor of serving Cell Tower fallback.
+        val coarseCacheSource = FakePlatformLocationSource(
+            clock = clock,
+            emitScript = { delay(30_000L) },
+            lastKnownProvider = { nowNanos ->
+                listOf(
+                    LocationFix(
+                        latitude = 30.04,
+                        longitude = 31.23,
+                        accuracyMeters = 450f,
+                        provider = "network",
+                        elapsedRealtimeNanos = nowNanos - 30_000L * 1_000_000L,
+                    ),
+                )
+            },
+        )
+        val cellEngine = createEngine(coarseCacheSource, cellReader = FakeCellTowerReader(cell), clock = clock)
+        val fallbackOutcome = cellEngine.acquireBestFix(windowMs = 12_000L)
+        assertEquals(cell, fallbackOutcome)
+    }
+
     private fun TestScope.createEngine(
         source: FakePlatformLocationSource,
         cellReader: CellTowerReader = FakeCellTowerReader(null),
