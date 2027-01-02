@@ -684,18 +684,20 @@ class PowerTriggerEngine(
 
 | Component | Flavor | Type / `foregroundServiceType` | `exported` | Permission Guard / Launch Mechanism | Lifecycle & Role |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `MainActivity` | `main` | Activity (`singleTask`) | `true` | `MAIN` / `LAUNCHER` + Pinned Shortcuts | Compose UI host; excluded from Recents dynamically only during Recording/SOS. |
-| `WatchdogService` | `main` | Service (`specialUse`) | `false` | `FOREGROUND_SERVICE_SPECIAL_USE`; started by `MainActivity` or `BootCompletedReceiver` | `START_STICKY`, `stopWithTask="false"`. In `direct`, runs persistently 24/7 hosting `ChargerConnectionReceiver`, `ACTION_SCREEN_ON/OFF`, `BatteryAlertGateway` (two-stage `ACTION_BATTERY_LOW`), and `SimMonitorGateway` (`OnSubscriptionsChangedListener`). In `play`, runs **on-demand ONLY while Charger Unplug Alarm is armed** (stops itself immediately when disarmed to satisfy Google Play `specialUse` policy and keep idle battery at `0%`). Also hosts `SirenStrobeEngine` fallback if `AlarmService` hits API 31+ BG FGS restrictions. Zero polling, zero idle WakeLock. |
-| `RecordingService` | `main` | Service (`camera\|microphone`) | `false` | Started by `SafetyCoordinator` (direct from UI/Tile/Widget or via `LockScreenTrampolineActivity`) | Calls `ServiceCompat.startForeground` with `CAMERA \| MICROPHONE` (or `CAMERA` only if audio disabled). Owns `RecordingEngine` + chronometer notification. |
-| `AlarmService` | `main` | Service (`mediaPlayback`) | `false` | Started by `SafetyCoordinator` on Manual Siren, Safety Timer (`play`), Charger Unplug, or SMS `ALARM` | Plays `USAGE_ALARM` siren (DND override if granted) + `CameraManager.setTorchMode` strobe. If background start throws `ForegroundServiceStartNotAllowedException` (e.g., `play` on `ACTION_POWER_DISCONNECTED`), `SafetyCoordinator` falls back cleanly to playing `SirenStrobeEngine` inside already-running `WatchdogService`. |
+| `MainActivity` | `main` | Activity (`singleTask`) | `true` | `MAIN` / `LAUNCHER` | Compose UI host; excluded from Recents dynamically only during Recording/SOS. Diff-gates foreground external surface sync via `ExternalSurfaceSyncCoordinator.syncIfChanged()` (`ISS-16`). |
+| `WatchdogService` | `main` | Service (`specialUse`) | `false` | `FOREGROUND_SERVICE_SPECIAL_USE`; started by `MainActivity` or `BootCompletedReceiver` | `START_STICKY`, `stopWithTask="false"`. In `direct`, runs persistently 24/7 hosting `ChargerConnectionReceiver`, `ACTION_SCREEN_ON/OFF` (with background-safe `HapticCompat` confirmation on 4x Power triggers), `BatteryAlertGateway` (two-stage `ACTION_BATTERY_LOW`), and `SimMonitorGateway` (`OnSubscriptionsChangedListener`). In `play`, runs **on-demand ONLY while Charger Unplug Alarm is armed** (stops itself immediately when disarmed to satisfy Google Play `specialUse` policy and keep idle battery at `0%`). Wraps notification context via `LocaleCompat.wrapContextForLocale(...)` (`ISS-09`). Also hosts `SirenStrobeEngine` fallback if `AlarmService` hits API 31+ BG FGS restrictions. Zero polling, zero idle WakeLock. |
+| `RecordingService` | `main` | Service (`camera\|microphone`) | `false` | Started by `SafetyCoordinator` (direct from UI/Tile/Widget or via `LockScreenTrampolineActivity`) | Calls `ServiceCompat.startForeground` with `CAMERA \| MICROPHONE` (or `CAMERA` only if audio disabled). Owns `RecordingEngine` + locale-wrapped chronometer notification (`ISS-09`). |
+| `AlarmService` | `main` | Service (`mediaPlayback`) | `false` | Started by `SafetyCoordinator` on Manual Siren, Safety Timer (`play`), Charger Unplug, or SMS `ALARM` | Plays `USAGE_ALARM` siren (DND override if granted) + `CameraManager.setTorchMode` strobe with locale-wrapped notifications (`ISS-09`). If background start throws `ForegroundServiceStartNotAllowedException` (e.g., `play` on `ACTION_POWER_DISCONNECTED`), `SafetyCoordinator` falls back cleanly to playing `SirenStrobeEngine` inside already-running `WatchdogService`. |
 | `ChargerAlarmActivity` | `main` | Activity (Lock-Screen Dismiss) | `false` | `direct`: Full-Screen Intent (`USE_FULL_SCREEN_INTENT`); `play`: High-Priority Notification tap | `showWhenLocked="true"`, `turnScreenOn="true"`, `FLAG_SECURE`, `excludeFromRecents="true"`. Requires Biometric/PIN (`UiDismissChargerAlarmAuthenticated`) to silence `ChargerAlarm`. |
-| `SosTrackingService` | `direct` | Service (`location`) | `false` | Started by `SafetyCoordinator` (via Trampoline/overlay if screen locked; holds `ACCESS_BACKGROUND_LOCATION`) | Runs spaced `LocationEngine` fixes (`5/10/15 min`) up to 2 hours, dispatches periodic SOS/Track SMS, stops on `SAFE_STOP` or `STOP`. |
+| `SosTrackingService` | `direct` | Service (`location`) | `false` | Started by `SafetyCoordinator` (via silent `1x1` transient overlay or Trampoline fallback; holds `ACCESS_BACKGROUND_LOCATION`) | Runs Doze-safe `AlarmManager` + `LocationEngine` fixes (`5/10/15 min`) up to 2 hours, dispatches periodic SOS/Track SMS automatically matching active app locale (`DEC-03`, `ISS-08`), wraps notification/plurals via `LocaleCompat.wrapContextForLocale(...)` (`ISS-09`), stops on `SAFE_STOP` or `STOP`. |
 | `CamNamTileService` | `main` | `TileService` | `true` | `android.permission.BIND_QUICK_SETTINGS_TILE` | Toggles Quick Stealth Recording; uses `TileCompat.startActivityAndCollapse()` (`PendingIntent` on API 34+). |
-| `QuickRecordWidgetProvider` | `main` | `AppWidgetProvider` | `true` | `APPWIDGET_UPDATE` (`RemoteViews`) | Neutral 1x1/2x1 home widget toggling `WidgetQuickRecordToggle`. |
-| `Sos3TapWidgetProvider` | `direct` | `AppWidgetProvider` | `true` | `APPWIDGET_UPDATE` (`RemoteViews`) | 2x1 3-tap progress-dot widget (`2000ms` reset window) dispatching `WidgetSos3TapTriggered`. |
+| `QuickRecordWidgetProvider` | `main` | `AppWidgetProvider` | `true` | `APPWIDGET_UPDATE` (`RemoteViews`) | Neutral `1x1` (`56dp x 48dp`) home widget; click PendingIntent targets non-exported `QuickRecordWidgetActionReceiver` (`ISS-06`). |
+| `QuickRecordWidgetActionReceiver` | `main` | BroadcastReceiver | `false` | Explicit `<intent-filter>` (`TOGGLE_RECORD`) | Handles Quick Record widget tap (`enforceIntentFilter` compliant, anti-spoofing), triggers `HapticCompat.performConfirmClick`, dispatches `WidgetQuickRecordToggle`. |
+| `Sos3TapWidgetProvider` | `direct` | `AppWidgetProvider` | `true` | `APPWIDGET_UPDATE` (`RemoteViews`) | `1x1` (`56dp x 48dp`, `DEC-01`) 3-tap progress-dot widget (`2000ms` reset window); click/reset PendingIntents target non-exported `Sos3TapWidgetActionReceiver` (`ISS-06`). |
+| `Sos3TapWidgetActionReceiver` | `direct` | BroadcastReceiver | `false` | Explicit `<intent-filter>` (`SOS_TAP`, `SOS_RESET`) | Handles 3-Tap SOS widget taps & reset timeouts (`enforceIntentFilter` compliant, anti-spoofing); triggers `performLightTick` on taps 1–2 and `performEmergencyConfirm` on tap 3 (`ISS-12`), dispatching `WidgetSos3TapTriggered`. |
 | `BootCompletedReceiver` | `main` | BroadcastReceiver | `true` | `BOOT_COMPLETED`, `MY_PACKAGE_REPLACED` (`directBootAware="false"`) | Starts `WatchdogService` (`specialUse` only, catching `ForegroundServiceStartNotAllowedException`) unconditionally in `direct` and ONLY if `charger_alarm_armed == true` in `play`; triggers `ProcessRestartReconcile` (re-arming `SafetyTimer`, recovering `vault/staging/`), and invokes `SimMonitorGateway.verifyActiveSims()` (`direct` only). |
 | `SafetyTimerAlarmReceiver` | `main` | BroadcastReceiver | `false` | Fired by `AlarmManager` exact alarm `PendingIntent` | Alerts user on main timer expiry; escalates on grace expiry to P2 `SosActive` (`direct`) or P2 `SafetyTimerAlarm` (`play`). |
-| `LockScreenTrampolineActivity` | `direct` | Activity (`1x1` transparent) | `false` | Launched internally from `WatchdogService` / `SmsCommandReceiver` when `SYSTEM_ALERT_WINDOW` is granted | Isolated invisible trampoline promoting `RecordingService` (`camera\|microphone`) or `SosTrackingService` (`location`) legally on Android 14–16 from locked screen. |
+| `LockScreenTrampolineActivity` | `direct` | Activity (`1x1` transparent) | `false` | Launched internally from `WatchdogService` / `SmsCommandReceiver` when `SYSTEM_ALERT_WINDOW` is granted | Isolated invisible trampoline promoting `RecordingService` (`camera\|microphone`) legally on Android 14–16 from locked screen, and fallback for `SosTrackingService` (`location`) if silent `1x1` transient overlay fails (`ISS-12`). |
 | `RecoveryLockActivity` | `direct` | Activity (Full-Screen Intent) | `false` | Launched via `USE_FULL_SCREEN_INTENT` notification on SMS `LOCK` command | `showWhenLocked="true"`, `turnScreenOn="true"`, `FLAG_SECURE`, displays owner's recovery contact number over lock screen. |
 | `SmsCommandReceiver` | `direct` | BroadcastReceiver | `true` | `android.permission.BROADCAST_SMS` (`SMS_RECEIVED`) | Uses `goAsync()`, parses/authenticates SMS via `SmsCommandParser`, forwards command + `subscriptionId` to `SafetyCoordinator`. |
 | `CamNamDeviceAdminReceiver` | `direct` | `DeviceAdminReceiver` | `true` | `android.permission.BIND_DEVICE_ADMIN` | Overrides 3-arg `onPasswordFailed(context, intent, user)` / `onPasswordSucceeded(context, intent, user)` verifying `user == Process.myUserHandle()` (ignores Work Profile failures; triggers Intruder Alert on 3rd consecutive failure); backs `lockNow()` and uninstall hardening. |
@@ -711,10 +713,11 @@ On Android 14–16 (API 34–36), two distinct OS restrictions apply to backgrou
 
 CamNam solves this cleanly in `src/direct` when `Settings.canDrawOverlays(context)` (`SYSTEM_ALERT_WINDOW`) is granted:
 
-1. **Trigger Arrival:** `WatchdogService` detects 4x Power Button presses (or `SmsCommandReceiver` receives `LOCATE`/`TRACK`) while the device is locked.
-2. **Trampoline Launch:** `DirectTrampolineLaunchGateway` creates an **explicit** `Intent` targeting `LockScreenTrampolineActivity` with `FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_NO_ANIMATION | FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS` and a short-lived opaque `requestToken` (never passing nested `Intent` extras, ensuring full Android 16 Intent Redirection compliance).
+1. **Trigger Arrival:** `WatchdogService` detects 4x Power Button presses (or `SmsCommandReceiver` receives `LOCATE`/`TRACK`, or 3-Tap SOS widget fires) from background or locked screen.
+2. **Silent Overlay-First for Location FGS (`ISS-12`):** For `StartSosTracking` and `StartAntiTheftTracking`, `DirectTrampolineLaunchGateway` ALWAYS attempts a transient `1x1` transparent `TYPE_APPLICATION_OVERLAY` window first (removed unconditionally in `finally`) whenever `canDrawOverlays()` is true, preventing unnecessary `LockScreenTrampolineActivity` UI flashes across API 29–36 (screen on or off). Only if the silent overlay fails does it fall back to `LockScreenTrampolineActivity`.
+3. **Trampoline Launch (Recording & Location Fallback):** `DirectTrampolineLaunchGateway` creates an **explicit** `Intent` targeting `LockScreenTrampolineActivity` with `FLAG_ACTIVITY_NEW_TASK | FLAG_ACTIVITY_NO_ANIMATION | FLAG_ACTIVITY_EXCLUDE_FROM_RECENTS` and a short-lived opaque `requestToken` (never passing nested `Intent` extras, ensuring full Android 16 Intent Redirection compliance).
    - If launched via `PendingIntent` on API 34+, `BalCompat` attaches `ActivityOptions.setPendingIntentBackgroundActivityStartMode(MODE_BACKGROUND_ACTIVITY_START_ALLOWED)` (and `setPendingIntentCreatorBackgroundActivityStartMode` on API 35+).
-3. **Invisible `1x1` Window Configuration (`LockScreenTrampolineActivity.onCreate`):**
+4. **Invisible `1x1` Window Configuration (`LockScreenTrampolineActivity.onCreate`):**
    - Theme: `@style/Theme.CamNam.Trampoline` (`windowIsTranslucent = true`, `windowBackground = @android:color/transparent`, `windowNoTitle = true`, `windowAnimationStyle = @null`).
    - Manifest: `android:exported="false"`, `android:excludeFromRecents="true"`, `android:taskAffinity=""`, `android:launchMode="singleInstance"`.
    - Runtime window attributes:
@@ -731,11 +734,11 @@ CamNam solves this cleanly in `src/direct` when `Settings.canDrawOverlays(contex
          )
      }
      ```
-4. **Foreground Handoff & Immediate Teardown:**
-   - Inside `onResume()` (with an `onStart()` guard if the display is physically dark on an OEM that pauses immediately when `turnScreenOn == false`), the trampoline invokes `ContextCompat.startForegroundService()` for `RecordingService` (`camera|microphone`) or `SosTrackingService` (`location`), wrapped in `try/catch(IllegalStateException, SecurityException)`. For `location`/`mediaPlayback` FGS on API 35–36 when display is dark, `DirectTrampolineLaunchGateway` may additionally attach a transient `1x1` `TYPE_APPLICATION_OVERLAY` view (removed in `finally`) to satisfy the API 35 visible-overlay rule.
-   - Waits up to `250ms` for the service's `CompletableDeferred` confirmation that `ServiceCompat.startForeground()` completed, then immediately calls `finishAndRemoveTask()` with zero transition animation (`overrideActivityTransition` on API 34+, `overridePendingTransition(0, 0)` on API 29–33).
-5. **Graceful Degradation (No `SYSTEM_ALERT_WINDOW`, Dark-Screen `SecurityException`, or `play` Flavor):**
-   - Any `ForegroundServiceStartNotAllowedException` or `SecurityException` is caught cleanly and dispatched as `SafetyEvent.FgsStartNotAllowed` (zero crash): for `StealthRecord`, posts a high-priority actionable notification and flags Readiness Shield; for `SosActive`/`SmsTrackStart`, immediately sends single-shot `LocationEngine` + SMS inside a `20_000ms` WakeLock and posts an actionable notification to promote `SosTrackingService`.
+5. **Foreground Handoff & Immediate Teardown:**
+   - Inside `onResume()` (with an `onStart()` guard if the display is physically dark on an OEM that pauses immediately when `turnScreenOn == false`), the trampoline invokes `ContextCompat.startForegroundService()` for `RecordingService` (`camera|microphone`) or `SosTrackingService` (`location`), wrapped in `try/catch(IllegalStateException, SecurityException)`.
+   - Waits up to `400ms` for the service's `CompletableDeferred` confirmation that `ServiceCompat.startForeground()` completed, then immediately calls `finishAndRemoveTask()` with zero transition animation (`overrideActivityTransition` on API 34+, `overridePendingTransition(0, 0)` on API 29–33).
+6. **Graceful Degradation (No `SYSTEM_ALERT_WINDOW`, Dark-Screen `SecurityException`, or `play` Flavor):**
+   - Any `ForegroundServiceStartNotAllowedException` or `SecurityException` is caught cleanly and dispatched as `SafetyEvent.FgsStartNotAllowed` (zero crash): for `StealthRecord`, posts a high-priority actionable notification and flags Readiness Shield; for `SosActive`/`SmsTrackStart`, immediately sends single-shot `LocationEngine` + SMS inside a dynamically budgeted telemetry WakeLock and posts an actionable notification to promote `SosTrackingService`.
 
 ### 3.3 Exact Alarms & `BOOT_COMPLETED` Compliance
 
@@ -968,6 +971,15 @@ Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidMani
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_quick_record_info" />
         </receiver>
+
+        <!-- Internal Non-Exported Receiver for Quick Record Widget Click Action (Android 16/17 enforceIntentFilter) -->
+        <receiver
+            android:name=".widget.QuickRecordWidgetActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.camnam.app.widget.action.TOGGLE_RECORD" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>
 ```
@@ -1052,7 +1064,7 @@ Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidMani
             </intent-filter>
         </receiver>
 
-        <!-- Direct-Only 3-Tap SOS Home Screen Widget -->
+        <!-- Direct-Only 1x1 3-Tap SOS Home Screen Widget -->
         <receiver
             android:name=".direct.widget.Sos3TapWidgetProvider"
             android:exported="true"
@@ -1063,6 +1075,16 @@ Gradle merges `src/main/AndroidManifest.xml` with either `src/direct/AndroidMani
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_sos_3tap_info" />
+        </receiver>
+
+        <!-- Internal Non-Exported Receiver for 3-Tap SOS Widget Actions (Android 16/17 enforceIntentFilter) -->
+        <receiver
+            android:name=".direct.widget.Sos3TapWidgetActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.camnam.app.direct.widget.action.SOS_TAP" />
+                <action android:name="com.camnam.app.direct.widget.action.SOS_RESET" />
+            </intent-filter>
         </receiver>
 
         <!-- Note: SIM hot-swap detection uses SubscriptionManager.OnSubscriptionsChangedListener

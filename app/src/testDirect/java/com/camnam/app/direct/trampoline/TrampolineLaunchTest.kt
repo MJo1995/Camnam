@@ -219,6 +219,61 @@ class TrampolineLaunchTest {
         assertEquals(0, store.activeCount())
     }
 
+    @Test
+    fun locationTargetsAlwaysAttemptSilentOverlayFirstOnInteractiveScreenAndApi29To34() = runTest {
+        val store = TrampolineTokenStore(elapsedClockMs = { 0L })
+        val port = FakeTrampolinePlatformPort(
+            overlayGranted = true,
+            requiresVisibleOverlay = false, // API 29-34
+            interactive = true, // Screen ON (e.g., 3-Tap SOS widget tap)
+        )
+        val gateway = DirectTrampolineLaunchGateway(
+            platformPort = port,
+            tokenStore = store,
+            handoffTimeoutMs = 50L,
+        )
+
+        // StartSosTracking uses silent 1x1 overlay first with ZERO LockScreenTrampolineActivity launch.
+        port.overlayResult = TrampolineLaunchResult.Launched
+        assertEquals(
+            TrampolineLaunchResult.Launched,
+            gateway.launchSosTrackingFromLockScreen(
+                intervalMinutes = 5,
+                endsAtEpochMs = 99_999L,
+                sendImmediately = true,
+            ),
+        )
+        assertEquals(1, port.overlayAttachCount)
+        assertEquals(1, port.overlayDetachCount)
+        assertEquals(0, port.launchCalls)
+
+        // StartAntiTheftTracking also uses silent 1x1 overlay first without flashing Activity.
+        assertEquals(
+            TrampolineLaunchResult.Launched,
+            gateway.launchAntiTheftTrackingFromLockScreen(
+                senderNumber = "+201000000000",
+                subscriptionId = 1,
+                intervalMinutes = 5,
+                endsAtEpochMs = 99_999L,
+                sendImmediately = true,
+            ),
+        )
+        assertEquals(2, port.overlayAttachCount)
+        assertEquals(2, port.overlayDetachCount)
+        assertEquals(0, port.launchCalls)
+
+        // StartRecording still uses LockScreenTrampolineActivity directly (camera/mic requires Activity).
+        port.onLaunch = { token ->
+            store.consume(token)?.handoffDeferred?.complete(TrampolineLaunchResult.Launched)
+        }
+        assertEquals(
+            TrampolineLaunchResult.Launched,
+            gateway.launchRecordingFromLockScreen("s-rec", CameraLens.BACK, true, false),
+        )
+        assertEquals(2, port.overlayAttachCount)
+        assertEquals(1, port.launchCalls)
+    }
+
     @Test(expected = CancellationException::class)
     fun cancellationExceptionPropagatesFromTrampolineGateway() = runTest {
         val store = TrampolineTokenStore(elapsedClockMs = { 0L })

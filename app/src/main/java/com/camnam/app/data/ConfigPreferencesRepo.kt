@@ -41,6 +41,7 @@ data class ConfigPreferences(
     val lowBatteryAlertEnabled: Boolean = false,
     val lowBatteryThresholdPct: Int = 10,
     val safeChargingReassuranceEnabled: Boolean = false,
+    /** Legacy schema-compatibility field; outbound SMS language automatically follows active app locale (`DEC-03`, `ISS-08`). */
     val smsArabicTemplateEnabled: Boolean = false,
     val preferredSmsSubscriptionId: Int = -1,
     val safeSimulationModeEnabled: Boolean = false,

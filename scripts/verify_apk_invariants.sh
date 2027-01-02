@@ -100,8 +100,8 @@ if [[ "$FLAVOR" == "play" ]]; then
     echo "FAIL: DeviceAdmin component/permission leaked into play APK manifest" >&2
     exit 1
   fi
-  if echo "$MANIFEST" | grep -q 'Sos3TapWidgetProvider'; then
-    echo "FAIL: Direct-only Sos3TapWidgetProvider leaked into play APK manifest" >&2
+  if echo "$MANIFEST" | grep -Eq 'Sos3TapWidgetProvider|Sos3TapWidgetActionReceiver'; then
+    echo "FAIL: Direct-only SOS widget receiver leaked into play APK manifest" >&2
     exit 1
   fi
 fi

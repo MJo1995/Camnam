@@ -20,7 +20,6 @@ import com.camnam.app.ui.navigation.MainShell
 import com.camnam.app.ui.navigation.MainShellViewModel
 import com.camnam.app.ui.theme.CamNamTheme
 import com.camnam.app.widget.ExternalSurfaceSyncCoordinator
-import com.camnam.app.widget.ShortcutPolicy
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 
@@ -54,16 +53,14 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
-        if (savedInstanceState == null) {
-            consumeShortcutIntent(intent)
-        }
         setContent {
             CamNamTheme {
                 MainShell(
                     viewModel = shellViewModel,
                     onSelectLanguage = { tag ->
                         LocaleCompat.applyAppLocale(this@MainActivity, tag)
-                        externalSurfaceSyncCoordinator.syncAll(includeShortcuts = true)
+                        WatchdogService.refreshNotificationIfRunning(this@MainActivity)
+                        externalSurfaceSyncCoordinator.syncAll()
                     },
                 )
             }
@@ -73,7 +70,6 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        consumeShortcutIntent(intent)
         restoreRecentsIfIdle()
     }
 
@@ -84,22 +80,12 @@ class MainActivity : FragmentActivity() {
         }
         restoreRecentsIfIdle()
         shellViewModel.refreshReadiness()
-        externalSurfaceSyncCoordinator.syncAll(includeShortcuts = true)
+        externalSurfaceSyncCoordinator.syncIfChanged()
     }
 
     private fun restoreRecentsIfIdle() {
         if (safetyCoordinator.snapshot.value.state is SafetyState.Idle) {
             recentsVisibilityController.setExcludedFromRecents(false)
         }
-    }
-
-    private fun consumeShortcutIntent(sourceIntent: Intent?) {
-        val target = sourceIntent
-            ?.getStringExtra(ShortcutPolicy.EXTRA_SHORTCUT_TARGET)
-            ?.takeIf { it.isNotBlank() }
-            ?: return
-        // Strip immediately so rotation / locale recreation can never replay the shortcut action.
-        sourceIntent.removeExtra(ShortcutPolicy.EXTRA_SHORTCUT_TARGET)
-        shellViewModel.onShortcutTargetReceived(target)
     }
 }

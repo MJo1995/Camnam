@@ -231,10 +231,10 @@ class DirectTrampolineLaunchGateway internal constructor(
 
         val isLocationTarget = target is TrampolineTarget.StartSosTracking ||
             target is TrampolineTarget.StartAntiTheftTracking
-        if (isLocationTarget &&
-            platformPort.requiresVisibleOverlayForBgFgs() &&
-            !platformPort.isDeviceInteractive()
-        ) {
+        if (isLocationTarget) {
+            // Silent background SOS UX (`ISS-12`): whenever SYSTEM_ALERT_WINDOW is granted,
+            // attempt the silent 1x1 transient overlay handoff FIRST (API 29-36, screen on or off)
+            // to avoid unnecessary LockScreenTrampolineActivity UI flashes.
             val overlayResult = try {
                 platformPort.withTransientOverlay {
                     platformPort.startLocationFgsWithConfirmation(target)

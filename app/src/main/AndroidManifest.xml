@@ -128,5 +128,14 @@
                 android:resource="@xml/widget_quick_record_info" />
         </receiver>
 
+        <!-- Internal Non-Exported Receiver for Quick Record Widget Click Action (Android 16/17 enforceIntentFilter) -->
+        <receiver
+            android:name=".widget.QuickRecordWidgetActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.camnam.app.widget.action.TOGGLE_RECORD" />
+            </intent-filter>
+        </receiver>
+
     </application>
 </manifest>

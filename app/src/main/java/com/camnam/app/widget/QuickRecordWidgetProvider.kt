@@ -7,16 +7,12 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.SystemClock
 import android.widget.RemoteViews
-import android.widget.Toast
-import androidx.annotation.StringRes
 import androidx.core.content.ContextCompat
 import com.camnam.app.R
 import com.camnam.app.compat.LocaleCompat
 import com.camnam.app.compat.NotificationCompatExt
 import com.camnam.app.coordinator.SafetyCoordinator
-import com.camnam.app.coordinator.SafetyEvent
 import com.camnam.app.coordinator.SafetyState
 import com.camnam.app.data.ConfigPreferences
 import com.camnam.app.data.ConfigPreferencesRepo
@@ -28,19 +24,16 @@ import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Shared (`direct` + `play`) neutral Quick Stealth Record home screen widget
+ * Shared (`direct` + `play`) neutral `1x1` Quick Stealth Record home screen widget
  * (`docs/UI_UX_SPEC.md §4.3`, `docs/ARCHITECTURE.md §3.1, §6.1`).
  *
  * - Zero idle polling (`updatePeriodMillis="0"`, zero wake locks).
  * - Uses fail-closed neutral icon & title from `NotificationCompatExt`.
- * - Routes every tap through `SafetyCoordinator.dispatch(WidgetQuickRecordToggle)`.
+ * - Routes tap PendingIntents strictly to the non-exported [QuickRecordWidgetActionReceiver]
+ *   to satisfy Android 16/17 `enforceIntentFilter` and prevent external spoofing (`ISS-06`).
  */
 @AndroidEntryPoint
 class QuickRecordWidgetProvider : AppWidgetProvider() {
@@ -62,13 +55,6 @@ class QuickRecordWidgetProvider : AppWidgetProvider() {
     @IoDispatcher
     lateinit var ioDispatcher: CoroutineDispatcher
 
-    override fun onReceive(context: Context, intent: Intent) {
-        super.onReceive(context, intent)
-        if (intent.action == ACTION_TOGGLE_RECORD) {
-            handleToggleTap(context.applicationContext)
-        }
-    }
-
     override fun onUpdate(
         context: Context,
         appWidgetManager: AppWidgetManager,
@@ -88,66 +74,6 @@ class QuickRecordWidgetProvider : AppWidgetProvider() {
                 )
             } finally {
                 pendingResult.finish()
-            }
-        }
-    }
-
-    private fun handleToggleTap(appContext: Context) {
-        val elapsedMs = SystemClock.elapsedRealtime()
-        val pendingResult = goAsync()
-        applicationScope.launch(ioDispatcher) {
-            try {
-                bootReconcileOrchestrator.ensureReconciledAndAwaitSettled(SETTLE_TIMEOUT_MS)
-                val currentSnapshot = safetyCoordinator.snapshot.value
-                val hasCamera = hasCameraPermission(appContext)
-
-                when (QuickRecordWidgetPolicy.resolveTapAction(currentSnapshot.state, hasCamera)) {
-                    QuickRecordWidgetTapAction.DISPATCH_TOGGLE -> {
-                        val revBefore = safetyCoordinator.snapshot.value.revision
-                        safetyCoordinator.dispatch(
-                            SafetyEvent.WidgetQuickRecordToggle(elapsedMs = elapsedMs),
-                        )
-                        withTimeoutOrNull(SETTLE_TIMEOUT_MS) {
-                            safetyCoordinator.snapshot.first { it.revision > revBefore }
-                        }
-                        withTimeoutOrNull(SETTLE_TIMEOUT_MS) {
-                            safetyCoordinator.awaitEffectsIdle()
-                        }
-                    }
-
-                    QuickRecordWidgetTapAction.SHOW_BUSY_TOAST -> {
-                        showLocalizedToast(appContext, R.string.widget_quick_record_toast_busy)
-                    }
-
-                    QuickRecordWidgetTapAction.SHOW_SETUP_TOAST -> {
-                        showLocalizedToast(
-                            appContext,
-                            R.string.widget_quick_record_toast_setup_required,
-                        )
-                    }
-                }
-
-                refreshWidgetsSuspending(
-                    context = appContext,
-                    safetyCoordinator = safetyCoordinator,
-                    configPreferencesRepo = configPreferencesRepo,
-                )
-            } finally {
-                pendingResult.finish()
-            }
-        }
-    }
-
-    private suspend fun showLocalizedToast(
-        appContext: Context,
-        @StringRes messageResId: Int,
-    ) {
-        // Resolve locale off Main thread so API 29–32 SharedPreferences lookup stays StrictMode-clean.
-        val localizedContext = LocaleCompat.wrapContextForLocale(appContext)
-        val message = localizedContext.getString(messageResId)
-        withContext(Dispatchers.Main.immediate) {
-            runCatching {
-                Toast.makeText(localizedContext, message, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -279,7 +205,7 @@ class QuickRecordWidgetProvider : AppWidgetProvider() {
                     localizedContext.getString(R.string.widget_quick_record_cd_setup, neutralTitle)
             }
 
-            val toggleIntent = Intent(context, QuickRecordWidgetProvider::class.java).apply {
+            val toggleIntent = Intent(context, QuickRecordWidgetActionReceiver::class.java).apply {
                 action = ACTION_TOGGLE_RECORD
             }
             val togglePendingIntent = NotificationCompatExt.createBroadcastActionPendingIntent(
@@ -311,7 +237,7 @@ class QuickRecordWidgetProvider : AppWidgetProvider() {
             }.getOrDefault(IntArray(0))
         }
 
-        private fun hasCameraPermission(context: Context): Boolean = runCatching {
+        internal fun hasCameraPermission(context: Context): Boolean = runCatching {
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.CAMERA,

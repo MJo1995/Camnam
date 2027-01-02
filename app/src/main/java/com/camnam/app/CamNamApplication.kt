@@ -4,11 +4,12 @@ import android.Manifest
 import android.app.Application
 import android.content.pm.PackageManager
 import androidx.core.content.ContextCompat
+import com.camnam.app.compat.LocaleCompat
 import com.camnam.app.compat.ServiceCompatExt
+import com.camnam.app.compat.ShortcutCompat
 import com.camnam.app.compat.StrictModeCompat
 import com.camnam.app.coordinator.RecentsVisibilityController
 import com.camnam.app.coordinator.SafetyCoordinator
-import com.camnam.app.coordinator.SafetyState
 import com.camnam.app.crypto.VaultAuthGate
 import com.camnam.app.data.ConfigPreferencesRepo
 import com.camnam.app.data.DiagnosticSeverity
@@ -17,12 +18,11 @@ import com.camnam.app.di.ApplicationScope
 import com.camnam.app.di.IoDispatcher
 import com.camnam.app.gateway.FlavorCapabilities
 import com.camnam.app.gateway.FlavorGatewaySet
-import com.camnam.app.gateway.ShortcutGateway
 import com.camnam.app.receiver.BootReconcileOrchestrator
 import com.camnam.app.receiver.WatchdogLauncher
 import com.camnam.app.service.WatchdogService
+import com.camnam.app.widget.ExternalSurfaceFingerprint
 import com.camnam.app.widget.ExternalSurfaceSyncCoordinator
-import com.camnam.app.widget.NeutralShortcutFactory
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineDispatcher
@@ -68,12 +68,6 @@ class CamNamApplication : Application() {
     lateinit var externalSurfaceSyncCoordinator: ExternalSurfaceSyncCoordinator
 
     @Inject
-    lateinit var shortcutGateway: ShortcutGateway
-
-    @Inject
-    lateinit var neutralShortcutFactory: NeutralShortcutFactory
-
-    @Inject
     @ApplicationScope
     lateinit var applicationScope: CoroutineScope
 
@@ -102,15 +96,9 @@ class CamNamApplication : Application() {
                     watchdogLauncher.startWatchdog()
                 }
             }
-            runStartupStep("APP_PRESENCE") {
-                val prefs = configPreferencesRepo.current()
-                neutralShortcutFactory.updateCachedNeutralPresence(
-                    neutralTitle = prefs.neutralNotificationTitle,
-                    neutralIconId = prefs.neutralNotificationIconId,
-                )
-            }
-            runStartupStep("APP_SHORTCUTS") {
-                shortcutGateway.syncDynamicShortcuts(this@CamNamApplication)
+            // Per DEC-01 / ISS-06, permanently clear any previously registered dynamic/pinned shortcuts.
+            runStartupStep("APP_SHORTCUTS_CLEANUP") {
+                ShortcutCompat.clearLegacyShortcuts(this@CamNamApplication)
             }
         }
         observeWidgetSync()
@@ -150,7 +138,6 @@ class CamNamApplication : Application() {
 
     private fun observeWidgetSync() {
         applicationScope.launch(ioDispatcher) {
-            var lastNeutralPresence: Pair<String, Int>? = null
             combine(
                 safetyCoordinator.snapshot.map { it.state to it.telemetry.safeSimulationEnabled },
                 configPreferencesRepo.data
@@ -164,43 +151,29 @@ class CamNamApplication : Application() {
                         emit("" to 0)
                     },
             ) { (state, safeSimulationEnabled), (neutralTitle, neutralIconId) ->
-                WidgetSyncSnapshot(
+                ExternalSurfaceFingerprint(
                     state = state,
                     safeSimulationEnabled = safeSimulationEnabled,
-                    neutralTitle = neutralTitle,
-                    neutralIconId = neutralIconId,
                     hasCameraPermission = runCatching {
                         ContextCompat.checkSelfPermission(
                             this@CamNamApplication,
                             Manifest.permission.CAMERA,
                         ) == PackageManager.PERMISSION_GRANTED
                     }.getOrDefault(false),
+                    languageTag = runCatching {
+                        LocaleCompat.getCurrentLanguageTag(this@CamNamApplication)
+                    }.getOrDefault(LocaleCompat.LANG_EN),
+                    neutralTitle = neutralTitle,
+                    neutralIconId = neutralIconId,
                 )
             }
                 .distinctUntilChanged()
                 .drop(1)
-                .collect { snapshot ->
-                    val neutralPresence = snapshot.neutralTitle to snapshot.neutralIconId
-                    val presenceChanged = lastNeutralPresence != neutralPresence
-                    if (presenceChanged) {
-                        lastNeutralPresence = neutralPresence
-                        neutralShortcutFactory.updateCachedNeutralPresence(
-                            neutralTitle = snapshot.neutralTitle,
-                            neutralIconId = snapshot.neutralIconId,
-                        )
-                    }
-                    externalSurfaceSyncCoordinator.syncAll(includeShortcuts = presenceChanged)
+                .collect { fingerprint ->
+                    externalSurfaceSyncCoordinator.syncIfChanged(fingerprintOverride = fingerprint)
                 }
         }
     }
-
-    private data class WidgetSyncSnapshot(
-        val state: SafetyState,
-        val safeSimulationEnabled: Boolean,
-        val neutralTitle: String,
-        val neutralIconId: Int,
-        val hasCameraPermission: Boolean,
-    )
 
     companion object {
         private const val TAG_UNCAUGHT = "UNCAUGHT"

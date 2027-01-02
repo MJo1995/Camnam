@@ -197,8 +197,8 @@ flowchart TD
     S12 -- "Change PIN" --> S03
 
     subgraph External["External & Lock-Screen Surfaces"]
-        ExtWidgetRec["Widget / Shortcut: Quick Stealth Record"]
-        ExtWidgetSos["Widget / Shortcut: 3-Tap SOS (direct)"]
+        ExtWidgetRec["Widget (1x1): Quick Stealth Record"]
+        ExtWidgetSos["Widget (1x1): 3-Tap SOS (direct)"]
         ExtQsTile["Quick Settings Tile: Record Toggle"]
         ExtNotif["Neutral FGS & Action Notifications"]
         ExtRecovery["Activity: RecoveryLockActivity (direct LOCK_MESSAGE)"]
@@ -604,17 +604,19 @@ Every screen below defines its exact route, purpose, entry points, Compose layou
   - Full-width `72dp` primary CTA: **"Verify Identity to Silence"** — invokes `BiometricPrompt` or inline LTR 6-digit Vault PIN pad.
   - **Dismissal Rule:** Hardware Back button and swipe gestures are intercepted; alarm silences **only** after `UiDismissChargerAlarmAuthenticated` succeeds (or if a higher-priority P1–P4 event preempts `ChargerAlarm`).
 
-### 4.3 Home Screen Widgets / Pinned Shortcuts & Quick Settings Tile
+### 4.3 Home Screen Widgets & Quick Settings Tile (`DEC-01` — Widgets Only, Zero Launcher Shortcuts)
 
 | Surface | Flavor | Visual States & Interaction Rules |
 | :--- | :--- | :--- |
-| **Quick Stealth Record Widget / Pinned Shortcut** (`1x1` or `2x1`) | `direct` & `play` | Neutral dark tile (`SurfaceContainer`, `OutlineVariant` border) with neutral icon (matches `S12` neutral style).<br>- **Idle:** Muted icon + `"Record"`. Tap dispatches `WidgetQuickRecordToggle` -> `StealthRecord`.<br>- **Active (`StealthRecord`):** Subtle `StealthAccent` border + `"Stop"`. Tap dispatches `WidgetQuickRecordToggle` -> `FlushingMedia` -> `Idle`.<br>- **Busy (`FlushingMedia` / P1–P3):** Muted state; tap shows brief neutral toast without interrupting higher-priority mode. |
-| **3-Tap SOS Widget / Pinned Shortcut** (`2x1`) | `direct` ONLY | Dark card with `SosCrimson` accent border and 3 small progress dots (`○ ○ ○`).<br>- **Tap 1 / Tap 2 (within `2000ms` window):** Fills dots (`● ○ ○` -> `● ● ○`) with light haptic tick; auto-resets after `2000ms` to prevent pocket triggers.<br>- **Tap 3:** Fills all dots (`● ● ●`) and dispatches `WidgetSos3TapTriggered` (subject to 3s local debounce & 60s SOS cooldown). |
+| **Quick Stealth Record Widget** (`1x1`, `56dp x 48dp`) | `direct` & `play` | Neutral dark tile (`SurfaceContainer`, `OutlineVariant` border) with neutral icon (matches `S12` neutral style). Click PendingIntent targets non-exported `QuickRecordWidgetActionReceiver` (`enforceIntentFilter` compliant).<br>- **Idle:** Muted icon + `"Record"`. Tap triggers background-safe confirm click haptic (`HapticCompat.performConfirmClick`) and dispatches `WidgetQuickRecordToggle` -> `StealthRecord`.<br>- **Active (`StealthRecord`):** Subtle `StealthAccent` border + `"Stop"`. Tap triggers confirm click haptic and dispatches `WidgetQuickRecordToggle` -> `FlushingMedia` -> `Idle`.<br>- **Busy (`FlushingMedia` / P1–P3):** Muted state; tap shows brief neutral toast without interrupting higher-priority mode. |
+| **3-Tap SOS Widget** (`1x1`, `56dp x 48dp`) | `direct` ONLY | Compact dark `1x1` tile with `SosCrimson` accent border, optional `SIM` badge, and 3 small LTR progress dots (`○ ○ ○`). Click & reset PendingIntents target non-exported `Sos3TapWidgetActionReceiver` (`enforceIntentFilter` compliant).<br>- **Tap 1 / Tap 2 (within `2000ms` window):** Fills dots (`● ○ ○` -> `● ● ○`) with discreet background-safe light tick (`HapticCompat.performLightTick`); auto-resets after `2000ms` to prevent pocket triggers.<br>- **Tap 3:** Fills all dots (`● ● ●`), triggers strong alarm-usage double-pulse confirmation (`HapticCompat.performEmergencyConfirm`), and dispatches `WidgetSos3TapTriggered` (subject to 3s local debounce & 60s SOS cooldown). |
 | **Quick Settings Tile (`CamNamTileService`)** | `direct` & `play` | Monochrome neutral icon from `S12`.<br>- **`Tile.STATE_INACTIVE` (`Idle`):** Label `"Record"` (or neutral alias), Subtitle `"Ready"`. Tap starts `StealthRecord`.<br>- **`Tile.STATE_ACTIVE` (`StealthRecord`):** Label `"Recording"`, Subtitle `"Tap to stop"`. Tap stops & encrypts.<br>- **`Tile.STATE_UNAVAILABLE`:** Shown during `FlushingMedia` (`"Saving..."`), P1–P3 active (`"Emergency Active"`), or missing Camera permission (`"Setup Required"`). |
+
+> **Launcher Shortcuts Removed (`DEC-01`):** Dynamic and pinned launcher shortcuts are permanently removed across both flavors; `CamNamApplication` clears any legacy dynamic/pinned shortcuts on startup. `ExternalSurfaceSyncCoordinator` diff-gates foreground resume refreshes by state, camera permission, locale, Safe Simulation flag, and neutral presence (`ISS-16`).
 
 ### 4.4 Neutral Foreground Service Notifications & Invisible Trampoline
 
-All persistent notifications use the user's neutral title and monochrome icon configured in `S12` (zero mentions of "stealth", "spy", or "hidden").
+All persistent notifications use the user's neutral title and monochrome icon configured in `S12` (zero mentions of "stealth", "spy", or "hidden"), and wrap service contexts through `LocaleCompat.wrapContextForLocale(...)` before resolving channels, titles, subtitles, plurals, and action labels on Android 10–12 (`ISS-09`).
 
 | Notification / Surface | Channel Importance | Content & Behavior |
 | :--- | :--- | :--- |
@@ -622,7 +624,7 @@ All persistent notifications use the user's neutral title and monochrome icon co
 | **Active Recording (`RecordingService` — `camera\|microphone` or `camera`)** | `IMPORTANCE_LOW` (silent, ongoing) | Neutral title, **native Android chronometer** (`setUsesChronometer(true)`, `setWhen(startedAtWallMs)` — strictly zero 1-second `notify()` or `file.length()` loops), single neutral `"Stop"` action (`UiStopStealthRecord`). |
 | **Active SOS (`SosTrackingService` — `location`, `direct`)** | `IMPORTANCE_HIGH` (ongoing) | Title `"Emergency Active"`, subtitle `"Tracking active (N contacts notified)"`, prominent `"I'm Safe"` action (`UiSafeStop`). |
 | **Safety Timer Grace / `FgsStartNotAllowed` Recovery** | `IMPORTANCE_HIGH` (heads-up) | **Grace Period:** `"Safety Check-In Required"` + `"I'm Safe"` action.<br>**FGS Blocked (API 34–36):** `"Action Required — Tap to Start"` (opens `MainActivity` to promote service cleanly). |
-| **Lock-Screen Trampoline (`LockScreenTrampolineActivity`, `direct`)** | N/A (Invisible Activity) | Non-exported, `1x1` pixel transparent window, `setShowWhenLocked(true)`, `excludeFromRecents="true"`, `FLAG_NOT_TOUCHABLE \| FLAG_NOT_FOCUSABLE`, zero enter/exit animation. Never renders visible UI. |
+| **Silent Overlay & Lock-Screen Trampoline (`DirectTrampolineLaunchGateway` / `LockScreenTrampolineActivity`, `direct`)** | N/A (Invisible Overlay / Activity) | For location FGS (`StartSosTracking` / `StartAntiTheftTracking`), always attempts a silent `1x1` transparent `TYPE_APPLICATION_OVERLAY` first whenever `canDrawOverlays()` is true (`ISS-12`) to prevent unnecessary Activity flashes; falls back to non-exported `1x1` transparent `LockScreenTrampolineActivity` (`setShowWhenLocked(true)`, `excludeFromRecents="true"`, `FLAG_NOT_TOUCHABLE \| FLAG_NOT_FOCUSABLE`, zero animation). |
 
 ---
 

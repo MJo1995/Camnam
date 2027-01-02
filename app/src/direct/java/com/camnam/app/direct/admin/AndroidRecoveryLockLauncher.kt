@@ -38,11 +38,12 @@ class AndroidRecoveryOverlayPlatformPort @Inject constructor(
         recoveryContact: String,
         recoveryMessage: String,
     ): Boolean {
+        val localizedContext = com.camnam.app.compat.LocaleCompat.wrapContextForLocale(context)
         NotificationCompatExt.ensureChannel(
             context = context,
             channelId = CHANNEL_ID,
-            name = context.getString(R.string.notif_channel_recovery_lock_name),
-            description = context.getString(R.string.notif_channel_recovery_lock_desc),
+            name = localizedContext.getString(R.string.notif_channel_recovery_lock_name),
+            description = localizedContext.getString(R.string.notif_channel_recovery_lock_desc),
             importance = NotificationManager.IMPORTANCE_HIGH,
             silent = false,
             lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC,
@@ -67,14 +68,14 @@ class AndroidRecoveryOverlayPlatformPort @Inject constructor(
         )
 
         val contentText = if (recoveryContact.isNotBlank()) {
-            context.getString(R.string.notif_recovery_lock_text_contact, recoveryContact)
+            localizedContext.getString(R.string.notif_recovery_lock_text_contact, recoveryContact)
         } else {
-            context.getString(R.string.recovery_lock_notice)
+            localizedContext.getString(R.string.recovery_lock_notice)
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_neutral_shield)
-            .setContentTitle(context.getString(R.string.recovery_lock_title))
+            .setContentTitle(localizedContext.getString(R.string.recovery_lock_title))
             .setContentText(contentText)
             .setContentIntent(contentPendingIntent)
             .setOngoing(true)
