@@ -41,7 +41,8 @@
     <string name="sos_error_phone_empty">أدخل رقم الهاتف.</string>
     <string name="sos_error_phone_invalid">أدخل رقم هاتف صحيحاً (من \u20666\u2069 إلى \u206615\u2069 رقماً).</string>
     <string name="sos_error_phone_duplicate">رقم الهاتف هذا مضاف بالفعل في قائمة الطوارئ.</string>
-    <string name="sos_error_max_contacts">تم الوصول إلى الحد الأقصى وهو \u20663\u2069 جهات اتصال.</string>
+    <string name="sos_error_max_contacts">تم الوصول إلى الحد الأقصى وهو \u20662\u2069 جهة اتصال.</string>
+    <string name="sos_active_delivery_failed_suffix">فشل \u2066%1$d\u2069</string>
     <string name="sos_feedback_contact_added">تمت إضافة جهة اتصال الطوارئ.</string>
     <string name="sos_feedback_contact_removed">تم حذف جهة اتصال الطوارئ.</string>
     <string name="sos_feedback_pick_failed">تعذّر قراءة رقم الهاتف من جهة الاتصال المحددة.</string>

@@ -618,7 +618,7 @@ To support multi-gigabyte 4K videos in `O(1)` heap memory **and** seekable local
     - **SMS #2 (Location Payload):** Single-segment copy-pasteable raw coordinates `30.044420, 31.235712 (Acc 12m)` (GPS/Fused/Last-Known) or Cell Tower fallback `CELL LTE MCC:602 MNC:01 LAC:1234 CID:56789` — zero URLs.
   - Non-location replies (`STATUS`, `LOCK`, `WIPE`, `STOP`, Safe-Charging Reassurance) send a single zero-URL segment (`<= 150` GSM-7 EN / `<= 70` UCS-2 AR).
 - **Outbound Burst Rate-Limiter (`SmsRateLimiter`):**
-  - Token-bucket guard: maximum `6` outbound SMS segments per `60_000ms` rolling window across all triggers, plus `1_500ms` minimum spacing between consecutive sends to the same recipient. Because every SMS #1 and SMS #2 is strictly single-segment, dispatching to all 3 emergency contacts consumes exactly `3 × 2 = 6` segments (matching the `6/60s` cap and remaining well below Android's 30 SMS / 30 min OS throttle). `smsManager.divideMessage()` remains a defensive safety net only.
+  - Token-bucket guard: maximum `6` outbound SMS segments per `60_000ms` rolling window across all triggers, plus `3_500ms` minimum spacing between consecutive sends to the same recipient. Because every SMS #1 and SMS #2 is strictly single-segment, dispatching to all 2 emergency contacts consumes `2 × 2 = 4` segments (leaving `2` segments of headroom within the `6/60s` cap for bounded retries or immediate Safe-Stop reassurance while remaining well below Android's 30 SMS / 30 min OS throttle). `smsManager.divideMessage()` remains a defensive safety net only.
 - **Safe Simulation Mode (`SimulationSmsDecorator`):**
   - Wraps both `SmsEngine` and `DirectCallDispatchGateway`.
   - Before any `SmsManager.sendTextMessage` or `TelecomManager.placeCall` / `ACTION_CALL` executes, checks `configRepo.isSafeSimulationModeEnabled()`.
@@ -792,7 +792,7 @@ All CamNam data resides strictly inside `context.filesDir` (`0700` app-private s
 ├── .nomedia
 ├── datastore/
 │   ├── camnam_security_prefs.pb           # Tink AEAD encrypted: Vault PIN hash/salt, SMS secret PIN, License token
-│   ├── camnam_config_prefs.pb             # Tink AEAD encrypted: Onboarding, contacts (1–3), recording/timer/trigger settings
+│   ├── camnam_config_prefs.pb             # Tink AEAD encrypted: Onboarding, contacts (1–2), recording/timer/trigger settings
 │   └── camnam_runtime_state.pb            # Tink AEAD encrypted: Known SIM fingerprints, latches, active timer/tracking deadlines
 └── vault/
     ├── .nomedia
@@ -812,7 +812,7 @@ All CamNam data resides strictly inside `context.filesDir` (`0700` app-private s
 All three DataStore files use a custom `EncryptedPreferencesSerializer` (or Tink `Aead` wrapping serialized byte payloads) backed by `AndroidKeysetManager` (`AES256_GCM` key template, master key URI `android-keystore://camnam_datastore_kek_v1`):
 
 - **`camnam_security_prefs.pb`:** `vault_pin_hash_b64`, `vault_pin_salt_b64`, `vault_pin_iterations` (`210000`), `sms_secret_pin`, `biometric_enabled`, `license_device_code`, `license_signature_b64`, `license_verified_tier`.
-- **`camnam_config_prefs.pb`:** `onboarding_completed`, `emergency_contact_1_name`, `emergency_contact_1_phone`, `emergency_contact_2_name`, `emergency_contact_2_phone`, `emergency_contact_3_name`, `emergency_contact_3_phone`, `sos_countdown_sec` (`3..10`), `sos_bypass_countdown`, `sos_auto_call_enabled`, `sos_speakerphone_enabled`, `sos_tracking_interval_min` (`5`/`10`/`15`), `rec_lens`, `rec_resolution`, `rec_audio_enabled`, `rec_chunk_minutes` (`2..5`), `power_4x_action` (`STEALTH_RECORD` / `SOS` / `OFF`), `intruder_alert_enabled`, `sim_change_alert_enabled`, `low_battery_alert_enabled`, `low_battery_threshold_pct` (`5..15`), `safe_charging_reassurance_enabled`, `sms_arabic_template_enabled`, `safe_simulation_mode_enabled`, `neutral_notification_title`, `neutral_notification_icon_id`, `power_conflict_guide_confirmed`, `oem_steps_confirmed_mask`.
+- **`camnam_config_prefs.pb`:** `onboarding_completed`, `emergency_contact_1_name`, `emergency_contact_1_phone`, `emergency_contact_2_name`, `emergency_contact_2_phone`, `emergency_contact_3_name` *(legacy schema compatibility, capped to 2 active contacts)*, `emergency_contact_3_phone` *(legacy schema compatibility)*, `preferred_sms_subscription_id`, `sos_countdown_sec` (`3..10`), `sos_bypass_countdown`, `sos_auto_call_enabled`, `sos_speakerphone_enabled`, `sos_tracking_interval_min` (`5`/`10`/`15`), `rec_lens`, `rec_resolution`, `rec_audio_enabled`, `rec_chunk_minutes` (`2..5`), `power_4x_action` (`STEALTH_RECORD` / `SOS` / `OFF`), `intruder_alert_enabled`, `sim_change_alert_enabled`, `low_battery_alert_enabled`, `low_battery_threshold_pct` (`5..15`), `safe_charging_reassurance_enabled`, `sms_arabic_template_enabled`, `safe_simulation_mode_enabled`, `neutral_notification_title`, `neutral_notification_icon_id`, `power_conflict_guide_confirmed`, `oem_steps_confirmed_mask`.
 - **`camnam_runtime_state.pb`:** `known_sim_fingerprints_json`, `low_battery_alert_sent_latch`, `safety_timer_main_deadline_epoch_ms`, `safety_timer_grace_deadline_epoch_ms`, `charger_alarm_armed`, `failed_unlock_count`, `active_sos_tracking_end_epoch_ms`, `active_sos_tracking_interval_min`, `active_anti_theft_tracking_end_epoch_ms`, `active_anti_theft_sender`, `active_anti_theft_sub_id`.
 
 ### 5.3 Android Keystore Key Lifecycle

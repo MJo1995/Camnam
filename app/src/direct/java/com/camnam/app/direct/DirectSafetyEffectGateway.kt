@@ -37,6 +37,7 @@ import com.camnam.app.gateway.DeviceAdminGateway
 import com.camnam.app.gateway.FlavorSafetyEffectGateway
 import com.camnam.app.gateway.RemoteGpsGateway
 import com.camnam.app.gateway.SmsDispatchGateway
+import com.camnam.app.gateway.SmsDispatchResult
 import com.camnam.app.gateway.TrampolineLaunchGateway
 import com.camnam.app.gateway.TrampolineLaunchResult
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -470,7 +471,11 @@ class DirectSafetyEffectGateway internal constructor(
                 ),
             )
             // Fallback: never drop emergency SOS SMS/call when background location FGS is blocked.
-            telemetryPort.withTelemetryWakeLock(SOS_FALLBACK_WAKE_LOCK_TIMEOUT_MS) {
+            val fallbackBudgetMs = WakeLockBudgetPolicy.computeAlertPairBurstBudgetMs(
+                contactCount = MAX_SOS_CONTACTS,
+                includeCallMargin = effect.autoCallEnabled,
+            )
+            telemetryPort.withTelemetryWakeLock(fallbackBudgetMs) {
                 val config = readConfigFailSafe()
                 val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
                 if (contacts.isEmpty()) return@withTelemetryWakeLock
@@ -483,14 +488,36 @@ class DirectSafetyEffectGateway internal constructor(
                     batteryPct = readBatterySafe(),
                     arabic = config.smsArabicTemplateEnabled,
                 )
+                var deliveredCount = 0
+                var failedCount = 0
                 for (contact in contacts) {
                     if (!isSosSessionStillActive(effect.sessionId)) return@withTelemetryWakeLock
-                    sendAlertPairRespectingSim(
+                    val result = sendAlertPairRespectingSim(
                         effectSimulated = effect.safeSimulationEnabled,
                         recipient = contact.phone,
                         alertBody = pair.alertBody,
                         coordinateBody = pair.locationBody,
                         preferredSubscriptionId = null,
+                        shouldContinueBeforeSecond = { isSosSessionStillActive(effect.sessionId) },
+                    )
+                    when (result) {
+                        SmsDispatchResult.Sent,
+                        SmsDispatchResult.Simulated,
+                        -> deliveredCount++
+                        SmsDispatchResult.RateLimited,
+                        SmsDispatchResult.UnsupportedInFlavor,
+                        is SmsDispatchResult.Failed,
+                        -> failedCount++
+                    }
+                }
+                if (isSosSessionStillActive(effect.sessionId)) {
+                    coordinator.dispatch(
+                        SafetyEvent.SosDeliveryOutcomeUpdated(
+                            sessionId = effect.sessionId,
+                            deliveredContactsCount = deliveredCount,
+                            failedContactsCount = failedCount,
+                            elapsedMs = elapsedClockMs(),
+                        ),
                     )
                 }
                 if (effect.autoCallEnabled) {
@@ -517,7 +544,8 @@ class DirectSafetyEffectGateway internal constructor(
         trackingServicePort.stopTracking(TrackingKind.SOS)
         if (!effect.sendReassuranceSms || effect.notifiedContactsCount <= 0) return
         effectScope.launch(ioDispatcher) {
-            telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+            val budgetMs = WakeLockBudgetPolicy.computeSingleSmsBurstBudgetMs(contactCount = MAX_SOS_CONTACTS)
+            telemetryPort.withTelemetryWakeLock(budgetMs) {
                 val config = readConfigFailSafe()
                 val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
                 if (contacts.isEmpty()) return@withTelemetryWakeLock
@@ -695,7 +723,8 @@ class DirectSafetyEffectGateway internal constructor(
 
     private fun handleSendRemoteWipeConfirmation(effect: SafetyEffect.SendRemoteWipeConfirmation) {
         effectScope.launch(ioDispatcher) {
-            telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+            val budgetMs = WakeLockBudgetPolicy.computeSingleSmsBurstBudgetMs(contactCount = 1)
+            telemetryPort.withTelemetryWakeLock(budgetMs) {
                 val config = readConfigFailSafe()
                 val body = smsMessageFormatter.formatWipeConfirmation(
                     success = effect.success,
@@ -715,7 +744,8 @@ class DirectSafetyEffectGateway internal constructor(
 
     private fun handleReplySmsAck(effect: SafetyEffect.ReplySmsAck) {
         effectScope.launch(ioDispatcher) {
-            telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+            val budgetMs = WakeLockBudgetPolicy.computeSingleSmsBurstBudgetMs(contactCount = 1)
+            telemetryPort.withTelemetryWakeLock(budgetMs) {
                 val config = readConfigFailSafe()
                 val body = smsMessageFormatter.formatCommandAck(
                     command = effect.command,
@@ -733,7 +763,8 @@ class DirectSafetyEffectGateway internal constructor(
 
     private fun handleDispatchParallelLocate(effect: SafetyEffect.DispatchParallelLocate) {
         effectScope.launch(ioDispatcher) {
-            telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+            val budgetMs = WakeLockBudgetPolicy.computeAlertPairBurstBudgetMs(contactCount = 1)
+            telemetryPort.withTelemetryWakeLock(budgetMs) {
                 val config = readConfigFailSafe()
                 ensureRemoteGpsSafely()
                 val location = acquireLocationSafely()
@@ -756,7 +787,8 @@ class DirectSafetyEffectGateway internal constructor(
 
     private fun handleDispatchParallelStatus(effect: SafetyEffect.DispatchParallelStatus) {
         effectScope.launch(ioDispatcher) {
-            telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+            val budgetMs = WakeLockBudgetPolicy.computeSingleSmsBurstBudgetMs(contactCount = 1)
+            telemetryPort.withTelemetryWakeLock(budgetMs) {
                 val config = readConfigFailSafe()
                 val arabic = config.smsArabicTemplateEnabled
                 val activeMode = formatActiveMode(safetyCoordinatorProvider().snapshot.value.state, arabic)
@@ -779,7 +811,8 @@ class DirectSafetyEffectGateway internal constructor(
 
     private fun handleDispatchParallelIntruderSms(effect: SafetyEffect.DispatchParallelIntruderSms) {
         effectScope.launch(ioDispatcher) {
-            telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+            val budgetMs = WakeLockBudgetPolicy.computeAlertPairBurstBudgetMs(contactCount = MAX_SOS_CONTACTS)
+            telemetryPort.withTelemetryWakeLock(budgetMs) {
                 val config = readConfigFailSafe()
                 val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
                 if (contacts.isEmpty()) return@withTelemetryWakeLock
@@ -806,7 +839,8 @@ class DirectSafetyEffectGateway internal constructor(
 
     private fun handleDispatchParallelSimChangeAlert(effect: SafetyEffect.DispatchParallelSimChangeAlert) {
         effectScope.launch(ioDispatcher) {
-            telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+            val budgetMs = WakeLockBudgetPolicy.computeAlertPairBurstBudgetMs(contactCount = MAX_SOS_CONTACTS)
+            telemetryPort.withTelemetryWakeLock(budgetMs) {
                 val config = readConfigFailSafe()
                 val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
                 if (contacts.isEmpty()) return@withTelemetryWakeLock
@@ -834,7 +868,8 @@ class DirectSafetyEffectGateway internal constructor(
 
     private fun handleDispatchParallelLowBatteryAlert(effect: SafetyEffect.DispatchParallelLowBatteryAlert) {
         effectScope.launch(ioDispatcher) {
-            telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+            val budgetMs = WakeLockBudgetPolicy.computeAlertPairBurstBudgetMs(contactCount = MAX_SOS_CONTACTS)
+            telemetryPort.withTelemetryWakeLock(budgetMs) {
                 val config = readConfigFailSafe()
                 val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
                 if (contacts.isEmpty()) return@withTelemetryWakeLock
@@ -860,7 +895,8 @@ class DirectSafetyEffectGateway internal constructor(
 
     private fun handleSendSafeChargingReassuranceSms(effect: SafetyEffect.SendSafeChargingReassuranceSms) {
         effectScope.launch(ioDispatcher) {
-            telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+            val budgetMs = WakeLockBudgetPolicy.computeSingleSmsBurstBudgetMs(contactCount = MAX_SOS_CONTACTS)
+            telemetryPort.withTelemetryWakeLock(budgetMs) {
                 val config = readConfigFailSafe()
                 val contacts = config.emergencyContacts().take(MAX_SOS_CONTACTS)
                 if (contacts.isEmpty()) return@withTelemetryWakeLock
@@ -913,7 +949,8 @@ class DirectSafetyEffectGateway internal constructor(
                     elapsedMs = elapsedClockMs(),
                 ),
             )
-            telemetryPort.withTelemetryWakeLock(DirectTelemetryPort.TELEMETRY_WAKE_LOCK_TIMEOUT_MS) {
+            val fallbackBudgetMs = WakeLockBudgetPolicy.computeAlertPairBurstBudgetMs(contactCount = 1)
+            telemetryPort.withTelemetryWakeLock(fallbackBudgetMs) {
                 val config = readConfigFailSafe()
                 ensureRemoteGpsSafely()
                 val location = acquireLocationSafely()
@@ -939,12 +976,12 @@ class DirectSafetyEffectGateway internal constructor(
         recipient: String,
         body: String,
         preferredSubscriptionId: Int?,
-    ) {
+    ): SmsDispatchResult {
         if (effectSimulated || isSimulationFailClosed()) {
             val cleanRecipient = SmsRateLimiter.normalizeRecipient(recipient)
-            if (cleanRecipient.isEmpty()) return
+            if (cleanRecipient.isEmpty()) return SmsDispatchResult.Failed("invalid_recipient")
             val cleanBody = SmsEngine.sanitizeOutboundBody(body)
-            if (cleanBody.isEmpty()) return
+            if (cleanBody.isEmpty()) return SmsDispatchResult.Failed("empty_body")
             val target = if (preferredSubscriptionId != null && SmsEngine.isConcreteSubscriptionId(preferredSubscriptionId)) {
                 "${recipient.trim()} (SUB $preferredSubscriptionId)"
             } else {
@@ -955,13 +992,15 @@ class DirectSafetyEffectGateway internal constructor(
                 target = target,
                 message = cleanBody,
             )
-            return
+            return SmsDispatchResult.Simulated
         }
-        smsDispatchGateway.sendSingle(
+        val result = smsDispatchGateway.sendSingle(
             recipient = recipient,
             body = body,
             preferredSubscriptionId = preferredSubscriptionId,
         )
+        recordSmsDispatchAnomaly(result)
+        return result
     }
 
     private suspend fun sendAlertPairRespectingSim(
@@ -970,10 +1009,11 @@ class DirectSafetyEffectGateway internal constructor(
         alertBody: String,
         coordinateBody: String?,
         preferredSubscriptionId: Int?,
-    ) {
+        shouldContinueBeforeSecond: () -> Boolean = { true },
+    ): SmsDispatchResult {
         if (effectSimulated || isSimulationFailClosed()) {
             val cleanRecipient = SmsRateLimiter.normalizeRecipient(recipient)
-            if (cleanRecipient.isEmpty()) return
+            if (cleanRecipient.isEmpty()) return SmsDispatchResult.Failed("invalid_recipient")
             val target = if (preferredSubscriptionId != null && SmsEngine.isConcreteSubscriptionId(preferredSubscriptionId)) {
                 "${recipient.trim()} (SUB $preferredSubscriptionId)"
             } else {
@@ -988,21 +1028,44 @@ class DirectSafetyEffectGateway internal constructor(
                 )
             }
             val cleanCoords = coordinateBody?.let(SmsEngine::sanitizeOutboundBody).orEmpty()
-            if (cleanCoords.isNotEmpty()) {
+            if (cleanCoords.isNotEmpty() && shouldContinueBeforeSecond()) {
                 simulationLogStore.append(
                     category = SimulationCategory.SMS,
                     target = target,
                     message = cleanCoords,
                 )
             }
-            return
+            return SmsDispatchResult.Simulated
         }
-        smsDispatchGateway.sendAlertPair(
+        val result = smsDispatchGateway.sendAlertPair(
             recipient = recipient,
             alertBody = alertBody,
             coordinateBody = coordinateBody,
             preferredSubscriptionId = preferredSubscriptionId,
+            shouldContinueBeforeSecond = shouldContinueBeforeSecond,
         )
+        recordSmsDispatchAnomaly(result)
+        return result
+    }
+
+    private fun recordSmsDispatchAnomaly(result: SmsDispatchResult) {
+        when (result) {
+            is SmsDispatchResult.Failed -> onDiagnosticError(
+                TAG_SMS_DISPATCH,
+                IllegalStateException("sms_failed:${result.reason}"),
+            )
+            SmsDispatchResult.RateLimited -> onDiagnosticError(
+                TAG_SMS_DISPATCH,
+                IllegalStateException("sms_rate_limited"),
+            )
+            SmsDispatchResult.UnsupportedInFlavor -> onDiagnosticError(
+                TAG_SMS_DISPATCH,
+                IllegalStateException("sms_unsupported_in_flavor"),
+            )
+            SmsDispatchResult.Sent,
+            SmsDispatchResult.Simulated,
+            -> Unit
+        }
     }
 
     private suspend fun placeCallRespectingSim(
@@ -1125,11 +1188,12 @@ class DirectSafetyEffectGateway internal constructor(
     }
 
     companion object {
-        const val MAX_SOS_CONTACTS = 3
+        const val MAX_SOS_CONTACTS = 2
         const val COUNTDOWN_TICK_MS = 1_000L
         const val SOS_FALLBACK_WAKE_LOCK_TIMEOUT_MS = 35_000L
         const val TAG_SOS_AUTO_CALL = "SOS_AUTO_CALL"
         const val TAG_CALLBACK_CALL = "CALLBACK_CALL"
+        const val TAG_SMS_DISPATCH = "SMS_DISPATCH"
         const val TAG_DIRECT_CONFIG = "DIRECT_CONFIG"
         const val TAG_REMOTE_GPS = "REMOTE_GPS"
         const val TAG_LOCATION = "LOCATION"

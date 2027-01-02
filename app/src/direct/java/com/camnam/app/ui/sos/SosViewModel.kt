@@ -395,6 +395,15 @@ class SosViewModel internal constructor(
         updateConfigIfUnlocked { it.copy(sosTrackingIntervalMin = clamped) }
     }
 
+    fun setPreferredSmsSubscriptionId(subscriptionId: Int) {
+        val normalized = if (com.camnam.app.compat.SimCompat.isConcreteSubscriptionId(subscriptionId)) {
+            subscriptionId
+        } else {
+            -1
+        }
+        updateConfigIfUnlocked { it.copy(preferredSmsSubscriptionId = normalized) }
+    }
+
     private fun updateConfigIfUnlocked(transform: (ConfigPreferences) -> ConfigPreferences) {
         if (isLockedLive()) {
             _feedback.value = SosFeedback.ControlsLocked

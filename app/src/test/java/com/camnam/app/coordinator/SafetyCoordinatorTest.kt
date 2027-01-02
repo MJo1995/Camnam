@@ -1258,4 +1258,42 @@ class SafetyCoordinatorTest {
             assertTrue(effects.any { it is SafetyEffect.PersistRuntimeState && !it.persisted.chargerAlarmArmed })
         }
     }
+
+    @Test
+    fun `SosActive starts with 0 notified contacts and updates only from matching SosDeliveryOutcomeUpdated`() = runTest {
+        val h = TestHarness(
+            this,
+            initialConfig = SafetyCoordinatorConfig(isDirectFlavor = true, emergencyContactsCount = 2),
+        )
+        with(h) {
+            send(SafetyEvent.UiTriggerSos(bypassCountdown = true, elapsedMs = 1_000L))
+            val initial = coordinator.snapshot.value.state as SafetyState.SosActive
+            assertEquals("SosActive must not falsely claim contacts notified before send completes", 0, initial.notifiedContactsCount)
+            assertEquals(0, initial.failedContactsCount)
+
+            // Stale sessionId must be ignored.
+            send(
+                SafetyEvent.SosDeliveryOutcomeUpdated(
+                    sessionId = "stale-session",
+                    deliveredContactsCount = 2,
+                    failedContactsCount = 0,
+                    elapsedMs = 2_000L,
+                ),
+            )
+            assertEquals(0, (coordinator.snapshot.value.state as SafetyState.SosActive).notifiedContactsCount)
+
+            // Matching sessionId updates real delivered and failed counts.
+            send(
+                SafetyEvent.SosDeliveryOutcomeUpdated(
+                    sessionId = initial.sessionId,
+                    deliveredContactsCount = 1,
+                    failedContactsCount = 1,
+                    elapsedMs = 3_000L,
+                ),
+            )
+            val updated = coordinator.snapshot.value.state as SafetyState.SosActive
+            assertEquals(1, updated.notifiedContactsCount)
+            assertEquals(1, updated.failedContactsCount)
+        }
+    }
 }

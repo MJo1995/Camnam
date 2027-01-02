@@ -41,7 +41,8 @@
     <string name="sos_error_phone_empty">Enter a phone number.</string>
     <string name="sos_error_phone_invalid">Enter a valid phone number (6–15 digits).</string>
     <string name="sos_error_phone_duplicate">This phone number is already in your SOS list.</string>
-    <string name="sos_error_max_contacts">Maximum of 3 emergency contacts reached.</string>
+    <string name="sos_error_max_contacts">Maximum of 2 emergency contacts reached.</string>
+    <string name="sos_active_delivery_failed_suffix">%1$d failed</string>
     <string name="sos_feedback_contact_added">Emergency contact added.</string>
     <string name="sos_feedback_contact_removed">Emergency contact removed.</string>
     <string name="sos_feedback_pick_failed">Could not read a phone number from the selected contact.</string>

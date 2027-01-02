@@ -230,15 +230,23 @@ fun SosActiveScreen(
             CamNamCard {
                 Column(verticalArrangement = Arrangement.spacedBy(CamNamSpacing.Md)) {
                     val notifiedCount = activeState?.notifiedContactsCount ?: 0
-                    val maxContacts = maxOf(SosPolicy.MAX_CONTACTS, notifiedCount)
+                    val failedCount = activeState?.failedContactsCount ?: 0
+                    val configuredCount = uiState.contacts.size.coerceIn(0, SosPolicy.MAX_CONTACTS)
+                    val denominator = maxOf(configuredCount, notifiedCount, 1)
+                    val ratioText = pluralStringResource(
+                        R.plurals.sos_active_notified_ratio,
+                        notifiedCount,
+                        notifiedCount,
+                        denominator,
+                    )
+                    val contactSummaryValue = if (failedCount > 0) {
+                        "$ratioText (${stringResource(R.string.sos_active_delivery_failed_suffix, failedCount)})"
+                    } else {
+                        ratioText
+                    }
                     SummaryRow(
                         label = stringResource(R.string.sos_active_contacts_label),
-                        value = pluralStringResource(
-                            R.plurals.sos_active_notified_ratio,
-                            notifiedCount,
-                            notifiedCount,
-                            maxContacts,
-                        ),
+                        value = contactSummaryValue,
                     )
                     HorizontalDivider(color = CamNamColors.OutlineVariant)
                     SummaryRow(

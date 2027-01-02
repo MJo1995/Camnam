@@ -227,10 +227,22 @@ object DirectSmsModule {
         simulationLogStore: SimulationLogStore,
         configPreferencesRepo: ConfigPreferencesRepo,
         safetyCoordinatorProvider: Provider<SafetyCoordinator>,
+        fieldDiagnosticStore: com.camnam.app.data.FieldDiagnosticStore,
     ): SimulationSmsDecorator {
         val smsEngine = SmsEngine(
             platformSmsSender = platformSmsSender,
             rateLimiter = rateLimiter,
+            preferredOutboundSubIdProvider = {
+                configPreferencesRepo.current().preferredSmsSubscriptionId
+                    .takeIf(SmsEngine::isConcreteSubscriptionId)
+            },
+            onDiagnosticError = { tag, throwable ->
+                fieldDiagnosticStore.recordAsync(
+                    severity = com.camnam.app.data.DiagnosticSeverity.ENGINE_ERROR,
+                    tag = tag,
+                    throwable = throwable,
+                )
+            },
         )
         return SimulationSmsDecorator(
             delegate = smsEngine,

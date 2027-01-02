@@ -31,6 +31,20 @@ class SimulationSmsDecorator internal constructor(
         alertBody: String,
         coordinateBody: String?,
         preferredSubscriptionId: Int?,
+    ): SmsDispatchResult = sendAlertPair(
+        recipient = recipient,
+        alertBody = alertBody,
+        coordinateBody = coordinateBody,
+        preferredSubscriptionId = preferredSubscriptionId,
+        shouldContinueBeforeSecond = { true },
+    )
+
+    override suspend fun sendAlertPair(
+        recipient: String,
+        alertBody: String,
+        coordinateBody: String?,
+        preferredSubscriptionId: Int?,
+        shouldContinueBeforeSecond: () -> Boolean,
     ): SmsDispatchResult {
         if (isSimulationEnabled()) {
             val normalizedRecipient = SmsRateLimiter.normalizeRecipient(recipient)
@@ -51,6 +65,9 @@ class SimulationSmsDecorator internal constructor(
                 )
             }
             if (cleanCoords.isNotEmpty()) {
+                if (!shouldContinueBeforeSecond()) {
+                    return SmsDispatchResult.Failed(SmsEngine.REASON_CANCELLED_BEFORE_SECOND)
+                }
                 simulationLogStore.append(
                     category = SimulationCategory.SMS,
                     target = target,
@@ -64,6 +81,7 @@ class SimulationSmsDecorator internal constructor(
             alertBody = alertBody,
             coordinateBody = coordinateBody,
             preferredSubscriptionId = preferredSubscriptionId,
+            shouldContinueBeforeSecond = shouldContinueBeforeSecond,
         )
     }
 

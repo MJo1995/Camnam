@@ -159,6 +159,42 @@ class SmsCommandReceiverTest {
         assertTrue("DataStore error MUST fail closed to simulatedOnly=true", wipeState.simulatedOnly)
     }
 
+    @Test
+    fun multiSenderBurstReconcilesOnceAndStopsCleanlyWhenGlobalDeadlineExhausted() = runTest {
+        val harness = createHarness(this)
+        val diagnostics = mutableListOf<String>()
+
+        val handledCount = SmsCommandReceiver.handleIncomingSmsBurst(
+            messagesBySender = listOf(
+                "+201001" to "wrong pin ignored",
+                "+201002" to "947261 STATUS",
+                "+201003" to "947261 LOCATE",
+            ),
+            subscriptionId = 2,
+            elapsedMs = 1_000L,
+            deadlineElapsedMs = 8_000L,
+            elapsedClockMs = {
+                if (harness.effects.any { it is SafetyEffect.DispatchParallelStatus }) {
+                    8_500L
+                } else {
+                    1_000L
+                }
+            },
+            expectedPin = "947261",
+            parser = SmsCommandParser(),
+            loadSafeSimulationEnabled = { false },
+            bootReconcileOrchestrator = harness.orchestrator,
+            safetyCoordinator = harness.coordinator,
+            onDiagnosticError = { reason -> diagnostics += reason },
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, handledCount)
+        assertTrue(harness.effects.any { it is SafetyEffect.DispatchParallelStatus })
+        assertTrue(harness.effects.none { it is SafetyEffect.DispatchParallelLocate })
+        assertEquals(listOf("sms_burst_deadline_exhausted"), diagnostics)
+    }
+
     private class Harness(
         val coordinator: SafetyCoordinator,
         val orchestrator: BootReconcileOrchestrator,

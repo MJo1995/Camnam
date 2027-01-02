@@ -167,6 +167,7 @@ class SafetyCoordinator(
             is SafetyEvent.SosCountdownElapsed -> handleSosCountdownElapsed(current, event, config)
             is SafetyEvent.UiSendSosImmediately -> handleSendSosImmediately(current, event, config)
             is SafetyEvent.UiCancelSosCountdown -> handleCancelSosCountdown(current)
+            is SafetyEvent.SosDeliveryOutcomeUpdated -> handleSosDeliveryOutcomeUpdated(current, event)
             is SafetyEvent.SafetyTimerGraceExpired -> handleSafetyTimerGraceExpired(current, event, config)
 
             // --- P3: Authenticated SMS Anti-Theft Commands (direct only) ---
@@ -710,7 +711,8 @@ class SafetyCoordinator(
             startedAtElapsedMs = elapsedMs,
             source = source,
             autoCallPlaced = config.sosAutoCallEnabled,
-            notifiedContactsCount = config.emergencyContactsCount,
+            notifiedContactsCount = 0,
+            failedContactsCount = 0,
         )
         val updatedTelemetry = current.telemetry.copy(
             gpsActive = true,
@@ -734,6 +736,29 @@ class SafetyCoordinator(
                 recentsExcluded = true,
             ),
             effects = effects,
+        )
+    }
+
+    private fun handleSosDeliveryOutcomeUpdated(
+        current: SafetySnapshot,
+        event: SafetyEvent.SosDeliveryOutcomeUpdated,
+    ): Reduction {
+        val active = current.state as? SafetyState.SosActive ?: return Reduction(current)
+        if (event.sessionId.isNotEmpty() && active.sessionId != event.sessionId) {
+            return Reduction(current)
+        }
+        val nextNotified = maxOf(active.notifiedContactsCount, event.deliveredContactsCount.coerceAtLeast(0))
+        val nextFailed = event.failedContactsCount.coerceAtLeast(0)
+        if (nextNotified == active.notifiedContactsCount && nextFailed == active.failedContactsCount) {
+            return Reduction(current)
+        }
+        return Reduction(
+            snapshot = current.copy(
+                state = active.copy(
+                    notifiedContactsCount = nextNotified,
+                    failedContactsCount = nextFailed,
+                ),
+            ),
         )
     }
 

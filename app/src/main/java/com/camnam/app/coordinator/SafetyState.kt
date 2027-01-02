@@ -119,6 +119,7 @@ sealed interface SafetyState {
         val source: TriggerSource,
         val autoCallPlaced: Boolean,
         val notifiedContactsCount: Int,
+        val failedContactsCount: Int = 0,
     ) : SafetyState {
         override val priority = ModePriority.P2_SOS
         override val requiredLeases: Set<HardwareLease> =

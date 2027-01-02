@@ -111,4 +111,84 @@ object SimCompat {
         val manager = context.getSystemService(SubscriptionManager::class.java) ?: return
         runCatching { manager.removeOnSubscriptionsChangedListener(listener) }
     }
+
+    /**
+     * Resolves active, non-opportunistic SIM subscription IDs in priority order for outbound
+     * emergency SMS on Dual-SIM devices (including when OS default SMS SIM is "Ask every time").
+     */
+    @SuppressLint("MissingPermission")
+    fun readOutboundSmsSubscriptionIds(
+        context: Context,
+        explicitReplySubId: Int? = null,
+        preferredConfigSubId: Int? = null,
+    ): List<Int> {
+        if (isConcreteSubscriptionId(explicitReplySubId)) {
+            return listOf(explicitReplySubId!!)
+        }
+        val defaultSmsSubId = runCatching {
+            SubscriptionManager.getDefaultSmsSubscriptionId()
+        }.getOrDefault(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        val manager = context.getSystemService(SubscriptionManager::class.java)
+        val activeNonOpportunistic = if (manager != null) {
+            try {
+                manager.activeSubscriptionInfoList.orEmpty()
+                    .filter { !it.isOpportunistic && isConcreteSubscriptionId(it.subscriptionId) }
+                    .sortedBy { it.simSlotIndex }
+                    .map { it.subscriptionId }
+            } catch (_: SecurityException) {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
+        return rankOutboundSubscriptionIds(
+            explicitReplySubId = explicitReplySubId,
+            preferredConfigSubId = preferredConfigSubId,
+            defaultSmsSubId = defaultSmsSubId,
+            activeNonOpportunisticSubIds = activeNonOpportunistic,
+        )
+    }
+
+    fun isConcreteSubscriptionId(subscriptionId: Int?): Boolean =
+        subscriptionId != null &&
+            subscriptionId >= 0 &&
+            subscriptionId != SubscriptionManager.DEFAULT_SUBSCRIPTION_ID
+
+    /**
+     * Pure-Kotlin deterministic outbound SIM ranking (`ISS-04`):
+     * 1. Explicit incoming reply `subscriptionId` (strict reply affinity, no cross-SIM leak).
+     * 2. User-configured preferred SMS SIM (if active or inventory unreadable).
+     * 3. OS default SMS SIM (if concrete and active or inventory unreadable).
+     * 4. Remaining active non-opportunistic SIMs in slot order (enabling automatic Dual-SIM
+     *    resolution on "Ask every time" devices and automatic secondary-SIM failover).
+     */
+    fun rankOutboundSubscriptionIds(
+        explicitReplySubId: Int? = null,
+        preferredConfigSubId: Int? = null,
+        defaultSmsSubId: Int = SubscriptionManager.INVALID_SUBSCRIPTION_ID,
+        activeNonOpportunisticSubIds: List<Int> = emptyList(),
+    ): List<Int> {
+        if (isConcreteSubscriptionId(explicitReplySubId)) {
+            return listOf(explicitReplySubId!!)
+        }
+        val activeSet = activeNonOpportunisticSubIds.filter(::isConcreteSubscriptionId)
+        val ranked = LinkedHashSet<Int>()
+        if (isConcreteSubscriptionId(preferredConfigSubId) &&
+            (activeSet.isEmpty() || preferredConfigSubId in activeSet)
+        ) {
+            ranked.add(preferredConfigSubId!!)
+        }
+        if (isConcreteSubscriptionId(defaultSmsSubId) &&
+            (activeSet.isEmpty() || defaultSmsSubId in activeSet)
+        ) {
+            ranked.add(defaultSmsSubId)
+        }
+        for (subId in activeSet) {
+            ranked.add(subId)
+        }
+        if (ranked.isEmpty()) {
+            ranked.add(SubscriptionManager.INVALID_SUBSCRIPTION_ID)
+        }
+        return ranked.toList()
+    }
 }

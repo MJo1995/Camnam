@@ -220,4 +220,49 @@ class CompatLayerAndOemRegistryTest {
             BalCompat.resolveBalOptionsPlan(BalOptionsRole.SENDER, BalStartMode.DENIED, 36),
         )
     }
+
+    @Test
+    fun `SimCompat ranks Dual-SIM Ask-every-time and enforces strict explicit reply affinity`() {
+        val activeSubIds = listOf(10, 20)
+        // Strict reply affinity: only the incoming subscriptionId is returned (never leaks to other SIM)
+        assertEquals(
+            listOf(20),
+            SimCompat.rankOutboundSubscriptionIds(
+                explicitReplySubId = 20,
+                preferredConfigSubId = 10,
+                defaultSmsSubId = 10,
+                activeNonOpportunisticSubIds = activeSubIds,
+            ),
+        )
+        // Dual-SIM "Ask every time" (defaultSmsSubId == -1): resolves concrete active SIMs in slot order [10, 20]
+        assertEquals(
+            listOf(10, 20),
+            SimCompat.rankOutboundSubscriptionIds(
+                explicitReplySubId = null,
+                preferredConfigSubId = null,
+                defaultSmsSubId = -1,
+                activeNonOpportunisticSubIds = activeSubIds,
+            ),
+        )
+        // Preferred config SIM is ranked first, with remaining active SIM as secondary failover
+        assertEquals(
+            listOf(20, 10),
+            SimCompat.rankOutboundSubscriptionIds(
+                explicitReplySubId = null,
+                preferredConfigSubId = 20,
+                defaultSmsSubId = 10,
+                activeNonOpportunisticSubIds = activeSubIds,
+            ),
+        )
+        // Empty SIM list + invalid default -> fallback sentinel (-1)
+        assertEquals(
+            listOf(-1),
+            SimCompat.rankOutboundSubscriptionIds(
+                explicitReplySubId = null,
+                preferredConfigSubId = null,
+                defaultSmsSubId = -1,
+                activeNonOpportunisticSubIds = emptyList(),
+            ),
+        )
+    }
 }

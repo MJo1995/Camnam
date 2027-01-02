@@ -145,6 +145,12 @@ sealed interface SafetyEvent {
         val simulatedOnly: Boolean,
         override val elapsedMs: Long,
     ) : SafetyEvent
+    data class SosDeliveryOutcomeUpdated(
+        val sessionId: String,
+        val deliveredContactsCount: Int,
+        val failedContactsCount: Int,
+        override val elapsedMs: Long,
+    ) : SafetyEvent
 
     // --- Hardware / OS Exceptions & Process Recovery ---
     data class FgsStartNotAllowed(
