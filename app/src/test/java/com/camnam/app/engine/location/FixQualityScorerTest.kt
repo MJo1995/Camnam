@@ -128,6 +128,26 @@ class FixQualityScorerTest {
         assertEquals("CELL NR MCC:602 MNC:01 TAC:111 CID:222", nr?.toSmsPayload())
     }
 
+    @Test
+    fun indoor100mTierEarlyExitsAfter18sAndRejectsExtremeCoarseFixes() {
+        val indoor95m = fixWithAge(accuracyMeters = 95.0f, ageMs = 5_000L)
+        val tooCoarseLive = fixWithAge(accuracyMeters = 501.0f, ageMs = 1_000L)
+        val tooCoarseCache = fixWithAge(accuracyMeters = 301.0f, ageMs = 60_000L)
+        val usableIndoorCache = fixWithAge(accuracyMeters = 120.0f, ageMs = 60_000L)
+
+        // Indoor 95m fix waits during first 18s for higher precision, then early-exits cleanly at 18s.
+        assertTrue(scorer.isAcceptableLiveFix(indoor95m, nowNanos))
+        assertFalse(scorer.shouldEarlyExit(indoor95m, nowNanos, raceElapsedMs = 17_999L))
+        assertTrue(scorer.shouldEarlyExit(indoor95m, nowNanos, raceElapsedMs = 18_000L))
+
+        // Extreme coarse fixes (> 500m live, > 300m cached) are rejected; usable 120m cache accepted.
+        assertFalse(scorer.isAcceptableLiveFix(tooCoarseLive, nowNanos))
+        assertFalse(scorer.isAcceptableLastKnownFix(tooCoarseCache, nowNanos))
+        assertTrue(scorer.isAcceptableLastKnownFix(usableIndoorCache, nowNanos))
+        assertTrue(scorer.isLowConfidenceAccuracy(200f))
+        assertFalse(scorer.isLowConfidenceAccuracy(95f))
+    }
+
     private fun fixWithAge(
         accuracyMeters: Float,
         ageMs: Long,

@@ -318,6 +318,186 @@ class SmsEngine internal constructor(
         return secondResult
     }
 
+    private data class DeferredSecondPending(
+        val rawRecipient: String,
+        val normalizedRecipient: String,
+        val sentAtElapsedMs: Long,
+        val winningSubId: Int,
+        val secondReservation: SmsRateLimiter.Reservation,
+    )
+
+    override suspend fun sendImmediateAlertBatchWithDeferredLocation(
+        recipients: List<String>,
+        alertBody: String,
+        resolveLocationBody: suspend () -> String?,
+        preferredSubscriptionId: Int?,
+        shouldContinueBeforeSecond: () -> Boolean,
+    ): Map<String, SmsDispatchResult> {
+        val results = LinkedHashMap<String, SmsDispatchResult>(recipients.size)
+        if (recipients.isEmpty()) return results
+
+        val cleanAlert = sanitizeOutboundBody(alertBody)
+        if (cleanAlert.isEmpty()) {
+            for (r in recipients) results[r] = SmsDispatchResult.Failed("empty_sms_body")
+            return results
+        }
+        if (!platformSmsSender.hasSendSmsPermission()) {
+            for (r in recipients) results[r] = SmsDispatchResult.Failed("send_sms_permission_missing")
+            return results
+        }
+
+        val candidateSubIds = resolveCandidateSubscriptions(preferredSubscriptionId)
+        val primarySubId = candidateSubIds.first()
+        val alertParts = resolvePartsSafely(cleanAlert, primarySubId)
+        if (alertParts == null) {
+            for (r in recipients) results[r] = SmsDispatchResult.Failed("divide_message_failed")
+            return results
+        }
+
+        // Phase 1: Atomically reserve SMS #1 + SMS #2 per valid recipient upfront so no concurrent
+        // trigger can starve SMS #2 during the accuracy-first GNSS window (`ISS-02` + `ISS-07`).
+        val reservedTargets = ArrayList<Triple<String, String, SmsRateLimiter.PairReservation>>(recipients.size)
+        for (rawRecipient in recipients) {
+            val normalized = SmsRateLimiter.normalizeRecipient(rawRecipient)
+            if (normalized.isEmpty()) {
+                results[rawRecipient] = SmsDispatchResult.Failed("invalid_recipient")
+                continue
+            }
+            val pairRes = try {
+                rateLimiter.acquirePairReservationWithSpacing(
+                    recipient = normalized,
+                    firstSegments = alertParts.size,
+                    secondSegments = 1,
+                    delayFn = delayFn,
+                )
+            } catch (ce: CancellationException) {
+                for ((_, _, prevRes) in reservedTargets) {
+                    rateLimiter.refund(prevRes.first)
+                    prevRes.second?.let { rateLimiter.refund(it) }
+                }
+                throw ce
+            }
+            if (pairRes == null) {
+                results[rawRecipient] = SmsDispatchResult.RateLimited
+            } else {
+                reservedTargets += Triple(rawRecipient, normalized, pairRes)
+            }
+        }
+
+        if (reservedTargets.isEmpty()) return results
+
+        // Phase 2: Send SMS #1 IMMEDIATELY to every reserved recipient (zero GNSS blocking!).
+        val pendingSecond = ArrayList<DeferredSecondPending>(reservedTargets.size)
+        fun refundAllPendingSecond(fromIndex: Int = 0) {
+            for (i in fromIndex until pendingSecond.size) {
+                rateLimiter.refund(pendingSecond[i].secondReservation)
+            }
+        }
+
+        for ((index, target) in reservedTargets.withIndex()) {
+            val (rawRecipient, normalized, pairRes) = target
+            val (firstResult, winningSubId) = try {
+                dispatchReservedPartsWithResilience(
+                    normalizedRecipient = normalized,
+                    parts = alertParts,
+                    candidateSubIds = candidateSubIds,
+                    reservation = pairRes.first,
+                    stageLabel = "sms1_immediate",
+                )
+            } catch (ce: CancellationException) {
+                pairRes.second?.let { rateLimiter.refund(it) }
+                for (rem in index + 1 until reservedTargets.size) {
+                    rateLimiter.refund(reservedTargets[rem].third.first)
+                    reservedTargets[rem].third.second?.let { rateLimiter.refund(it) }
+                }
+                refundAllPendingSecond()
+                throw ce
+            }
+            if (firstResult is SmsDispatchResult.Sent && pairRes.second != null) {
+                results[rawRecipient] = SmsDispatchResult.Sent
+                pendingSecond += DeferredSecondPending(
+                    rawRecipient = rawRecipient,
+                    normalizedRecipient = normalized,
+                    sentAtElapsedMs = rateLimiter.currentClockElapsedMs(),
+                    winningSubId = winningSubId,
+                    secondReservation = pairRes.second,
+                )
+            } else {
+                pairRes.second?.let { rateLimiter.refund(it) }
+                results[rawRecipient] = firstResult
+            }
+        }
+
+        if (pendingSecond.isEmpty()) return results
+
+        // Phase 3: Await accuracy-first GNSS / Cell resolution concurrently started by caller.
+        val rawLocationBody = try {
+            resolveLocationBody()
+        } catch (ce: CancellationException) {
+            refundAllPendingSecond()
+            throw ce
+        } catch (t: Throwable) {
+            onDiagnosticError(TAG_SMS_ENGINE, t)
+            null
+        }
+
+        val cleanCoords = rawLocationBody?.let(::sanitizeOutboundBody).orEmpty()
+        if (cleanCoords.isEmpty()) {
+            refundAllPendingSecond()
+            return results
+        }
+
+        val spacingMs = rateLimiter.recipientSpacingMs()
+        for ((index, entry) in pendingSecond.withIndex()) {
+            val elapsedSinceFirst = (rateLimiter.currentClockElapsedMs() - entry.sentAtElapsedMs).coerceAtLeast(0L)
+            val remainingSpacing = (spacingMs - elapsedSinceFirst).coerceAtLeast(0L)
+            if (remainingSpacing > 0L) {
+                try {
+                    sleepMs(remainingSpacing)
+                } catch (ce: CancellationException) {
+                    refundAllPendingSecond(index)
+                    throw ce
+                }
+            }
+            if (!shouldContinueBeforeSecond()) {
+                refundAllPendingSecond(index)
+                for (rem in index until pendingSecond.size) {
+                    results[pendingSecond[rem].rawRecipient] =
+                        SmsDispatchResult.Failed(REASON_CANCELLED_BEFORE_SECOND)
+                }
+                return results
+            }
+            val orderedForSecond = buildList(candidateSubIds.size) {
+                add(entry.winningSubId)
+                for (subId in candidateSubIds) {
+                    if (subId != entry.winningSubId) add(subId)
+                }
+            }
+            val coordParts = resolvePartsSafely(cleanCoords, entry.winningSubId)
+            if (coordParts == null) {
+                rateLimiter.refund(entry.secondReservation)
+                results[entry.rawRecipient] = SmsDispatchResult.Failed("divide_message_failed")
+                continue
+            }
+            rateLimiter.markRecipientDispatched(entry.normalizedRecipient)
+            val (secondResult, _) = try {
+                dispatchReservedPartsWithResilience(
+                    normalizedRecipient = entry.normalizedRecipient,
+                    parts = coordParts,
+                    candidateSubIds = orderedForSecond,
+                    reservation = entry.secondReservation,
+                    stageLabel = "sms2_deferred",
+                )
+            } catch (ce: CancellationException) {
+                refundAllPendingSecond(index + 1)
+                throw ce
+            }
+            results[entry.rawRecipient] = secondResult
+        }
+
+        return results
+    }
+
     override suspend fun sendSingle(
         recipient: String,
         body: String,

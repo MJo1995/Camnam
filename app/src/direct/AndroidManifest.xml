@@ -52,6 +52,11 @@
             android:stopWithTask="false"
             android:foregroundServiceType="location" />
 
+        <!-- Doze-Safe Periodic Tracking Alarm Receiver (Direct Flavor Only) -->
+        <receiver
+            android:name=".direct.sos.TrackingAlarmReceiver"
+            android:exported="false" />
+
         <!-- Incoming SMS Anti-Theft Command Receiver -->
         <receiver
             android:name=".direct.sms.SmsCommandReceiver"

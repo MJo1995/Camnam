@@ -30,6 +30,7 @@ class FixQualityScorer {
         nowElapsedRealtimeNanos: Long,
     ): Boolean {
         if (!isValidGeometry(fix)) return false
+        if (fix.accuracyMeters > MAX_LIVE_ACCURACY_METERS) return false
         return fix.ageMs(nowElapsedRealtimeNanos) <= MAX_LIVE_FIX_AGE_MS
     }
 
@@ -38,13 +39,19 @@ class FixQualityScorer {
         nowElapsedRealtimeNanos: Long,
     ): Boolean {
         if (!isValidGeometry(fix)) return false
+        if (fix.accuracyMeters > MAX_LAST_KNOWN_ACCURACY_METERS) return false
         return fix.ageMs(nowElapsedRealtimeNanos) <= MAX_LAST_KNOWN_AGE_MS
     }
 
+    fun isLowConfidenceAccuracy(accuracyMeters: Float): Boolean =
+        !accuracyMeters.isFinite() || accuracyMeters > LOW_CONFIDENCE_ACCURACY_METERS
+
     /**
-     * Early-exit policy (`docs/ARCHITECTURE.md §2.2`):
-     * Exit immediately when a fresh fix (`ageMs <= 10_000ms`) achieves `accuracyMeters <= 15.0f`,
-     * OR `accuracyMeters <= 20.0f` once `6_000ms` of the race window have elapsed.
+     * Tiered accuracy-first early-exit policy (`ISS-07` / `DEC-04`):
+     * 1. High-precision fresh fix (`ageMs <= 10s`, `accuracy <= 15m`) -> exit immediately.
+     * 2. Good fresh fix (`ageMs <= 10s`, `accuracy <= 20m`) -> exit after `6s`.
+     * 3. Usable indoor fix (`ageMs <= 15s`, `accuracy <= 100m`) -> exit after `18s`
+     *    so accuracy-first GNSS gets ample cold-start time while preserving accurate ~100m indoor locks.
      */
     fun shouldEarlyExit(
         fix: LocationFix,
@@ -52,21 +59,31 @@ class FixQualityScorer {
         raceElapsedMs: Long,
     ): Boolean {
         if (!isValidGeometry(fix)) return false
+        if (fix.accuracyMeters > MAX_LIVE_ACCURACY_METERS) return false
         val ageMs = fix.ageMs(nowElapsedRealtimeNanos)
-        if (ageMs > EARLY_EXIT_MAX_AGE_MS) return false
-        if (fix.accuracyMeters <= EARLY_EXIT_IMMEDIATE_ACCURACY_METERS) return true
-        return raceElapsedMs >= EARLY_EXIT_RELAXED_AFTER_MS &&
-            fix.accuracyMeters <= EARLY_EXIT_RELAXED_ACCURACY_METERS
+        if (ageMs <= EARLY_EXIT_MAX_AGE_MS) {
+            if (fix.accuracyMeters <= EARLY_EXIT_IMMEDIATE_ACCURACY_METERS) return true
+            if (raceElapsedMs >= EARLY_EXIT_RELAXED_AFTER_MS &&
+                fix.accuracyMeters <= EARLY_EXIT_RELAXED_ACCURACY_METERS
+            ) {
+                return true
+            }
+        }
+        return raceElapsedMs >= EARLY_EXIT_INDOOR_AFTER_MS &&
+            ageMs <= EARLY_EXIT_INDOOR_MAX_AGE_MS &&
+            fix.accuracyMeters <= EARLY_EXIT_INDOOR_ACCURACY_METERS
     }
 
     fun selectBest(
         candidates: Iterable<LocationFix>,
         nowElapsedRealtimeNanos: Long,
         maxAgeMs: Long,
+        maxAccuracyMeters: Float = MAX_LIVE_ACCURACY_METERS,
     ): ScoredFix? {
         var best: ScoredFix? = null
         for (candidate in candidates) {
             if (!isValidGeometry(candidate)) continue
+            if (candidate.accuracyMeters > maxAccuracyMeters) continue
             val ageMs = candidate.ageMs(nowElapsedRealtimeNanos)
             if (ageMs > maxAgeMs) continue
             val candidateScore = score(candidate.accuracyMeters, ageMs)
@@ -87,10 +104,16 @@ class FixQualityScorer {
     companion object {
         const val AGE_PENALTY_PER_SECOND = 2.0f
         const val MAX_LIVE_FIX_AGE_MS = 30_000L
+        const val MAX_LIVE_ACCURACY_METERS = 500.0f
         const val MAX_LAST_KNOWN_AGE_MS = 600_000L
+        const val MAX_LAST_KNOWN_ACCURACY_METERS = 300.0f
+        const val LOW_CONFIDENCE_ACCURACY_METERS = 150.0f
         const val EARLY_EXIT_MAX_AGE_MS = 10_000L
         const val EARLY_EXIT_IMMEDIATE_ACCURACY_METERS = 15.0f
         const val EARLY_EXIT_RELAXED_ACCURACY_METERS = 20.0f
         const val EARLY_EXIT_RELAXED_AFTER_MS = 6_000L
+        const val EARLY_EXIT_INDOOR_ACCURACY_METERS = 100.0f
+        const val EARLY_EXIT_INDOOR_AFTER_MS = 18_000L
+        const val EARLY_EXIT_INDOOR_MAX_AGE_MS = 15_000L
     }
 }

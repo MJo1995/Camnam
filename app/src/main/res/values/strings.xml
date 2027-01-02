@@ -461,15 +461,15 @@
     <string name="readiness_check_notifications_subtitle">Required for foreground service status and safety alerts.</string>
     <string name="readiness_check_location_title">Location (All the Time)</string>
     <string name="readiness_check_location_subtitle_fg">Step 1 of 2: Grant precise foreground location first.</string>
-    <string name="readiness_check_location_subtitle_bg">Step 2 of 2: Allow all-the-time location for screen-off SOS &amp; anti-theft tracking.</string>
-    <string name="readiness_check_location_subtitle_ready">Precise and background location granted for offline GPS tracking.</string>
+    <string name="readiness_check_location_subtitle_bg">Step 2 of 2: Allow all-the-time location for screen-off SOS &amp; anti-theft triggers (zero GPS drain when idle).</string>
+    <string name="readiness_check_location_subtitle_ready">Precise and background location granted for screen-off emergencies (zero idle GPS usage).</string>
     <string name="readiness_check_sms_title">SMS Send &amp; Receive</string>
     <string name="readiness_check_sms_subtitle">Required for offline SOS alerts and remote SMS anti-theft commands.</string>
     <string name="readiness_check_phone_title">Phone Call &amp; SIM State</string>
     <string name="readiness_check_phone_subtitle">Enables SOS auto-call, callback alerts, and SIM-change protection.</string>
 
     <string name="readiness_bg_location_dialog_title">Allow Background Location</string>
-    <string name="readiness_bg_location_dialog_body">Foreground location is granted. On the next screen, choose &quot;Allow all the time&quot; so CamNam can acquire offline GPS during screen-off SOS or anti-theft tracking.</string>
+    <string name="readiness_bg_location_dialog_body">Foreground location is granted. On the next screen, choose &quot;Allow all the time&quot; so CamNam can acquire offline GPS during screen-off SOS, SMS LOCATE/TRACK, SIM-change, intruder, or low-battery triggers. GPS stays completely off when idle (0% idle battery drain).</string>
     <string name="readiness_perm_blocked_dialog_title">Permission Requires App Info</string>
     <string name="readiness_perm_blocked_dialog_body">Android blocked the permission prompt. Open App Info &gt; Permissions to enable this access manually.</string>
     <string name="readiness_perm_blocked_sms_restricted_body">Android 15–16 locks SMS permissions for sideloaded APKs until unlocked. Open App Info, tap the 3-dot menu, choose &quot;Allow restricted settings&quot;, then grant SMS under Permissions.</string>

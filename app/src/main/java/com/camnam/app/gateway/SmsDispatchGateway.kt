@@ -33,6 +33,32 @@ interface SmsDispatchGateway {
         preferredSubscriptionId = preferredSubscriptionId,
     )
 
+    /**
+     * Decoupled Zero-URL 2-SMS dispatch (`ISS-07`): sends immediate SMS #1 to all [recipients]
+     * without blocking behind GNSS acquisition, awaits [resolveLocationBody], enforces the
+     * minimum SMS #1 -> SMS #2 spacing and [shouldContinueBeforeSecond], then sends SMS #2.
+     */
+    suspend fun sendImmediateAlertBatchWithDeferredLocation(
+        recipients: List<String>,
+        alertBody: String,
+        resolveLocationBody: suspend () -> String?,
+        preferredSubscriptionId: Int? = null,
+        shouldContinueBeforeSecond: () -> Boolean = { true },
+    ): Map<String, SmsDispatchResult> {
+        val locationBody = resolveLocationBody()
+        val results = LinkedHashMap<String, SmsDispatchResult>(recipients.size)
+        for (recipient in recipients) {
+            results[recipient] = sendAlertPair(
+                recipient = recipient,
+                alertBody = alertBody,
+                coordinateBody = locationBody,
+                preferredSubscriptionId = preferredSubscriptionId,
+                shouldContinueBeforeSecond = shouldContinueBeforeSecond,
+            )
+        }
+        return results
+    }
+
     suspend fun sendSingle(
         recipient: String,
         body: String,

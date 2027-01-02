@@ -254,6 +254,67 @@ class SmsEngineTest {
     }
 
     @Test
+    fun deferredLocationBatchSendsImmediateSms1ToBothContactsBeforeGnssResolvesAndAppliesRemainingSpacing() = runTest {
+        val fake = FakePlatformSmsSender()
+        val nowMs = AtomicLong(10_000L)
+        val recordedDelays = mutableListOf<Long>()
+        val limiter = SmsRateLimiter(clockElapsedMs = nowMs::get, maxSegmentsPerWindow = 6)
+        val engine = SmsEngine(
+            platformSmsSender = fake,
+            rateLimiter = limiter,
+            delayFn = { waitMs ->
+                recordedDelays += waitMs
+                nowMs.addAndGet(waitMs)
+            },
+        )
+        var smsCountWhenGnssStarted = -1
+        val outcomes = engine.sendImmediateAlertBatchWithDeferredLocation(
+            recipients = listOf("+201001111111", "+201002222222"),
+            alertBody = "SOS ALERT: Emergency triggered. Battery 70%. Loc in next SMS.",
+            resolveLocationBody = {
+                smsCountWhenGnssStarted = fake.sent.size
+                // Simulate GNSS taking 1_000ms (less than 3_500ms spacing -> must wait remaining 2_500ms).
+                nowMs.addAndGet(1_000L)
+                "30.044420, 31.235712 (Acc 14m)"
+            },
+            preferredSubscriptionId = 3,
+        )
+
+        assertEquals("Both contacts must receive SMS #1 BEFORE GNSS completes", 2, smsCountWhenGnssStarted)
+        assertEquals(SmsDispatchResult.Sent, outcomes["+201001111111"])
+        assertEquals(SmsDispatchResult.Sent, outcomes["+201002222222"])
+        assertEquals(4, fake.sent.size)
+        assertEquals(listOf(2_500L), recordedDelays)
+        assertEquals(4, limiter.usedSegmentsInCurrentWindow())
+
+        // Mid-gap Safe Stop during deferred GNSS aborts SMS #2 for all pending recipients and refunds SMS #2 quota.
+        nowMs.set(100_000L)
+        val fake2 = FakePlatformSmsSender()
+        val limiter2 = SmsRateLimiter(clockElapsedMs = nowMs::get, maxSegmentsPerWindow = 6)
+        val engine2 = SmsEngine(
+            platformSmsSender = fake2,
+            rateLimiter = limiter2,
+            delayFn = { nowMs.addAndGet(it) },
+        )
+        var continueFlag = true
+        val cancelledOutcomes = engine2.sendImmediateAlertBatchWithDeferredLocation(
+            recipients = listOf("+201001111111", "+201002222222"),
+            alertBody = "SOS ALERT: Emergency triggered.",
+            resolveLocationBody = {
+                nowMs.addAndGet(5_000L)
+                continueFlag = false // Safe Stop tapped while GNSS ran
+                "30.044420, 31.235712 (Acc 14m)"
+            },
+            preferredSubscriptionId = 3,
+            shouldContinueBeforeSecond = { continueFlag },
+        )
+        assertEquals(2, fake2.sent.size)
+        assertEquals(SmsDispatchResult.Failed(SmsEngine.REASON_CANCELLED_BEFORE_SECOND), cancelledOutcomes["+201001111111"])
+        assertEquals(SmsDispatchResult.Failed(SmsEngine.REASON_CANCELLED_BEFORE_SECOND), cancelledOutcomes["+201002222222"])
+        assertEquals("SMS #2 segments for both contacts must be refunded", 2, limiter2.usedSegmentsInCurrentWindow())
+    }
+
+    @Test
     fun stripsObfuscatedUrlsNormalizesRecipientAndHandlesMultipartDivisionFailure() = runTest {
         val fake = FakePlatformSmsSender()
         val nowMs = AtomicLong(0L)
